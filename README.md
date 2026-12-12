@@ -58,17 +58,17 @@ Other AMD, NVIDIA, or Intel configurations are untested. Defaults, release compi
 
 ## Setup & Usage
 
-Aetos keeps the `larp.exe` filename and is packaged as a **drop-in update** over an existing `larp-amd` runtime folder (third-party vendor SDK DLLs like `D3D12Core.dll`, `SDL3.dll`, `fsr\*.dll`, and `xess\*.dll` are not redistributed inside Aetos releases).
+Aetos is distributed as a **self-contained, standalone Windows package** — no separate base archive is required.
 
 **First-time setup:**
 
-1. Download a base `larp-amd` release archive (for `series-x.cmd`, `bin\launch.ps1`, `bin\D3D12\`, `bin\SDL3.dll`, `bin\fsr\`, `bin\xess\`, and `bin\shader-replace\`) and extract it to a folder of your choice.
-2. Download the latest `Aetos-*-win64.zip` from [GitHub Releases](https://github.com/M70000/larp-amd/releases) and extract it over that folder (replacing `bin\larp.exe`, `bin\launcher.ps1`, and `launcher.cmd`).
-3. Run `launcher.cmd`, select your game folder (`game_scarlett_master.exe`), adjust settings/mods, and click **Start game**.
+1. Download the latest `Aetos-*-win64.zip` from [GitHub Releases](https://github.com/apxllxz/Aetos/releases) and extract it to a folder of your choice.
+2. Run `launcher.cmd`, select your game folder (`game_scarlett_master.exe`), choose your settings/mods, and click **Start game**.
+3. On systems with 16 GB RAM, `launch.ps1` automatically caps `compile_threads = max` to `4` workers to prevent shader-compile commit-limit exhaustion.
 
 **Updating an existing installation:**
 
-1. Extract `Aetos-*-win64.zip` over your runtime folder (or replace `bin\larp.exe` directly).
+1. Extract the new `Aetos-*-win64.zip` over your Aetos folder (or replace `bin\larp.exe` directly from the release assets).
 2. Keep your existing `options.ini`, `settings.ini`, `mods.ini`, `cache\`, and `data\` folders intact (existing shader and pipeline caches remain valid).
 3. Avoid external RAM-trimming utilities while running; aggressive working-set trimming causes severe hitching.
 
