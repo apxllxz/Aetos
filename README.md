@@ -24,17 +24,18 @@ Aetos is tuned and tested **only** on the following system (other AMD, NVIDIA, a
 | **GPU** | AMD Radeon RX 6800 XT 16 GB (RDNA 2) |
 | **RAM** | 32 GB DDR4 |
 | **OS** | Windows 11 x64 |
-| **Build** | `aetos-1.6` (`x86-64-v3`, Xbox Series X profile) |
+| **Build** | `aetos-1.7` (`x86-64-v3`, Xbox Series X profile) |
 
-### Measured Results (`aetos-1.6`, Open World)
+### Measured Results (`aetos-1.7`, Open World)
 
 | Resolution & Upscaler | Ray Tracing | Frame Gen | Native FPS (FG OFF) | Displayed FPS | 1% Low | VRAM Used |
 |---|---|---|---|---|---|---|
-| **3840×2160** (1440p → 4K, FSR 4.1.2 Quality) | **On** | **Off** | **25–29 fps** (~26 avg) | — | 14–17 fps | 11.7–12.1 GB |
-| **2560×1440** (FSR 4.1.2 Balanced) | **On** | **Off** | **~30–35 fps** | — | ~20–24 fps | ~11.8 GB |
-| **2560×1440** (FSR 4.1.2 Balanced) | **On** | **XeSS MFG 4x** | ~30 fps base | **100–120 fps** | — | ~12.0 GB |
+| **3840×2160** (1440p → 4K, **FSR 3.1.6 Quality**, 18 min session) | **On** | **Off** | **30.1 avg** (28.1 med, p10–p90: 23.5–36.0) | — | **21.5 fps** (46.5 ms) | ~12.3 GB |
+| **3840×2160** (1440p → 4K, FSR 4.1.2 Quality, `aetos-1.6`) | **On** | **Off** | 25–29 fps (~26 avg) | — | 14–17 fps | 11.7–12.1 GB |
+| **2560×1440** (FSR Balanced) | **On** | **Off** | **~30–35 fps** | — | ~20–24 fps | ~11.8 GB |
+| **2560×1440** (FSR Balanced) | **On** | **XeSS MFG 4x** | ~30 fps base | **100–120 fps** | — | ~12.0 GB |
 
-> Native FPS (Frame Generation **OFF**) is always reported separately from Frame Generation output. The 4K FSR Quality RT-On row follows the PortWatch Lab 4K test standard (`2560×1440 → 3840×2160`, FG Off).
+> Native FPS (Frame Generation **OFF**) is always reported separately from Frame Generation output. The 4K FSR Quality RT-On rows follow the PortWatch Lab 4K test standard (`2560×1440 → 3840×2160`, FG Off, 0 errors).
 
 ## Subsystem Status
 
