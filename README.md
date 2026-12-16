@@ -4,7 +4,7 @@
 
 # Aetos
 
-Independent Windows compatibility layer build derived from [iceboerg00/larp-amd](https://github.com/iceboerg00/larp-amd) (`amd-4.6.1`), with frame-pacing and CPU overhead fixes ported from [larpcity/larp](https://github.com/larpcity/larp) and a redesigned D3D12 overlay.
+Independent **Xbox Series X|S (Scarlett) GDK & `D3D12_XS` Windows compatibility layer for GTA VI**, derived from [iceboerg00/larp-amd](https://github.com/iceboerg00/larp-amd) (`amd-4.6.1`), with frame-pacing, DirectStorage, and mod-loader improvements ported from [larpcity/larp](https://github.com/larpcity/larp), audio fixes from `skuza-oss/vodka`, and a redesigned D3D12 glassmorphism overlay.
 
 This repository contains no game files, binaries, or assets. You must supply your own copy of the title. Not affiliated with or endorsed by the title's developer or publisher.
 
@@ -17,7 +17,18 @@ Aetos is tuned and tested **only** on the following configuration:
 - **RAM:** 32 GB
 - **OS:** Windows 11 (x64)
 
-Other AMD, NVIDIA, or Intel configurations are untested. Defaults, release compiler flags (`target-cpu=znver3` on local builds, or generic x64 when built without `RUSTFLAGS`), and pipeline budgets reflect this hardware.
+Other AMD, NVIDIA, or Intel configurations are untested. Defaults, release compiler flags (`target-cpu=x86-64-v3` on releases, `target-cpu=znver3` on local builds), and pipeline budgets reflect this hardware.
+
+## Subsystem Status
+
+| Subsystem | Status | Notes |
+|---|---|---|
+| PE32+ loader & HLE (`KernelX`, `XGameRuntime`, `XMem`) | ✅ Working | Boots `game_scarlett_master.exe` on Windows 10/11 x64 |
+| `D3D12_XS` → D3D12 translation & command list submission | ✅ Working | Direct descriptor heap, stripe-locked `heapfeed`, `WaitOnAddress` fence wait |
+| RDNA 2 / DXIL / HLSL shader translation & replacement | ✅ Working | Foreground/background pipeline compiler workers, wave32 translation |
+| DirectStorage & `BCPack` / texture tiling streaming | ✅ Working | 4-class priority scheduler, USB BOT/UASP limiter, early background mip creation |
+| `XMA2` / Opus audio & Bink video | ✅ Working | MXCSR FTZ+DAZ denormal flush, MMCSS Pro Audio, 60 ms XMA lead buffer |
+| Gameplay, upscaling & frame generation | ✅ Playable | In-game GTA VI story mode playable with FSR / DLSS / XeSS (2x–6x) & native controller/KB+M input |
 
 ## Changes Over Upstream
 
@@ -87,11 +98,12 @@ Requires Windows 10/11 x64, Rust (`stable`, MSVC toolchain), Visual Studio 2022 
 
 ```powershell
 # Portable x64 release build
+$env:RUSTFLAGS = "-C target-cpu=x86-64-v3"
 cargo build --release -p larp
 
-# Optional: native Zen 3 build (Ryzen 5000 series)
-$env:RUSTFLAGS = "-C target-cpu=znver3"
-cargo build --release -p larp
+# Run unit tests
+cargo test -p larp-gpu --lib overlay
+cargo test -p larp-hle --lib -- dstorage:: discord::payload
 ```
 
 Output binary: `target\release\larp.exe`.

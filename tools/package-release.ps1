@@ -5,7 +5,7 @@ param(
     [Parameter(Mandatory = $true)]
     [string]$Version,
     [string]$BinaryPath = "target\release\larp.exe",
-    [string]$RuntimeBinDir = "C:\Users\Apollo\Desktop\Larp\bin",
+    [string]$RuntimeBinDir = "C:\Aetos\bin",
     [string]$OutDir = "dist-release"
 )
 
