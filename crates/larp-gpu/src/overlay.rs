@@ -82,6 +82,7 @@ pub enum MenuIcon {
     Untested,
     Discord,
     Mods,
+    Trophy,
 }
 
 /// One tab in the F10 settings left sidebar.
@@ -181,6 +182,7 @@ static MENU_BOUNDS: Mutex<Option<MenuBounds>> = Mutex::new(None);
 pub enum ToastIcon {
     Camera,
     Info,
+    Trophy,
 }
 
 /// Sleek frosted-glass toast notification shown at top-center (e.g. F12 screenshot).
@@ -270,7 +272,7 @@ pub fn show_toast(view: ToastView) {
 }
 
 /// Hides the top-center overlay.
-pub(crate) fn hide_top() {
+pub fn hide_top() {
     take_away(Place::Top);
 }
 
@@ -281,7 +283,7 @@ pub(crate) fn shown() -> bool {
 
 /// The embedded Aetos build version string.
 pub fn version() -> &'static str {
-    option_env!("LARP_VERSION").unwrap_or("aetos-1.7")
+    option_env!("LARP_VERSION").unwrap_or("aetos-1.8")
 }
 
 /// Normalizes full build / `git describe` strings (e.g. `aetos-1.5-2-g2cbb3c1-dirty`)
@@ -303,7 +305,7 @@ pub(crate) fn short_version(ver: &str) -> &str {
             s = &s[..head];
         }
     }
-    if s.is_empty() { "1.7" } else { s }
+    if s.is_empty() { "1.8" } else { s }
 }
 
 // ---------------------------------------------------------------------------
@@ -612,10 +614,18 @@ impl Canvas {
                 self.line(cx - 6.5 * s, cy + 1.5 * s, cx, cy + 5.2 * s, t, dim);
                 self.line(cx, cy + 5.2 * s, cx + 6.5 * s, cy + 1.5 * s, t, dim);
             }
+            MenuIcon::Trophy => {
+                // Crisp minimalist trophy cup + stem + pedestal.
+                self.rounded_rect(cx - 5.2 * s, cy - 6.2 * s, 10.4 * s, 7.6 * s, 3.0 * s, None, Some(col));
+                self.line(cx - 7.4 * s, cy - 4.2 * s, cx - 5.2 * s, cy - 4.2 * s, t, col);
+                self.line(cx + 5.2 * s, cy - 4.2 * s, cx + 7.4 * s, cy - 4.2 * s, t, col);
+                self.line(cx, cy + 1.4 * s, cx, cy + 5.5 * s, t, col);
+                self.line(cx - 4.2 * s, cy + 5.8 * s, cx + 4.2 * s, cy + 5.8 * s, t, col);
+            }
         }
     }
 
-    /// Minimalist camera or info vector icon for toast notifications.
+    /// Minimalist camera, info, or trophy vector icon for toast notifications.
     fn draw_toast_icon(&mut self, icon: ToastIcon, cx: f32, cy: f32, s: f32, col: [u8; 4]) {
         match icon {
             ToastIcon::Camera => {
@@ -628,6 +638,15 @@ impl Canvas {
                 self.rounded_rect(cx - 7.0 * s, cy - 7.0 * s, 14.0 * s, 14.0 * s, 7.0 * s, None, Some(col));
                 self.circle(cx, cy - 3.2 * s, (1.2 * s).max(1.0), col);
                 self.line(cx, cy - 0.5 * s, cx, cy + 4.0 * s, (1.5 * s).max(1.2), col);
+            }
+            ToastIcon::Trophy => {
+                let gold = [250, 214, 112, 245];
+                let t = (1.6 * s).max(1.2);
+                self.rounded_rect(cx - 5.6 * s, cy - 6.6 * s, 11.2 * s, 8.2 * s, 3.2 * s, None, Some(gold));
+                self.line(cx - 8.0 * s, cy - 4.4 * s, cx - 5.6 * s, cy - 4.4 * s, t, gold);
+                self.line(cx + 5.6 * s, cy - 4.4 * s, cx + 8.0 * s, cy - 4.4 * s, t, gold);
+                self.line(cx, cy + 1.6 * s, cx, cy + 5.8 * s, t, gold);
+                self.line(cx - 4.6 * s, cy + 6.2 * s, cx + 4.6 * s, cy + 6.2 * s, t, gold);
             }
         }
     }

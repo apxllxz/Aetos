@@ -10,7 +10,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$AetosVersion     = '1.7'
+$AetosVersion     = '1.8'
 $AetosRepo        = 'apxllxz/Aetos'
 $AetosReleasesApi = "https://api.github.com/repos/$AetosRepo/releases/latest"
 Add-Type -AssemblyName PresentationFramework
@@ -413,12 +413,12 @@ function Discover-Mods {
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Aetos Launcher"
-        Width="980" Height="650"
-        MinWidth="900" MinHeight="600"
+        Width="1060" Height="700"
+        MinWidth="960" MinHeight="640"
         WindowStartupLocation="CenterScreen"
         WindowStyle="None"
         ResizeMode="CanMinimize"
-        Background="#DC111217"
+        Background="#E40B0D13"
         Foreground="#F2F4F8"
         FontFamily="Montserrat, Segoe UI Variable Display, Segoe UI"
         TextOptions.TextFormattingMode="Ideal"
@@ -725,7 +725,7 @@ function Discover-Mods {
                             <Image Name="LogoImg" Width="38" Height="26" Stretch="Uniform" VerticalAlignment="Center" Margin="2,0,10,0"/>
                             <TextBlock Text="AETOS" FontSize="17" FontWeight="SemiBold" Foreground="#F6F8FC" VerticalAlignment="Center"/>
                             <Border DockPanel.Dock="Right" HorizontalAlignment="Right" CornerRadius="6" Background="#16FFFFFF" BorderBrush="#24FFFFFF" BorderThickness="1" Padding="7,2" VerticalAlignment="Center">
-                                <TextBlock Name="TxtVersionBadge" Text="1.7" FontSize="11" FontWeight="SemiBold" Foreground="#D4DAE6"/>
+                                <TextBlock Name="TxtVersionBadge" Text="1.8" FontSize="11" FontWeight="SemiBold" Foreground="#D4DAE6"/>
                             </Border>
                         </DockPanel>
                     </Border>
@@ -734,8 +734,14 @@ function Discover-Mods {
                     <StackPanel Grid.Row="1" Margin="0,12,0,0">
                         <RadioButton Name="TabStart" Style="{StaticResource SideTab}" GroupName="Nav" IsChecked="True">
                             <StackPanel>
-                                <TextBlock Text="Start" FontSize="13.5" FontWeight="SemiBold"/>
-                                <TextBlock Text="Hardware, folder &amp; presets" FontSize="11" Foreground="#8892A2" Margin="0,2,0,0"/>
+                                <TextBlock Text="Home" FontSize="13.5" FontWeight="SemiBold"/>
+                                <TextBlock Text="Overview, playtime &amp; setup" FontSize="11" Foreground="#8892A2" Margin="0,2,0,0"/>
+                            </StackPanel>
+                        </RadioButton>
+                        <RadioButton Name="TabAchievements" Style="{StaticResource SideTab}" GroupName="Nav">
+                            <StackPanel>
+                                <TextBlock Text="Achievements" FontSize="13.5" FontWeight="SemiBold"/>
+                                <TextBlock Name="TxtNavAchSub" Text="0 / 54 · 0 G" FontSize="11" Foreground="#E4BE84" Margin="0,2,0,0"/>
                             </StackPanel>
                         </RadioButton>
                         <RadioButton Name="TabGraphics" Style="{StaticResource SideTab}" GroupName="Nav">
@@ -784,7 +790,7 @@ function Discover-Mods {
                 <!-- Top Draggable Header Bar -->
                 <Border Name="DragTop" Grid.Row="0" Background="Transparent" Padding="24,0,14,0">
                     <DockPanel VerticalAlignment="Center">
-                        <TextBlock Name="PageTitle" Text="Start" FontSize="19" FontWeight="SemiBold" Foreground="#F6F8FC" VerticalAlignment="Center"/>
+                        <TextBlock Name="PageTitle" Text="Home" FontSize="19" FontWeight="SemiBold" Foreground="#F6F8FC" VerticalAlignment="Center"/>
                         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" HorizontalAlignment="Right">
                             <Button Name="BtnMin" Style="{StaticResource GlassBtn}" Content="—" Width="34" Height="28" Padding="0" Margin="0,0,6,0" Background="Transparent" BorderBrush="Transparent"/>
                             <Button Name="BtnClose" Style="{StaticResource GlassBtn}" Content="✕" Width="34" Height="28" Padding="0" Background="Transparent" BorderBrush="Transparent"/>
@@ -794,13 +800,67 @@ function Discover-Mods {
 
                 <!-- Page Containers -->
                 <Grid Grid.Row="1" Margin="22,4,22,8">
-                    <!-- PAGE 0: START -->
+                    <!-- PAGE 0: HOME (Hydra Neo Hero + Playtime + Recent Achievements + Setup) -->
                     <ScrollViewer Name="PageStart" VerticalScrollBarVisibility="Auto">
                         <StackPanel Margin="0,0,8,0">
-                            <Border CornerRadius="11" Background="#0DFFFFFF" BorderBrush="#1CFFFFFF" BorderThickness="1" Padding="16,12" Margin="0,0,0,12">
+                            <!-- Hydra Neo Hero Card -->
+                            <Border CornerRadius="14" BorderBrush="#28FFFFFF" BorderThickness="1" Padding="20,18" Margin="0,0,0,12">
+                                <Border.Background>
+                                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                                        <GradientStop Color="#221E2940" Offset="0"/>
+                                        <GradientStop Color="#16141926" Offset="0.55"/>
+                                        <GradientStop Color="#1C0E1824" Offset="1"/>
+                                    </LinearGradientBrush>
+                                </Border.Background>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,16,0">
+                                        <Border HorizontalAlignment="Left" CornerRadius="5" Background="#16FFFFFF" BorderBrush="#26FFFFFF" BorderThickness="1" Padding="8,2" Margin="0,0,0,8">
+                                            <TextBlock Text="AETOS 1.8 · XBOX SERIES LAYER" FontSize="10" FontWeight="SemiBold" Foreground="#B8C4D8"/>
+                                        </Border>
+                                        <TextBlock Text="Grand Theft Auto VI" FontSize="22" FontWeight="Bold" Foreground="#F8FAFC"/>
+                                        <TextBlock Name="TxtGpuInfo" FontSize="12" Foreground="#9EA8B8" Margin="0,4,0,12" TextWrapping="Wrap"/>
+                                        <TextBlock Name="TxtHardwareWarn" FontSize="11.5" Foreground="#E4BE84" Margin="0,0,0,10" TextWrapping="Wrap" Visibility="Collapsed"/>
+                                        <StackPanel Orientation="Horizontal">
+                                            <Button Name="BtnHeroPlay" Style="{StaticResource PrimaryBtn}" Content="▶  Play Game" Height="36" Padding="18,0" Margin="0,0,8,0"/>
+                                            <Button Name="BtnHeroAch" Style="{StaticResource GlassBtn}" Content="🏆  Achievements" Height="36" Padding="14,0"/>
+                                        </StackPanel>
+                                    </StackPanel>
+
+                                    <!-- Right Hydra Neo Stat Tiles (Achievements + Playtime Weekly Bars) -->
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <Border Name="CardHeroAch" Cursor="Hand" Width="156" CornerRadius="11" Background="#50080A10" BorderBrush="#24FFFFFF" BorderThickness="1" Padding="14,12" Margin="0,0,10,0">
+                                            <StackPanel>
+                                                <TextBlock Text="ACHIEVEMENTS" FontSize="9.5" FontWeight="SemiBold" Foreground="#8C96A8"/>
+                                                <TextBlock Name="TxtHeroAchCount" Text="0 / 54" FontSize="21" FontWeight="Bold" Foreground="#F8FAFC" Margin="0,4,0,2"/>
+                                                <TextBlock Name="TxtHeroAchScore" Text="0 / 1,000 G" FontSize="11" Foreground="#F2CB74" Margin="0,0,0,8"/>
+                                                <ProgressBar Name="BarHeroAch" Style="{StaticResource GlassProgress}" Height="6" Value="0" Foreground="#F2CB74"/>
+                                            </StackPanel>
+                                        </Border>
+                                        <Border Width="178" CornerRadius="11" Background="#50080A10" BorderBrush="#24FFFFFF" BorderThickness="1" Padding="14,12">
+                                            <StackPanel>
+                                                <DockPanel>
+                                                    <TextBlock Text="PLAYTIME" FontSize="9.5" FontWeight="SemiBold" Foreground="#8C96A8" VerticalAlignment="Center"/>
+                                                    <TextBlock Name="TxtHeroHours" DockPanel.Dock="Right" HorizontalAlignment="Right" Text="0.0h" FontSize="15" FontWeight="Bold" Foreground="#F8FAFC"/>
+                                                </DockPanel>
+                                                <Grid Name="GridPlaytimeBars" Height="46" Margin="0,8,0,0"/>
+                                            </StackPanel>
+                                        </Border>
+                                    </StackPanel>
+                                </Grid>
+                            </Border>
+
+                            <!-- Recent / Highlighted Achievements Preview Card (Hydra style) -->
+                            <Border CornerRadius="12" Background="#0DFFFFFF" BorderBrush="#1CFFFFFF" BorderThickness="1" Padding="16,14" Margin="0,0,0,12">
                                 <StackPanel>
-                                    <TextBlock Name="TxtGpuInfo" FontSize="13" FontWeight="SemiBold" Foreground="#F2F4F8"/>
-                                    <TextBlock Name="TxtHardwareWarn" FontSize="11.5" Foreground="#E4BE84" Margin="0,4,0,0" TextWrapping="Wrap" Visibility="Collapsed"/>
+                                    <DockPanel Margin="0,0,0,10">
+                                        <TextBlock Text="Recent &amp; Active Achievements" FontSize="13.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                        <Button Name="BtnViewAllAch" DockPanel.Dock="Right" HorizontalAlignment="Right" Style="{StaticResource GlassBtn}" Content="View all 54 →" Padding="12,5"/>
+                                    </DockPanel>
+                                    <StackPanel Name="PanelHomeAchPreview"/>
                                 </StackPanel>
                             </Border>
 
@@ -969,7 +1029,54 @@ function Discover-Mods {
                         </Border>
                     </Grid>
 
-                    <!-- PAGE 4: PROBLEMS -->
+                    <!-- PAGE 1: ACHIEVEMENTS (Hydra Neo + Meritline Trophy Room) -->
+                    <Grid Name="PageAchievements" Visibility="Collapsed">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="*"/>
+                        </Grid.RowDefinitions>
+
+                        <!-- Top Summary & Progress Bar Card -->
+                        <Border Grid.Row="0" CornerRadius="12" Background="#10FFFFFF" BorderBrush="#22FFFFFF" BorderThickness="1" Padding="18,14" Margin="0,0,0,10">
+                            <StackPanel>
+                                <DockPanel Margin="0,0,0,8">
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBlock Text="🏆" FontSize="18" Margin="0,0,8,0" VerticalAlignment="Center"/>
+                                        <TextBlock Name="TxtAchHeaderCount" Text="0 / 54" FontSize="18" FontWeight="Bold" Foreground="#F8FAFC" VerticalAlignment="Center"/>
+                                        <TextBlock Name="TxtAchHeaderPct" Text="0%" FontSize="13" Foreground="#9EA8B8" Margin="10,0,0,0" VerticalAlignment="Center"/>
+                                    </StackPanel>
+                                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                        <TextBlock Name="TxtAchHeaderScore" Text="0 / 1,000 G" FontSize="14" FontWeight="SemiBold" Foreground="#F2CB74" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                                        <Button Name="BtnAchLang" Style="{StaticResource GlassBtn}" Content="PT-BR" Padding="10,4"/>
+                                        <Button Name="BtnAchRefresh" Style="{StaticResource GlassBtn}" Content="Refresh" Padding="10,4" Margin="6,0,0,0"/>
+                                    </StackPanel>
+                                </DockPanel>
+                                <ProgressBar Name="BarAchTotal" Style="{StaticResource GlassProgress}" Height="8" Value="0" Foreground="#F2CB74"/>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Search & Filter Controls Bar -->
+                        <Grid Grid.Row="1" Margin="0,0,0,10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBox Name="TxtAchSearch" Grid.Column="0" Height="34" Margin="0,0,8,0" ToolTip="Filter achievements by name or description"/>
+                            <ComboBox Name="CmbAchFilter" Grid.Column="1" Width="156" Height="34" Margin="0,0,8,0"/>
+                            <ComboBox Name="CmbAchSort" Grid.Column="2" Width="168" Height="34"/>
+                        </Grid>
+
+                        <!-- Scrollable Achievements Card List -->
+                        <Border Grid.Row="2" CornerRadius="12" Background="#0AFFFFFF" BorderBrush="#1AFFFFFF" BorderThickness="1" Padding="10">
+                            <ScrollViewer VerticalScrollBarVisibility="Auto">
+                                <StackPanel Name="PanelAchList" Margin="0,0,6,0"/>
+                            </ScrollViewer>
+                        </Border>
+                    </Grid>
+
+                    <!-- PAGE 5: PROBLEMS -->
                     <ScrollViewer Name="PageProblems" VerticalScrollBarVisibility="Auto" Visibility="Collapsed">
                         <StackPanel Margin="0,0,8,0">
                             <Border CornerRadius="11" Background="#0DFFFFFF" BorderBrush="#1CFFFFFF" BorderThickness="1" Padding="16,14" Margin="0,0,0,12">
@@ -1347,11 +1454,12 @@ $win.FindName('BtnRefreshMods').Add_Click({ Render-ModsUi $lstMods.SelectedIndex
 
 # --- Tab Switching ---
 $pages = @(
-    @{ Radio = $win.FindName('TabStart');    Panel = $win.FindName('PageStart');    Title = 'Start' },
-    @{ Radio = $win.FindName('TabGraphics'); Panel = $win.FindName('PageGraphics'); Title = 'Graphics' },
-    @{ Radio = $win.FindName('TabControls'); Panel = $win.FindName('PageControls'); Title = 'Controls' },
-    @{ Radio = $win.FindName('TabMods');     Panel = $win.FindName('PageMods');     Title = 'Mods' },
-    @{ Radio = $win.FindName('TabProblems'); Panel = $win.FindName('PageProblems'); Title = 'Problems' }
+    @{ Radio = $win.FindName('TabStart');        Panel = $win.FindName('PageStart');        Title = 'Home' },
+    @{ Radio = $win.FindName('TabAchievements'); Panel = $win.FindName('PageAchievements'); Title = 'Achievements' },
+    @{ Radio = $win.FindName('TabGraphics');     Panel = $win.FindName('PageGraphics');     Title = 'Graphics' },
+    @{ Radio = $win.FindName('TabControls');     Panel = $win.FindName('PageControls');     Title = 'Controls' },
+    @{ Radio = $win.FindName('TabMods');         Panel = $win.FindName('PageMods');         Title = 'Mods' },
+    @{ Radio = $win.FindName('TabProblems');     Panel = $win.FindName('PageProblems');     Title = 'Problems' }
 )
 $lblTitle = $win.FindName('PageTitle')
 function Select-Tab([int]$idx) {
@@ -1361,7 +1469,8 @@ function Select-Tab([int]$idx) {
         $pages[$i].Radio.IsChecked = $active
         if ($active) { $lblTitle.Text = $pages[$i].Title }
     }
-    if ($idx -eq 3) { Render-ModsUi $lstMods.SelectedIndex }
+    if ($idx -eq 1) { Render-AchievementsUi }
+    if ($idx -eq 4) { Render-ModsUi $lstMods.SelectedIndex }
 }
 for ($i = 0; $i -lt $pages.Count; $i++) {
     $idx = $i
@@ -1981,8 +2090,391 @@ $win.FindName('BtnUpdateNow').Add_Click({
     $timer.Start()
 })
 
-# Initialize Mods list, Sync state & starting tab
+# --- Native Achievements + Playtime UI ---
+$script:achLangPt = $true
+$script:achScores = @(5, 20, 20, 20, 20, 50, 10, 25, 15, 15, 25, 25, 100, 40, 20, 40, 15, 20, 10, 10, 15, 15, 15, 30, 20, 15, 10, 15, 30, 30, 5, 20, 20, 20, 10, 10, 10, 10, 40, 10, 20, 20, 5, 5, 5, 5, 5, 5, 5, 5, 20, 15, 15, 15)
+$script:achIconCache = @{}
+
+function Get-AchAssetRoot {
+    $candidates = @(
+        (Join-Path $PSScriptRoot 'achievements'),
+        (Join-Path $Root 'bin\achievements'),
+        (Join-Path $Root 'assets\achievements'),
+        'C:\larp-amd\assets\achievements'
+    )
+    foreach ($c in $candidates) {
+        if (Test-Path (Join-Path $c 'catalog_en.tsv')) { return $c }
+    }
+    return $candidates[0]
+}
+
+function Load-AchProgress {
+    $primary = Join-Path $Root 'data\achievements\progress.txt'
+    $legacy  = Join-Path $env:LOCALAPPDATA 'victory\Achievements\progress.txt'
+    $map = @{}
+    $parseInto = {
+        param($path)
+        if (-not (Test-Path -LiteralPath $path)) { return }
+        foreach ($line in Get-Content -LiteralPath $path -ErrorAction SilentlyContinue) {
+            $t = $line.Trim()
+            if (-not $t -or $t.StartsWith('#')) { continue }
+            $parts = $t -split '\s+'
+            if ($parts.Count -lt 3) { continue }
+            $id = 0; $pct = 0; [int64]$at = 0
+            if ([int]::TryParse($parts[0], [ref]$id) -and [int]::TryParse($parts[1], [ref]$pct) -and [int64]::TryParse($parts[2], [ref]$at)) {
+                if ($id -ge 1 -and $id -le 54) {
+                    $pct = [math]::Min(100, [math]::Max(0, $pct))
+                    if ($map.ContainsKey($id)) {
+                        $prev = $map[$id]
+                        $newPct = [math]::Max($prev.Pct, $pct)
+                        $newAt  = if ($at -gt 0 -and ($prev.At -eq 0 -or $at -lt $prev.At)) { $at } else { $prev.At }
+                        $map[$id] = @{ Pct = $newPct; At = $newAt }
+                    } else {
+                        $map[$id] = @{ Pct = $pct; At = $at }
+                    }
+                }
+            }
+        }
+    }
+    & $parseInto $primary
+    $beforeCount = $map.Count
+    & $parseInto $legacy
+    if ($map.Count -gt $beforeCount -and -not (Test-Path -LiteralPath $primary)) {
+        try {
+            New-Item -ItemType Directory -Force (Split-Path -Parent $primary) | Out-Null
+            $outLines = New-Object System.Collections.Generic.List[string]
+            $outLines.Add('# id percent unlocked_unix')
+            foreach ($k in ($map.Keys | Sort-Object)) {
+                $outLines.Add("$k $($map[$k].Pct) $($map[$k].At)")
+            }
+            [IO.File]::WriteAllLines($primary, [string[]]$outLines, $utf8NoBom)
+        } catch { }
+    }
+    return $map
+}
+
+function Load-AchCatalog {
+    $assetRoot = Get-AchAssetRoot
+    $tsvPath = Join-Path $assetRoot ($(if ($script:achLangPt) { 'catalog_pt-BR.tsv' } else { 'catalog_en.tsv' }))
+    if (-not (Test-Path -LiteralPath $tsvPath)) { $tsvPath = Join-Path $assetRoot 'catalog_en.tsv' }
+    $prog = Load-AchProgress
+    $list = New-Object System.Collections.Generic.List[object]
+    $names = @{}; $descs = @{}
+    if (Test-Path -LiteralPath $tsvPath) {
+        foreach ($line in [IO.File]::ReadAllLines($tsvPath, [System.Text.Encoding]::UTF8)) {
+            $cols = $line -split "`t", 3
+            if ($cols.Count -ge 3) {
+                $id = 0
+                if ([int]::TryParse($cols[0].Trim(), [ref]$id)) {
+                    $names[$id] = $cols[1].Trim()
+                    $descs[$id] = $cols[2].Trim()
+                }
+            }
+        }
+    }
+    for ($id = 1; $id -le 54; $id++) {
+        $st = if ($prog.ContainsKey($id)) { $prog[$id] } else { @{ Pct = 0; At = 0 } }
+        $list.Add([pscustomobject]@{
+            Id          = $id
+            Name        = if ($names.ContainsKey($id)) { $names[$id] } else { "Achievement #$id" }
+            Description = if ($descs.ContainsKey($id)) { $descs[$id] } else { '' }
+            Score       = $script:achScores[$id - 1]
+            Pct         = [int]$st.Pct
+            UnlockedAt  = [int64]$st.At
+            Unlocked    = ([int64]$st.At -gt 0)
+            IconPath    = (Join-Path (Join-Path $assetRoot 'icons') "$id.png")
+        })
+    }
+    return $list
+}
+
+function Get-AchBitmap([string]$path) {
+    if (-not (Test-Path -LiteralPath $path)) { return $null }
+    if ($script:achIconCache.ContainsKey($path)) { return $script:achIconCache[$path] }
+    try {
+        $bi = New-Object System.Windows.Media.Imaging.BitmapImage
+        $bi.BeginInit()
+        $bi.UriSource = New-Object Uri($path, [UriKind]::Absolute)
+        $bi.DecodePixelWidth = 64
+        $bi.CacheOption = [System.Windows.Media.Imaging.BitmapCacheOption]::OnLoad
+        $bi.EndInit()
+        $bi.Freeze()
+        $script:achIconCache[$path] = $bi
+        return $bi
+    } catch { return $null }
+}
+
+function Build-AchCard([object]$a, [bool]$compact) {
+    $bc = New-Object System.Windows.Media.BrushConverter
+    $card = New-Object System.Windows.Controls.Border
+    $card.CornerRadius = New-Object System.Windows.CornerRadius(10)
+    $card.Background = $bc.ConvertFromString($(if ($a.Unlocked) { '#14FFFFFF' } else { '#0AFFFFFF' }))
+    $card.BorderBrush = $bc.ConvertFromString($(if ($a.Unlocked) { '#2E9EE0B5' } elseif ($a.Pct -gt 0) { '#2860A5FA' } else { '#16FFFFFF' }))
+    $card.BorderThickness = New-Object System.Windows.Thickness(1)
+    $card.Padding = New-Object System.Windows.Thickness($(if ($compact) { 10 } else { 12 }), $(if ($compact) { 8 } else { 10 }), $(if ($compact) { 12 } else { 14 }), $(if ($compact) { 8 } else { 10 }))
+    $card.Margin = New-Object System.Windows.Thickness(0, 0, 0, $(if ($compact) { 6 } else { 8 }))
+
+    $g = New-Object System.Windows.Controls.Grid
+    $c0 = New-Object System.Windows.Controls.ColumnDefinition; $c0.Width = New-Object System.Windows.GridLength($(if ($compact) { 46 } else { 58 }))
+    $c1 = New-Object System.Windows.Controls.ColumnDefinition; $c1.Width = New-Object System.Windows.GridLength(1, [System.Windows.GridUnitType]::Star)
+    $c2 = New-Object System.Windows.Controls.ColumnDefinition; $c2.Width = New-Object System.Windows.GridLength(0, [System.Windows.GridUnitType]::Auto)
+    $g.ColumnDefinitions.Add($c0); $g.ColumnDefinitions.Add($c1); $g.ColumnDefinitions.Add($c2)
+
+    $iconSize = if ($compact) { 38 } else { 48 }
+    $iconWrap = New-Object System.Windows.Controls.Border
+    $iconWrap.Width = $iconSize; $iconWrap.Height = $iconSize
+    $iconWrap.CornerRadius = New-Object System.Windows.CornerRadius(8)
+    $iconWrap.Background = $bc.ConvertFromString('#28080A10')
+    $iconWrap.BorderBrush = $bc.ConvertFromString($(if ($a.Unlocked) { '#48F2CB74' } else { '#1EFFFFFF' }))
+    $iconWrap.BorderThickness = New-Object System.Windows.Thickness(1)
+    $iconWrap.HorizontalAlignment = 'Left'
+    $iconWrap.ClipToBounds = $true
+    $bmp = Get-AchBitmap $a.IconPath
+    if ($bmp) {
+        $img = New-Object System.Windows.Controls.Image
+        $img.Source = $bmp
+        $img.Stretch = 'UniformToFill'
+        if (-not $a.Unlocked) { $img.Opacity = 0.38 }
+        $iconWrap.Child = $img
+    }
+    [System.Windows.Controls.Grid]::SetColumn($iconWrap, 0)
+    [void]$g.Children.Add($iconWrap)
+
+    $mid = New-Object System.Windows.Controls.StackPanel
+    $mid.VerticalAlignment = 'Center'
+    $mid.Margin = New-Object System.Windows.Thickness(6, 0, 12, 0)
+    $tName = New-Object System.Windows.Controls.TextBlock
+    $tName.Text = $a.Name
+    $tName.FontSize = if ($compact) { 12.5 } else { 13.5 }
+    $tName.FontWeight = 'SemiBold'
+    $tName.Foreground = $bc.ConvertFromString($(if ($a.Unlocked) { '#F8FAFC' } else { '#CBD2DF' }))
+    [void]$mid.Children.Add($tName)
+
+    $tDesc = New-Object System.Windows.Controls.TextBlock
+    $tDesc.Text = $a.Description
+    $tDesc.FontSize = 11.5
+    $tDesc.Foreground = $bc.ConvertFromString('#94A0B2')
+    $tDesc.TextWrapping = 'Wrap'
+    $tDesc.Margin = New-Object System.Windows.Thickness(0, 2, 0, 0)
+    [void]$mid.Children.Add($tDesc)
+
+    if ($a.Unlocked) {
+        $dt = [DateTimeOffset]::FromUnixTimeSeconds($a.UnlockedAt).ToLocalTime().ToString('dd/MM/yyyy · HH:mm')
+        $tSub = New-Object System.Windows.Controls.TextBlock
+        $tSub.Text = if ($script:achLangPt) { "Desbloqueada em $dt" } else { "Unlocked on $dt" }
+        $tSub.FontSize = 10.5
+        $tSub.Foreground = $bc.ConvertFromString('#7EE2A8')
+        $tSub.Margin = New-Object System.Windows.Thickness(0, 4, 0, 0)
+        [void]$mid.Children.Add($tSub)
+    } elseif ($a.Pct -gt 0) {
+        $pWrap = New-Object System.Windows.Controls.Grid
+        $pWrap.Margin = New-Object System.Windows.Thickness(0, 6, 0, 0)
+        $pc0 = New-Object System.Windows.Controls.ColumnDefinition; $pc0.Width = New-Object System.Windows.GridLength(1, [System.Windows.GridUnitType]::Star)
+        $pc1 = New-Object System.Windows.Controls.ColumnDefinition; $pc1.Width = New-Object System.Windows.GridLength(44)
+        $pWrap.ColumnDefinitions.Add($pc0); $pWrap.ColumnDefinitions.Add($pc1)
+        $pb = New-Object System.Windows.Controls.ProgressBar
+        $pb.Style = $win.FindResource('GlassProgress')
+        $pb.Height = 6
+        $pb.Value = $a.Pct
+        $pb.Foreground = $bc.ConvertFromString('#60A5FA')
+        $pb.VerticalAlignment = 'Center'
+        [System.Windows.Controls.Grid]::SetColumn($pb, 0)
+        $pl = New-Object System.Windows.Controls.TextBlock
+        $pl.Text = "$($a.Pct)%"
+        $pl.FontSize = 10.5
+        $pl.FontWeight = 'SemiBold'
+        $pl.Foreground = $bc.ConvertFromString('#93C5FD')
+        $pl.HorizontalAlignment = 'Right'
+        $pl.VerticalAlignment = 'Center'
+        [System.Windows.Controls.Grid]::SetColumn($pl, 1)
+        [void]$pWrap.Children.Add($pb); [void]$pWrap.Children.Add($pl)
+        [void]$mid.Children.Add($pWrap)
+    }
+    [System.Windows.Controls.Grid]::SetColumn($mid, 1)
+    [void]$g.Children.Add($mid)
+
+    $right = New-Object System.Windows.Controls.StackPanel
+    $right.VerticalAlignment = 'Center'
+    $right.HorizontalAlignment = 'Right'
+    $pill = New-Object System.Windows.Controls.Border
+    $pill.CornerRadius = New-Object System.Windows.CornerRadius(6)
+    $pill.Padding = New-Object System.Windows.Thickness(8, 3, 8, 3)
+    $pill.Background = $bc.ConvertFromString($(if ($a.Unlocked) { '#24F2CB74' } else { '#14FFFFFF' }))
+    $pill.BorderBrush = $bc.ConvertFromString($(if ($a.Unlocked) { '#48F2CB74' } else { '#22FFFFFF' }))
+    $pill.BorderThickness = New-Object System.Windows.Thickness(1)
+    $pt = New-Object System.Windows.Controls.TextBlock
+    $pt.Text = "$(if ($a.Unlocked) { '✓ ' } else { '' })$($a.Score) G"
+    $pt.FontSize = 11
+    $pt.FontWeight = 'SemiBold'
+    $pt.Foreground = $bc.ConvertFromString($(if ($a.Unlocked) { '#F7D782' } else { '#94A0B2' }))
+    $pill.Child = $pt
+    [void]$right.Children.Add($pill)
+    [System.Windows.Controls.Grid]::SetColumn($right, 2)
+    [void]$g.Children.Add($right)
+
+    $card.Child = $g
+    return $card
+}
+
+function Render-PlaytimeWidget {
+    $bc = New-Object System.Windows.Media.BrushConverter
+    $ptFile = Join-Path $Root 'data\playtime.txt'
+    $byDay = @{}
+    [int64]$totalSecs = 0
+    if (Test-Path -LiteralPath $ptFile) {
+        foreach ($line in Get-Content -LiteralPath $ptFile -ErrorAction SilentlyContinue) {
+            $t = $line.Trim()
+            if (-not $t -or $t.StartsWith('#')) { continue }
+            $parts = $t -split '\s+'
+            [int64]$s = 0
+            if ($parts.Count -ge 2 -and [int64]::TryParse($parts[1], [ref]$s)) {
+                $byDay[$parts[0]] = ($byDay[$parts[0]] + $s)
+                $totalSecs += $s
+            }
+        }
+    }
+    $hours = [math]::Round($totalSecs / 3600.0, 1)
+    $win.FindName('TxtHeroHours').Text = "{0:N1}h" -f $hours
+
+    $grid = $win.FindName('GridPlaytimeBars')
+    $grid.Children.Clear()
+    $grid.ColumnDefinitions.Clear()
+    $today = [DateTime]::UtcNow.Date
+    $dayLetters = @('S', 'M', 'T', 'W', 'T', 'F', 'S')
+    $vals = @()
+    $labels = @()
+    for ($i = 6; $i -ge 0; $i--) {
+        $d = $today.AddDays(-$i)
+        $k = $d.ToString('yyyy-MM-dd')
+        $vals += [int64]$(if ($byDay.ContainsKey($k)) { $byDay[$k] } else { 0 })
+        $labels += $dayLetters[[int]$d.DayOfWeek]
+    }
+    $maxV = [math]::Max(60, ($vals | Measure-Object -Maximum).Maximum)
+    for ($i = 0; $i -lt 7; $i++) {
+        $cd = New-Object System.Windows.Controls.ColumnDefinition
+        $cd.Width = New-Object System.Windows.GridLength(1, [System.Windows.GridUnitType]::Star)
+        $grid.ColumnDefinitions.Add($cd)
+
+        $sp = New-Object System.Windows.Controls.StackPanel
+        $sp.HorizontalAlignment = 'Center'
+        $sp.VerticalAlignment = 'Bottom'
+        $track = New-Object System.Windows.Controls.Border
+        $track.Width = 12; $track.Height = 30
+        $track.CornerRadius = New-Object System.Windows.CornerRadius(3)
+        $track.Background = $bc.ConvertFromString('#18FFFFFF')
+        $track.VerticalAlignment = 'Bottom'
+        $fillH = if ($vals[$i] -gt 0) { [math]::Max(4, [int][math]::Round(($vals[$i] / [double]$maxV) * 30.0)) } else { 2 }
+        $fill = New-Object System.Windows.Controls.Border
+        $fill.Width = 12; $fill.Height = $fillH
+        $fill.CornerRadius = New-Object System.Windows.CornerRadius(3)
+        $fill.VerticalAlignment = 'Bottom'
+        $fill.Background = $bc.ConvertFromString($(if ($i -eq 6) { '#F2F4F8' } elseif ($vals[$i] -gt 0) { '#94A3B8' } else { '#26FFFFFF' }))
+        $track.Child = $fill
+        [void]$sp.Children.Add($track)
+
+        $lbl = New-Object System.Windows.Controls.TextBlock
+        $lbl.Text = $labels[$i]
+        $lbl.FontSize = 9.5
+        $lbl.Foreground = $bc.ConvertFromString($(if ($i -eq 6) { '#F2F4F8' } else { '#7C8698' }))
+        $lbl.HorizontalAlignment = 'Center'
+        $lbl.Margin = New-Object System.Windows.Thickness(0, 2, 0, 0)
+        [void]$sp.Children.Add($lbl)
+
+        [System.Windows.Controls.Grid]::SetColumn($sp, $i)
+        [void]$grid.Children.Add($sp)
+    }
+}
+
+$cmbAchFilter = $win.FindName('CmbAchFilter')
+foreach ($x in @('All (54)', 'Unlocked', 'In Progress', 'Locked')) { [void]$cmbAchFilter.Items.Add($x) }
+$cmbAchFilter.SelectedIndex = 0
+
+$cmbAchSort = $win.FindName('CmbAchSort')
+foreach ($x in @('Status (Unlocked)', 'Progress (%)', 'Gamerscore (High)', 'Order (#1-#54)')) { [void]$cmbAchSort.Items.Add($x) }
+$cmbAchSort.SelectedIndex = 0
+
+function Render-AchievementsUi {
+    $all = Load-AchCatalog
+    $unlockedList = @($all | Where-Object { $_.Unlocked })
+    $inProgList   = @($all | Where-Object { -not $_.Unlocked -and $_.Pct -gt 0 })
+    $unlockedN    = $unlockedList.Count
+    $unlockedG    = ($unlockedList | Measure-Object -Property Score -Sum).Sum
+    if ($null -eq $unlockedG) { $unlockedG = 0 }
+    $pctTotal     = [math]::Round(($unlockedN * 100.0) / 54.0, 1)
+
+    $win.FindName('TxtNavAchSub').Text      = "$unlockedN / 54 · $unlockedG G"
+    $win.FindName('TxtHeroAchCount').Text   = "$unlockedN / 54"
+    $win.FindName('TxtHeroAchScore').Text   = "$unlockedG / 1,000 G"
+    $win.FindName('BarHeroAch').Value       = $pctTotal
+    $win.FindName('TxtAchHeaderCount').Text = "$unlockedN / 54"
+    $win.FindName('TxtAchHeaderPct').Text   = "$pctTotal%"
+    $win.FindName('TxtAchHeaderScore').Text = "$unlockedG / 1,000 G"
+    $win.FindName('BarAchTotal').Value      = $pctTotal
+
+    $homePanel = $win.FindName('PanelHomeAchPreview')
+    $homePanel.Children.Clear()
+    $preview = @($unlockedList | Sort-Object UnlockedAt -Descending | Select-Object -First 2) +
+               @($inProgList | Sort-Object Pct -Descending | Select-Object -First 2)
+    if ($preview.Count -lt 4) {
+        $seen = @($preview | ForEach-Object { $_.Id })
+        $preview += @($all | Where-Object { $seen -notcontains $_.Id } | Select-Object -First (4 - $preview.Count))
+    }
+    foreach ($a in ($preview | Select-Object -First 4)) {
+        [void]$homePanel.Children.Add((Build-AchCard $a $true))
+    }
+
+    $q = ($win.FindName('TxtAchSearch').Text).Trim().ToLowerInvariant()
+    $flt = $cmbAchFilter.SelectedIndex
+    $srt = $cmbAchSort.SelectedIndex
+
+    $filtered = @($all | Where-Object {
+        $okF = switch ($flt) {
+            1 { $_.Unlocked }
+            2 { (-not $_.Unlocked) -and ($_.Pct -gt 0) }
+            3 { (-not $_.Unlocked) -and ($_.Pct -eq 0) }
+            default { $true }
+        }
+        if (-not $okF) { return $false }
+        if ($q) {
+            return ($_.Name.ToLowerInvariant().Contains($q) -or $_.Description.ToLowerInvariant().Contains($q))
+        }
+        return $true
+    })
+
+    $sorted = switch ($srt) {
+        1 { @($filtered | Sort-Object @{Expression='Pct';Descending=$true}, @{Expression='Score';Descending=$true}, @{Expression='Id';Ascending=$true}) }
+        2 { @($filtered | Sort-Object @{Expression='Score';Descending=$true}, @{Expression='Unlocked';Descending=$true}, @{Expression='Id';Ascending=$true}) }
+        3 { @($filtered | Sort-Object Id) }
+        default { @($filtered | Sort-Object @{Expression='Unlocked';Descending=$true}, @{Expression='Pct';Descending=$true}, @{Expression='UnlockedAt';Descending=$true}, @{Expression='Id';Ascending=$true}) }
+    }
+
+    $listPanel = $win.FindName('PanelAchList')
+    $listPanel.Children.Clear()
+    foreach ($a in $sorted) {
+        [void]$listPanel.Children.Add((Build-AchCard $a $false))
+    }
+}
+
+$win.FindName('TxtAchSearch').Add_TextChanged({ Render-AchievementsUi })
+$cmbAchFilter.Add_SelectionChanged({ Render-AchievementsUi })
+$cmbAchSort.Add_SelectionChanged({ Render-AchievementsUi })
+$win.FindName('BtnAchRefresh').Add_Click({ Render-AchievementsUi })
+$win.FindName('BtnAchLang').Add_Click({
+    $script:achLangPt = -not $script:achLangPt
+    $win.FindName('BtnAchLang').Content = if ($script:achLangPt) { 'PT-BR' } else { 'EN' }
+    Render-AchievementsUi
+})
+$win.FindName('BtnHeroAch').Add_Click({ Select-Tab 1 })
+$win.FindName('BtnViewAllAch').Add_Click({ Select-Tab 1 })
+$win.FindName('CardHeroAch').Add_MouseLeftButtonUp({ Select-Tab 1 })
+$win.FindName('BtnHeroPlay').Add_Click({
+    $win.FindName('BtnStart').RaiseEvent((New-Object System.Windows.RoutedEventArgs([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent)))
+})
+
+# Initialize Mods list, Achievements, Playtime, Sync state & starting tab
 Render-ModsUi -1
+Render-PlaytimeWidget
+Render-AchievementsUi
 if ($firstRun) { Set-Recommended } else { Sync-Picture 'start' }
 if ($Tab -ge 0 -and $Tab -lt $pages.Count) { Select-Tab $Tab }
 if ($SelfTest) {

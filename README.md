@@ -74,10 +74,13 @@ Aetos is tuned and tested **only** on the following system (other AMD, NVIDIA, a
   - Verified in-memory XeMFG unlock for Intel XeSS SDK 3.0.2 (`libxess_fg.dll` 1.3.1.78 / `libxell.dll` 1.3.2.10, adapted from [dashdogy/MFG-Unlocker](https://github.com/dashdogy/MFG-Unlocker), MIT): unlocks 2x-6x on AMD/NVIDIA/Intel using Intel's built-in universal DX12 shader model (`AETOS_XEFG_UNLOCK=0` opt-out), disables 100-350 ms pipeline re-init on live multiplier switches, expands the generated output ring to 2 slots, and bypasses the 45.6-deg camera-turn false scene-cut detector (`AETOS_XEFG_SCENE_CUT=1` opt-out).
   - **GPU-gated Flip-Queue Pacer (`AETOS_XEFG_FLIP_QUEUE=0` opt-out):** raises XeFG's swap chain to 8 backbuffers with dynamic `SetMaximumFrameLatency`, skips Intel's single-frame CPU `Pace()`, and paces every output (`Gen 0..k` + `Real`) on XeFG's D3D12 presentation queue via a `THREAD_PRIORITY_TIME_CRITICAL` `JitterBufferClock` meter thread (`first_at_readiness`) for even 3x-6x cadence without burst judder, plus accurate XeLL simulation markers.
   - Full F10 menu and launcher integration: `Frame generator = xess` and live `off / 2x / 3x / 4x / 5x / 6x` multiplier switching synced across `settings.ini`, F10, and the F9 HUD.
-- **D3D12 Glassmorphism overlays & launcher**
-  - Hardware-accelerated monochrome frosted-glass backdrop blur behind the F9 telemetry HUD, F10 settings menu, and F12 screenshot toast (opt-out: `AETOS_OVERLAY_GLASS=0`).
-  - Sidebar-tabbed F10 overlay with 2x supersampled ClearType typography, full mouse support (click tabs, toggles, dropdowns, and wheel scrolling), and a live read-only **Mods** tab.
-  - Matching WPF Acrylic Glassmorphism launcher ([tools/launcher.ps1](tools/launcher.ps1)) with a **Mods** tab for priority ordering, enable/disable toggles, and conflict detection.
+- **Native Achievements & Playtime Tracking (no external mod required)**
+  - Native in-process `libHttpClient.GDK.dll` IAT hook tracking all **54 achievements (1,000 G)** in real time, including partial progress bars and automatic import of existing Meritline (`progress.txt`) unlocks (opt-out: `AETOS_ACHIEVEMENTS=0`).
+  - D3D12 smoked frosted-glass trophy unlock toasts with Xbox-style audio cues (`unlock.wav` / `unlock-rare.wav` for 30+ G), plus a live **F10 → Achievements** tab.
+  - Built-in daily playtime tracker (`data\playtime.txt`) powering the Hydra Neo 7-day activity bar chart in the launcher.
+- **D3D12 Glassmorphism overlays & Hydra Neo launcher**
+  - Hardware-accelerated monochrome frosted-glass backdrop blur behind the F9 telemetry HUD, F10 settings menu (with live **Mods** and **Achievements** tabs), and F12 screenshot / trophy toasts (opt-out: `AETOS_OVERLAY_GLASS=0`).
+  - Reworked WPF Acrylic Glassmorphism launcher ([tools/launcher.ps1](tools/launcher.ps1)) inspired by Hydra Neo: hero overview with playtime graph & recent trophies, dedicated **Achievements** tab (all 54 PNG icons, PT-BR/EN toggle, search, filter, sort, progress bars), **Mods** manager, and built-in GitHub auto-updater.
 - **Mod support (`mods\` + `mods.ini`)**
   - Ported `larpcity/larp` native `.dll`/`.asi` loader improvements: `ViceHook.dll` `.asi` delegation, `LARP_HOST_NAME` main-module spoofing while loading mods, and delay-loaded `winmm.dll` proxy support.
   - Priority load ordering and per-mod enable/disable persisted in `mods.ini`, compatible with native DLL plugins such as [Meritline](https://github.com/iamdopamine/Meritline) (`Achievements.dll`).
@@ -134,6 +137,7 @@ Output binary: `target\release\larp.exe`.
 - [larpcity/larp](https://github.com/larpcity/larp) — upstream reference for CPU/submission optimizations and mod loader
 - [skuza-oss/vodka](https://github.com/skuza-oss/vodka) & GIMZZY (`GimzzyLarpSrcV3.0.0`, GPL-3.0-or-later) — audio crackling fix suite
 - [dashdogy/MFG-Unlocker](https://github.com/dashdogy/MFG-Unlocker) (MIT) — verified XeSS 3.0.2 host-unlock architecture for XeMFG
+- [iamdopamine/Meritline](https://github.com/iamdopamine/Meritline) (MIT, Copyright (c) 2026 SumoNoir) — achievement catalog (EN / PT-BR), Gamerscore table, 54 icons, audio cues, and `progressUpdate` schema
 - [Marvisak/VIctory](https://github.com/Marvisak/VIctory) — original compatibility layer
 
 Licensed under **GPL-3.0-or-later**. See [LICENSE](LICENSE).

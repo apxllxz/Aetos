@@ -2800,3 +2800,97 @@ pub fn speech(blake3_hex: &str, base: usize) {
         }
     }
 }
+
+// ---- Native Aetos Achievements (`libHttpClient.GDK.dll` IAT hook) ----
+
+const ACH_SLOT_SET_BODY_BYTES: usize = 0x6794070;
+const ACH_SLOT_SET_BODY_STRING: usize = 0x6794078;
+
+static ACH_ORIG_BYTES: AtomicUsize = AtomicUsize::new(0);
+static ACH_ORIG_STRING: AtomicUsize = AtomicUsize::new(0);
+
+unsafe extern "system" fn ach_set_body_bytes(call: *mut c_void, body: *const u8, size: u32) -> i32 {
+    if !body.is_null() && size > 0 && size <= 64 * 1024 {
+        // SAFETY: title passes a valid buffer of `size` bytes.
+        let slice = unsafe { std::slice::from_raw_parts(body, size as usize) };
+        larp_hle::achievements::on_http_body(slice);
+    }
+    let orig = ACH_ORIG_BYTES.load(Ordering::Acquire);
+    // SAFETY: saved original function pointer with matching ABI.
+    let f: unsafe extern "system" fn(*mut c_void, *const u8, u32) -> i32 = unsafe { std::mem::transmute(orig) };
+    unsafe { f(call, body, size) }
+}
+
+unsafe extern "system" fn ach_set_body_string(call: *mut c_void, body: *const core::ffi::c_char) -> i32 {
+    if !body.is_null() {
+        // SAFETY: title passes a NUL-terminated C string.
+        let slice = unsafe { core::ffi::CStr::from_ptr(body).to_bytes() };
+        larp_hle::achievements::on_http_body(slice);
+    }
+    let orig = ACH_ORIG_STRING.load(Ordering::Acquire);
+    // SAFETY: saved original function pointer with matching ABI.
+    let f: unsafe extern "system" fn(*mut c_void, *const core::ffi::c_char) -> i32 = unsafe { std::mem::transmute(orig) };
+    unsafe { f(call, body) }
+}
+
+unsafe fn patch_iat_slot(slot_addr: usize, hook_fn: usize, orig_out: &AtomicUsize) -> bool {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn VirtualQuery(addr: *const c_void, buf: *mut [usize; 6], len: usize) -> usize;
+        fn VirtualProtect(addr: *const c_void, size: usize, new_prot: u32, old_prot: *mut u32) -> i32;
+    }
+    let mut mbi = [0usize; 6];
+    if unsafe { VirtualQuery(slot_addr as *const c_void, &mut mbi, 48) } == 0 {
+        return false;
+    }
+    let state = mbi[4] as u32;
+    if state != 0x1000 {
+        return false;
+    }
+    let slot = unsafe { &*(slot_addr as *const AtomicUsize) };
+    let expected = slot.load(Ordering::Acquire);
+    if expected < 0x10000 {
+        return false;
+    }
+    let mut target_mbi = [0usize; 6];
+    if unsafe { VirtualQuery(expected as *const c_void, &mut target_mbi, 48) } == 0
+        || (target_mbi[4] as u32) != 0x1000
+    {
+        return false;
+    }
+    let prot = ((target_mbi[4] >> 32) as u32) & 0xFF;
+    if !matches!(prot, 0x20 | 0x40 | 0x80) {
+        return false;
+    }
+    orig_out.store(expected, Ordering::Release);
+    let mut old = 0u32;
+    if unsafe { VirtualProtect(slot_addr as *const c_void, size_of::<usize>(), 0x04, &mut old) } == 0 {
+        return false;
+    }
+    let ok = slot.compare_exchange(expected, hook_fn, Ordering::AcqRel, Ordering::Acquire).is_ok();
+    let mut ignored = 0u32;
+    let _ = unsafe { VirtualProtect(slot_addr as *const c_void, size_of::<usize>(), old, &mut ignored) };
+    ok
+}
+
+/// Installs native Aetos achievement tracking by hooking the title's `libHttpClient.GDK.dll`
+/// request-body IAT slots (opt-out: `AETOS_ACHIEVEMENTS=0`).
+pub fn achievements(base: usize) {
+    if std::env::var("AETOS_ACHIEVEMENTS").ok().as_deref() == Some("0") {
+        tracing::info!("achievements: disabled via AETOS_ACHIEVEMENTS=0");
+        return;
+    }
+    larp_hle::achievements::init();
+    // SAFETY: image is mapped at `base` with resolved IAT before title entry executes.
+    let ok_bytes = unsafe {
+        patch_iat_slot(base + ACH_SLOT_SET_BODY_BYTES, ach_set_body_bytes as *const () as usize, &ACH_ORIG_BYTES)
+    };
+    let ok_str = unsafe {
+        patch_iat_slot(base + ACH_SLOT_SET_BODY_STRING, ach_set_body_string as *const () as usize, &ACH_ORIG_STRING)
+    };
+    if ok_bytes || ok_str {
+        tracing::info!(bytes_hook = ok_bytes, string_hook = ok_str, "achievements: installed native libHttpClient IAT hooks");
+    } else {
+        tracing::debug!("achievements: libHttpClient IAT slots not matched for this build");
+    }
+}

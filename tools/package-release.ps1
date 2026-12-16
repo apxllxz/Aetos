@@ -32,6 +32,9 @@ Copy-Item "tools\dist\bin\*.ps1" $stageBin -Force
 Copy-Item "tools\launcher.ps1" (Join-Path $stageBin "launcher.ps1") -Force
 Copy-Item "assets\aetos-logo.png" (Join-Path $stageBin "aetos-logo.png") -Force
 Copy-Item "assets\aetos-logo.ico" (Join-Path $stageBin "aetos-logo.ico") -Force
+if (Test-Path "assets\achievements") {
+    Copy-Item "assets\achievements" (Join-Path $stageBin "achievements") -Recurse -Force
+}
 Copy-Item "LICENSE" (Join-Path $stage "LICENSE") -Force
 Copy-Item "README.md" (Join-Path $stage "README.md") -Force
 Copy-Item $BinaryPath (Join-Path $stageBin "larp.exe") -Force

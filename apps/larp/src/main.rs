@@ -34,7 +34,7 @@ use clap::{Parser, Subcommand, ValueEnum};
 #[derive(Parser)]
 #[command(
     name = "Aetos",
-    version = option_env!("LARP_VERSION").unwrap_or("aetos-1.7"),
+    version = option_env!("LARP_VERSION").unwrap_or("aetos-1.8"),
     about = "Aetos — Xbox Series compatibility layer for Windows (tuned for Ryzen 7 5700X / RX 6800 XT)"
 )]
 struct Cli {

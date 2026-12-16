@@ -48,8 +48,13 @@ const REPEAT_EVERY: Duration = Duration::from_millis(90);
 /// Options shown at once; the list scrolls past them.
 const VISIBLE: usize = 11;
 
-const TAB_COUNT: usize = 4;
+const TAB_COUNT: usize = 5;
 const MODS_TAB: usize = 3;
+const ACHIEVEMENTS_TAB: usize = 4;
+
+fn is_readonly_tab(page: usize) -> bool {
+    page == MODS_TAB || page == ACHIEVEMENTS_TAB
+}
 
 #[derive(Default)]
 pub(super) struct Menu {
@@ -76,6 +81,8 @@ pub(super) struct Menu {
     playstation: bool,
     /// Cached installed mod list (refreshed whenever the menu opens or Mods tab is selected).
     mods: Vec<larp_core::mods::ModEntry>,
+    /// Cached sorted achievement list (refreshed when Achievements tab is opened).
+    achievements: Vec<crate::achievements::AchievementView>,
     /// Mouse hover state (tab index and visible row slot).
     hover_tab: Option<usize>,
     hover_row: Option<usize>,
@@ -93,9 +100,28 @@ fn on_page(s: &State, page: usize) -> Vec<usize> {
         .collect()
 }
 
+fn refresh_achievements(s: &mut State) {
+    let mut list = crate::achievements::list();
+    list.sort_by(|a, b| {
+        let rank = |x: &crate::achievements::AchievementView| {
+            if x.unlocked_at != 0 {
+                0u8
+            } else if x.pct > 0 {
+                1u8
+            } else {
+                2u8
+            }
+        };
+        rank(a).cmp(&rank(b)).then(b.pct.cmp(&a.pct)).then(a.id.cmp(&b.id))
+    });
+    s.menu.achievements = list;
+}
+
 fn page_len(s: &State, page: usize) -> usize {
     if page == MODS_TAB {
         s.menu.mods.len()
+    } else if page == ACHIEVEMENTS_TAB {
+        s.menu.achievements.len()
     } else {
         on_page(s, page).len()
     }
@@ -199,7 +225,7 @@ pub fn mouse_button(client_x: i32, client_y: i32, client_w: u32, client_h: u32, 
                 show(s);
                 return true;
             }
-            if s.menu.edit.is_some() && page != MODS_TAB {
+            if s.menu.edit.is_some() && !is_readonly_tab(page) {
                 let list = on_page(s, page);
                 let at = s.menu.cursor[page].min(list.len().saturating_sub(1));
                 if let Some(&o) = list.get(at) {
@@ -229,6 +255,8 @@ pub fn mouse_button(client_x: i32, client_y: i32, client_w: u32, client_h: u32, 
                 s.menu.hover_row = None;
                 if tab_idx == MODS_TAB {
                     s.menu.mods = larp_core::mods::discover();
+                } else if tab_idx == ACHIEVEMENTS_TAB {
+                    refresh_achievements(s);
                 }
                 clamp_scroll(s, tab_idx);
                 show(s);
@@ -243,7 +271,7 @@ pub fn mouse_button(client_x: i32, client_y: i32, client_w: u32, client_h: u32, 
             let was_selected = s.menu.cursor[page] == target_idx;
             s.menu.cursor[page] = target_idx;
             s.menu.note = None;
-            if page != MODS_TAB && !right && (on_control || was_selected) {
+            if !is_readonly_tab(page) && !right && (on_control || was_selected) {
                 let list = on_page(s, page);
                 if let Some(&o) = list.get(target_idx) {
                     if let Some(var) = s.opts[o].def.env.filter(|_| s.opts[o].env.is_some()) {
@@ -294,7 +322,7 @@ pub fn mouse_wheel(delta: i16) -> bool {
     }
     let page = s.menu.page;
     let steps = ((i32::from(delta).abs() + 60) / 120).clamp(1, 3) as usize;
-    if s.menu.edit.is_some() && page != MODS_TAB {
+    if s.menu.edit.is_some() && !is_readonly_tab(page) {
         let list = on_page(s, page);
         let at = s.menu.cursor[page].min(list.len().saturating_sub(1));
         if let Some(&o) = list.get(at) {
@@ -385,6 +413,7 @@ pub fn input(held: u32, anything: bool) -> bool {
             s.menu.hover_tab = None;
             s.menu.hover_row = None;
             s.menu.mods = larp_core::mods::discover();
+            refresh_achievements(s);
             show(s);
         }
         return true;
@@ -433,8 +462,8 @@ fn close(s: &mut State) {
 fn act_on(s: &mut State, act: u32) {
     let page = s.menu.page;
     s.menu.note = None;
-    if page == MODS_TAB {
-        let len = s.menu.mods.len();
+    if is_readonly_tab(page) {
+        let len = page_len(s, page);
         if act & (LEFT | PREV_PAGE) != 0 {
             s.menu.page = (page + TAB_COUNT - 1) % TAB_COUNT;
         } else if act & (RIGHT | NEXT_PAGE) != 0 {
@@ -451,6 +480,11 @@ fn act_on(s: &mut State, act: u32) {
             }
         }
         let next_page = s.menu.page;
+        if next_page == MODS_TAB {
+            s.menu.mods = larp_core::mods::discover();
+        } else if next_page == ACHIEVEMENTS_TAB {
+            refresh_achievements(s);
+        }
         clamp_scroll(s, next_page);
         return;
     }
@@ -499,11 +533,15 @@ fn act_on(s: &mut State, act: u32) {
         s.menu.page = (page + TAB_COUNT - 1) % TAB_COUNT;
         if s.menu.page == MODS_TAB {
             s.menu.mods = larp_core::mods::discover();
+        } else if s.menu.page == ACHIEVEMENTS_TAB {
+            refresh_achievements(s);
         }
     } else if act & (RIGHT | NEXT_PAGE) != 0 {
         s.menu.page = (page + 1) % TAB_COUNT;
         if s.menu.page == MODS_TAB {
             s.menu.mods = larp_core::mods::discover();
+        } else if s.menu.page == ACHIEVEMENTS_TAB {
+            refresh_achievements(s);
         }
     } else if act & CONFIRM != 0 {
         match s.opts[o].def.env.filter(|_| s.opts[o].env.is_some()) {
@@ -640,6 +678,7 @@ fn show(s: &State) {
         (larp_core::i18n::text("menu.page.untested"), "Engine & experimental", MenuIcon::Untested),
         (larp_core::i18n::text("menu.page.discord"), "Rich Presence profile", MenuIcon::Discord),
         ("Mods", "Load order & status", MenuIcon::Mods),
+        ("Achievements", "Trophies & progress", MenuIcon::Trophy),
     ];
     let tabs: Vec<MenuTab> = tab_specs
         .iter()
@@ -658,6 +697,69 @@ fn show(s: &State) {
     } else {
         "Click / Scroll / Arrows   Left-Right tab   Enter change   Esc / F10 close".to_owned()
     };
+
+    if page == ACHIEVEMENTS_TAB {
+        let (unlocked_n, total_n, unlocked_g, total_g) = crate::achievements::summary();
+        let pct_done = if total_n > 0 { (unlocked_n * 100) / total_n } else { 0 };
+        let total = s.menu.achievements.len();
+        let top = s.menu.top[page].min(total.saturating_sub(VISIBLE));
+        let at = s.menu.cursor[page].min(total.saturating_sub(1));
+        let mut items = Vec::with_capacity(VISIBLE);
+        for slot in 0..VISIBLE {
+            let Some(a) = s.menu.achievements.get(top + slot) else { break };
+            let (status_text, status_tone) = if a.unlocked_at != 0 {
+                ("Unlocked".to_owned(), Tone::Now)
+            } else if a.pct > 0 {
+                (format!("{}%", a.pct), Tone::Value)
+            } else {
+                ("Locked".to_owned(), Tone::Dim)
+            };
+            items.push(MenuItem {
+                label: a.name.clone(),
+                value: status_text,
+                value_tone: status_tone,
+                when: format!("{} G", a.score),
+                when_tone: if a.unlocked_at != 0 { Tone::Fixed } else { Tone::Dim },
+                selected: top + slot == at,
+                editing: false,
+                is_toggle: None,
+                read_only: true,
+            });
+        }
+        let (about, effect, effect_tone) = if let Some(a) = s.menu.achievements.get(at) {
+            let eff = if a.unlocked_at != 0 {
+                format!("Unlocked  ·  +{} G  (100%)", a.score)
+            } else if a.pct > 0 {
+                format!("In progress: {}%  ·  Reward: {} G", a.pct, a.score)
+            } else {
+                format!("Locked  ·  Reward: {} G", a.score)
+            };
+            let tone = if a.unlocked_at != 0 { Tone::Now } else if a.pct > 0 { Tone::Value } else { Tone::Dim };
+            (a.description.clone(), eff, tone)
+        } else {
+            ("Native Aetos achievements tracked locally.".to_owned(), String::new(), Tone::Dim)
+        };
+        overlay::show_menu(MenuView {
+            brand: "AETOS".to_owned(),
+            version: overlay::version().to_owned(),
+            tabs,
+            page_title,
+            page_about: format!("{unlocked_n} / {total_n} unlocked ({pct_done}%)  ·  {unlocked_g} / {total_g} G"),
+            items,
+            scroll_top: top,
+            scroll_visible: VISIBLE,
+            scroll_total: total,
+            about,
+            effect,
+            effect_tone,
+            note: String::new(),
+            hints,
+            hover_tab: s.menu.hover_tab,
+            hover_row: s.menu.hover_row,
+            dropdown: None,
+        });
+        return;
+    }
 
     if page == MODS_TAB {
         let total = s.menu.mods.len();
