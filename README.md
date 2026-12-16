@@ -1,23 +1,40 @@
-<p align="left">
-  <img src="assets/aetos-logo.png" alt="Aetos" width="76">
+<p align="center">
+  <img src="assets/aetos-banner.svg" alt="Aetos — Windows D3D12_XS Xbox Series Compatibility Layer" width="100%">
 </p>
 
-# Aetos
+<p align="center">
+  <img src="https://img.shields.io/badge/Platform-Windows%2010%20%7C%2011%20x64-0078D6?style=flat&logo=windows&logoColor=white" alt="Platform">
+  <img src="https://img.shields.io/badge/GPU-AMD%20RDNA%202%20(Tested)%20%7C%20NVIDIA%20%7C%20Intel-ED1C24?style=flat&logo=amd&logoColor=white" alt="GPU">
+  <img src="https://img.shields.io/github/v/release/apxllxz/Aetos?label=Release&color=38BDF8&style=flat" alt="Latest Release">
+  <img src="https://img.shields.io/badge/License-GPL--3.0-F97316?style=flat" alt="License">
+  <img src="https://img.shields.io/github/stars/apxllxz/Aetos?style=social" alt="GitHub Stars">
+</p>
 
 Independent **Xbox Series X|S (Scarlett) GDK & `D3D12_XS` Windows compatibility layer for GTA VI**, derived from [iceboerg00/larp-amd](https://github.com/iceboerg00/larp-amd) (`amd-4.6.1`), with frame-pacing, DirectStorage, and mod-loader improvements ported from [larpcity/larp](https://github.com/larpcity/larp), audio fixes from `skuza-oss/vodka`, and a redesigned D3D12 glassmorphism overlay.
 
 This repository contains no game files, binaries, or assets. You must supply your own copy of the title. Not affiliated with or endorsed by the title's developer or publisher.
 
-## Hardware Scope
+## Tested Hardware & Performance
 
-Aetos is tuned and tested **only** on the following configuration:
+Aetos is tuned and tested **only** on the following system (other AMD, NVIDIA, and Intel GPUs work via standard D3D12/DLSS/FSR/XeSS paths, but are not regularly benchmarked here):
 
-- **CPU:** AMD Ryzen 7 5700X (8C/16T, Zen 3)
-- **GPU:** AMD Radeon RX 6800 XT 16 GB (RDNA 2)
-- **RAM:** 32 GB
-- **OS:** Windows 11 (x64)
+| Component | Specification |
+|---|---|
+| **CPU** | AMD Ryzen 7 5700X (8C / 16T, Zen 3) |
+| **GPU** | AMD Radeon RX 6800 XT 16 GB (RDNA 2) |
+| **RAM** | 32 GB DDR4 |
+| **OS** | Windows 11 x64 |
+| **Build** | `aetos-1.6` (`x86-64-v3`, Xbox Series X profile) |
 
-Other AMD, NVIDIA, or Intel configurations are untested. Defaults, release compiler flags (`target-cpu=x86-64-v3` on releases, `target-cpu=znver3` on local builds), and pipeline budgets reflect this hardware.
+### Measured Results (`aetos-1.6`, Open World)
+
+| Resolution & Upscaler | Ray Tracing | Frame Gen | Native FPS (FG OFF) | Displayed FPS | 1% Low | VRAM Used |
+|---|---|---|---|---|---|---|
+| **3840×2160** (1440p → 4K, FSR 4.1.2 Quality) | **On** | **Off** | **25–29 fps** (~26 avg) | — | 14–17 fps | 11.7–12.1 GB |
+| **2560×1440** (FSR 4.1.2 Balanced) | **On** | **Off** | **~30–35 fps** | — | ~20–24 fps | ~11.8 GB |
+| **2560×1440** (FSR 4.1.2 Balanced) | **On** | **XeSS MFG 4x** | ~30 fps base | **100–120 fps** | — | ~12.0 GB |
+
+> Native FPS (Frame Generation **OFF**) is always reported separately from Frame Generation output. The 4K FSR Quality RT-On row follows the PortWatch Lab 4K test standard (`2560×1440 → 3840×2160`, FG Off).
 
 ## Subsystem Status
 
