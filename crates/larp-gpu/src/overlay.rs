@@ -281,7 +281,7 @@ pub(crate) fn shown() -> bool {
 
 /// The embedded Aetos build version string.
 pub fn version() -> &'static str {
-    option_env!("LARP_VERSION").unwrap_or("aetos-1.6")
+    option_env!("LARP_VERSION").unwrap_or("aetos-1.7")
 }
 
 /// Normalizes full build / `git describe` strings (e.g. `aetos-1.5-2-g2cbb3c1-dirty`)
@@ -303,7 +303,7 @@ pub(crate) fn short_version(ver: &str) -> &str {
             s = &s[..head];
         }
     }
-    if s.is_empty() { "1.6" } else { s }
+    if s.is_empty() { "1.7" } else { s }
 }
 
 // ---------------------------------------------------------------------------

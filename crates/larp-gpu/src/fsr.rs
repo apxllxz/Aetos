@@ -124,6 +124,43 @@ pub fn ready() -> bool {
 /// The version the last context made runs, as the runtime names it.
 static RUNNING: Mutex<Option<String>> = Mutex::new(None);
 
+/// FSR version preference set via `settings.ini` / F10 menu.
+pub const VERSION_AUTO: u32 = 0;
+pub const VERSION_31: u32 = 1;
+pub const VERSION_4: u32 = 2;
+
+static ASKED_VERSION: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(VERSION_AUTO);
+
+/// Sets the requested FSR upscaler version (`None` / `0` = auto: FSR 3.1 on RDNA 2, newest else;
+/// `1` = FSR 3.1; `2` = FSR 4). Overridden by `LARP_FSR_VERSION` if set.
+pub fn ask_version(which: Option<u32>) {
+    let v = match which {
+        Some(VERSION_31) => VERSION_31,
+        Some(VERSION_4) => VERSION_4,
+        _ => VERSION_AUTO,
+    };
+    ASKED_VERSION.store(v, Relaxed);
+}
+
+/// Current requested FSR version mode ([`VERSION_AUTO`], [`VERSION_31`], or [`VERSION_4`]).
+pub fn asked_version() -> u32 {
+    ASKED_VERSION.load(Relaxed)
+}
+
+fn resolve_requested_version(env: Option<&str>, asked: u32, is_rdna2: bool) -> Option<String> {
+    if let Some(v) = env.map(str::trim).filter(|s| !s.is_empty()) {
+        if v.eq_ignore_ascii_case("auto") || v.eq_ignore_ascii_case("default") {
+            return is_rdna2.then(|| "3.1".to_owned());
+        }
+        return Some(v.to_owned());
+    }
+    match asked {
+        VERSION_31 => Some("3.1".to_owned()),
+        VERSION_4 => Some("4".to_owned()),
+        _ => is_rdna2.then(|| "3.1".to_owned()),
+    }
+}
+
 /// The FSR version that answers: the one the last context made runs, else
 /// the newest the runtime offers (the one it picks).
 pub fn version() -> Option<String> {
@@ -234,27 +271,31 @@ pub(crate) fn create(desc: *const u8) -> (Context, u32) {
     let Some(mut backend) = ffx::backend() else { return refused("no host device", ffx::ERROR) };
     let version = title_version(desc);
     let mut version_desc = UpscaleVersion { header: Header::new(ffx::CREATE_UPSCALE_VERSION), version: version.unwrap_or(0) };
-    let mut override_desc = std::env::var("LARP_FSR_VERSION")
-        .ok()
-        .map(|s| s.trim().to_owned())
-        .filter(|s| !s.is_empty())
-        .and_then(|want| {
-            ffx::versions(ffx::CREATE_UPSCALE)
-                .into_iter()
-                .find(|(_, name)| name == &want || name.starts_with(&format!("{want}.")))
-                .map(|(id, name)| {
-                    tracing::info!(requested = %want, selected = %name, id = format_args!("{id:#x}"), "FSR: overriding upscaler version (LARP_FSR_VERSION)");
-                    ffx::OverrideVersion {
-                        header: Header::new(ffx::OVERRIDE_VERSION),
-                        version_id: id,
-                    }
-                })
-        });
+    let env_ver = std::env::var("LARP_FSR_VERSION").ok();
+    let requested_ver = resolve_requested_version(env_ver.as_deref(), asked_version(), crate::host::is_rdna2());
+    let mut override_desc = requested_ver.and_then(|want| {
+        ffx::versions(ffx::CREATE_UPSCALE)
+            .into_iter()
+            .find(|(_, name)| name == &want || name.starts_with(&format!("{want}.")))
+            .map(|(id, name)| {
+                tracing::info!(
+                    requested = %want,
+                    selected = %name,
+                    id = format_args!("{id:#x}"),
+                    rdna2 = crate::host::is_rdna2(),
+                    "FSR: overriding upscaler version"
+                );
+                ffx::OverrideVersion {
+                    header: Header::new(ffx::OVERRIDE_VERSION),
+                    version_id: id,
+                }
+            })
+    });
     if version.is_some() {
-        backend.header.next = &mut version_desc.header;
         if let Some(ref mut ov) = override_desc {
             version_desc.header.next = &mut ov.header;
         }
+        backend.header.next = &mut version_desc.header;
     } else if let Some(ref mut ov) = override_desc {
         backend.header.next = &mut ov.header;
     }
@@ -473,4 +514,23 @@ pub(crate) fn report(frames: f64) -> String {
         DESTROYED.load(Relaxed),
         REFUSED.load(Relaxed),
     )
+}
+
+#[cfg(test)]
+mod version_tests {
+    use super::*;
+
+    #[test]
+    fn rdna2_auto_picks_fsr31_while_explicit_overrides_win() {
+        // Auto on RDNA 2 avoids heavy ML emulation and picks FSR 3.1
+        assert_eq!(resolve_requested_version(None, VERSION_AUTO, true).as_deref(), Some("3.1"));
+        // Auto on RDNA 3/4 leaves None so runtime picks newest (FSR 4)
+        assert_eq!(resolve_requested_version(None, VERSION_AUTO, false), None);
+        // Explicit F10/settings choice overrides auto
+        assert_eq!(resolve_requested_version(None, VERSION_4, true).as_deref(), Some("4"));
+        assert_eq!(resolve_requested_version(None, VERSION_31, false).as_deref(), Some("3.1"));
+        // Explicit LARP_FSR_VERSION env var wins over settings choice
+        assert_eq!(resolve_requested_version(Some("4.1.2"), VERSION_31, true).as_deref(), Some("4.1.2"));
+        assert_eq!(resolve_requested_version(Some("auto"), VERSION_4, true).as_deref(), Some("3.1"));
+    }
 }

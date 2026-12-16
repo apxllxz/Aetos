@@ -145,7 +145,7 @@ pub fn run() -> Result<()> {
     // one (the same version the `--version` line prints).
     entries.push((
         "version.txt".to_owned(),
-        format!("Aetos {}\n", option_env!("LARP_VERSION").unwrap_or("aetos-1.6")).into_bytes(),
+        format!("Aetos {}\n", option_env!("LARP_VERSION").unwrap_or("aetos-1.7")).into_bytes(),
     ));
     let mut add_file = |zip_name: String, path: &Path| add_text_file(&mut entries, zip_name, path);
 

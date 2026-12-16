@@ -542,7 +542,7 @@ mod sampler {
             // card with how busy it was in the frame line's last second and
             // its own memory in use; and the time since the start.
             let mut rows = Vec::new();
-            let build_ver = option_env!("LARP_VERSION").unwrap_or("aetos-1.6");
+            let build_ver = option_env!("LARP_VERSION").unwrap_or("aetos-1.7");
             let ver_fit = fit(build_ver, COLUMNS.saturating_sub(8) as usize);
             rows.push(Row {
                 band: Band::Title,

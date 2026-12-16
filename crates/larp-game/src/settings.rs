@@ -38,6 +38,8 @@ pub enum Target {
     /// What answers the title's upscaler (`larp_gpu::dlss`): 0 the
     /// title's own, 1 DLSS, 2 FSR.
     Upscaler,
+    /// AMD FSR upscaler version (`larp_gpu::fsr`): 0 auto (3.1 on RDNA 2, newest else), 1 FSR 3.1, 2 FSR 4.
+    FsrVersion,
     /// The upscaled picture's sharpening (`larp_gpu::sharpen`): 0 off
     /// to 1.
     Sharpening,
@@ -91,6 +93,7 @@ impl Target {
         match self {
             Target::Field { .. } | Target::OutputSize { .. } => None,
             Target::Upscaler => Some("DLSS where the card has it, else FSR"),
+            Target::FsrVersion => Some("auto (3.1 on RDNA 2, newest else)"),
             Target::UpscalerScale => Some("performance"),
             Target::Sharpening => Some("off"),
             Target::Exposure => Some("0.0 EV"),
@@ -122,6 +125,7 @@ impl Target {
             | Target::Reflex
             | Target::AntiLag2
             | Target::Upscaler
+            | Target::FsrVersion
             | Target::Sharpening
             | Target::Exposure
             | Target::Borderless
@@ -347,6 +351,16 @@ pub const SETTINGS: &[Setting] = &[
         ],
         when: When::Reset,
         env: Some("LARP_UPSCALER_SCALE"),
+    },
+    Setting {
+        key: "fsr_version",
+        page: Page::Picture,
+        label: "FSR version",
+        about: "AMD FSR upscaler generation: auto selects FSR 3.1 on RDNA 2 (RX 6000) to avoid heavy ML shader emulation (+5-8 FPS at 4K) and FSR 4 on RDNA 3/4. Pick 3.1 or 4 to override live.",
+        target: Target::FsrVersion,
+        choices: &[c("3.1", 1.0), c("4", 2.0)],
+        when: When::Reset,
+        env: Some("LARP_FSR_VERSION"),
     },
     Setting {
         key: "upscaler_sharpening",

@@ -10,7 +10,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$AetosVersion     = '1.6'
+$AetosVersion     = '1.7'
 $AetosRepo        = 'apxllxz/Aetos'
 $AetosReleasesApi = "https://api.github.com/repos/$AetosRepo/releases/latest"
 Add-Type -AssemblyName PresentationFramework
@@ -181,6 +181,7 @@ $ownUpscaler = if ($isNvidia) { 'dlss' } else { 'fsr' }
 $upNow       = Get-Set 'upscaler' $ownUpscaler
 $upscalers   = Only-For-Card @(@('FSR (AMD; all GPUs)', 'fsr'), @('DLSS (NVIDIA only)', 'dlss'), @('Game native (no FG)', 'off')) $notHere $upNow
 $modes       = @(@('Native (AA only)', 'native'), @('Quality', 'quality'), @('Balanced (default)', 'balanced'), @('Performance', 'performance'), @('Ultra performance', 'ultra performance'))
+$fsrVers     = @(@('Auto (3.1 on RX 6000, newest else)', 'default'), @('FSR 3.1 (fastest on RDNA 2)', '3.1'), @('FSR 4 (ML, sharpest)', '4'))
 $sharps      = @(@('Off (default)', 'off'), @('0.2', '0.2'), @('0.4', '0.4'), @('0.6', '0.6'), @('0.8', '0.8'), @('1.0', '1'))
 $fgNow       = & {
     $gen = Get-Set 'frame_generator' ''
@@ -724,7 +725,7 @@ function Discover-Mods {
                             <Image Name="LogoImg" Width="38" Height="26" Stretch="Uniform" VerticalAlignment="Center" Margin="2,0,10,0"/>
                             <TextBlock Text="AETOS" FontSize="17" FontWeight="SemiBold" Foreground="#F6F8FC" VerticalAlignment="Center"/>
                             <Border DockPanel.Dock="Right" HorizontalAlignment="Right" CornerRadius="6" Background="#16FFFFFF" BorderBrush="#24FFFFFF" BorderThickness="1" Padding="7,2" VerticalAlignment="Center">
-                                <TextBlock Name="TxtVersionBadge" Text="1.6" FontSize="11" FontWeight="SemiBold" Foreground="#D4DAE6"/>
+                                <TextBlock Name="TxtVersionBadge" Text="1.7" FontSize="11" FontWeight="SemiBold" Foreground="#D4DAE6"/>
                             </Border>
                         </DockPanel>
                     </Border>
@@ -1146,6 +1147,7 @@ $cDisplay  = Add-WpfChoice $pScreen  'Display mode'      $displays    (Index-Of 
 $cRate     = Add-WpfChoice $pScreen  'Frame-rate cap'    $rates       (Index-Of $rates (Get-Set 'frame_rate' '60')) 'Base title frame cap before frame generation.'
 $cUp       = Add-WpfChoice $pUpscale 'Upscaler'          $upscalers   (Index-Of $upscalers $upNow) 'FSR or DLSS required for frame generation.'
 $cMode     = Add-WpfChoice $pUpscale 'Upscaler quality'  $modes       (Index-Of $modes (Get-Set 'upscaler_mode' 'balanced')) 'Internal render scale quality.'
+$cFsrVer   = Add-WpfChoice $pUpscale 'FSR version'       $fsrVers     (Index-Of $fsrVers (Get-Set 'fsr_version' 'default')) 'Auto picks FSR 3.1 on RDNA 2 (RX 6000) to avoid heavy ML emulation (+5-8 FPS at 4K) and FSR 4 on RDNA 3/4. Switchable live in F10.'
 $cSharp    = Add-WpfChoice $pUpscale 'Sharpening'        $sharps      (Index-Of $sharps (Get-Set 'upscaler_sharpening' 'off')) 'Upscaler sharpening strength.'
 $cFrameGen = Add-WpfChoice $pUpscale 'Frame generation'  $fgs         (Index-Of $fgs $fgNow) 'Intel XeSS MFG (2x-6x on AMD/NVIDIA/Intel), FSR FG, or DLSS FG. Live-configurable in F10.'
 $cLag      = Add-WpfChoice $pUpscale 'Low latency'       $lowLags     (Index-Of $lowLags $lagNow) 'AMD Anti-Lag 2 or NVIDIA Reflex.'
@@ -1407,6 +1409,7 @@ function Sync-Picture([string]$changed) {
         $up = $upscalers[$cUp.SelectedIndex][1]
         $f  = $fgs[$cFrameGen.SelectedIndex][1]
         $cMode.IsEnabled  = ($up -ne 'off')
+        $cFsrVer.IsEnabled = ($up -eq 'fsr')
         $cSharp.IsEnabled = ($up -ne 'off')
         $cProxy.IsEnabled = ($f -like 'fsr*')
         $cFgVer.IsEnabled = ($f -like 'fsr*')
@@ -1433,6 +1436,7 @@ function Set-Recommended {
     $cTex.SelectedIndex     = Index-Of $textures $(if ($vramGb -gt 0 -and $vramGb -le 8) { '1 level down' } else { 'full' })
     $cUp.SelectedIndex      = Index-Of $upscalers $ownUpscaler
     $cMode.SelectedIndex    = Index-Of $modes 'balanced'
+    $cFsrVer.SelectedIndex  = Index-Of $fsrVers 'default'
     $fgRec = if ($isNvidia) { 'dlss2' } elseif ($vramGb -eq 0 -or $vramGb -ge 11) { 'xess2' } else { 'off' }
     $cFrameGen.SelectedIndex = Index-Of $fgs $fgRec
     $cLag.SelectedIndex     = Index-Of $lowLags $lagDefault
@@ -1494,6 +1498,7 @@ function Save-Choices {
         frame_rate          = $rates[$cRate.SelectedIndex][1]
         upscaler            = $up
         upscaler_mode       = $modes[$cMode.SelectedIndex][1]
+        fsr_version         = $fsrVers[$cFsrVer.SelectedIndex][1]
         upscaler_sharpening = $sharps[$cSharp.SelectedIndex][1]
         frame_generation    = $(if ($fgPick -match '^(xess|fsr|dlss)([2-6])$') { $Matches[2] + 'x' } else { 'off' })
         frame_generator     = $(if ($fgPick -like 'xess*') { 'xess' } elseif ($fgPick -like 'dlss*') { 'dlss' } else { 'fsr' })

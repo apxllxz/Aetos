@@ -116,7 +116,7 @@ fn name(upscaler: u32) -> &'static str {
 
 /// The upscaler of what is asked or taken.
 fn upscaler_of(taken: u64) -> u32 {
-    (taken >> UPSCALER_SHIFT) as u32
+    ((taken >> UPSCALER_SHIFT) & 0xFF) as u32
 }
 
 /// The upscaler asked for, as it can answer: the default is DLSS where it
@@ -131,7 +131,10 @@ fn asked_upscaler() -> u32 {
 }
 
 fn asked_for() -> u64 {
-    u64::from(ASKED_SCALE.load(Relaxed)) | u64::from(asked_upscaler()) << UPSCALER_SHIFT
+    let fsr_ver = if asked_upscaler() == FSR { crate::fsr::asked_version() } else { 0 };
+    u64::from(ASKED_SCALE.load(Relaxed))
+        | (u64::from(asked_upscaler()) << UPSCALER_SHIFT)
+        | (u64::from(fsr_ver) << 40)
 }
 
 /// Asks for an upscaler: [`OWN`], [`DLSS`] or [`FSR`]; `None` (or any other

@@ -62,6 +62,13 @@ thread_local! {
     static TARGET_VIEWS: std::cell::OnceCell<TargetViews> = const { std::cell::OnceCell::new() };
 }
 
+static HOST_RDNA2: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether the active host GPU is AMD RDNA 2 (RX 6000 series).
+pub(crate) fn is_rdna2() -> bool {
+    HOST_RDNA2.load(Ordering::Relaxed)
+}
+
 pub(crate) struct Host {
     pub(crate) device: ID3D12Device,
     /// The host queues, by `crate::queues::GRAPHICS` and `COMPUTE`.
@@ -2080,6 +2087,7 @@ fn create() -> windows::core::Result<Host> {
                 && options[1] != 0
         };
         let rdna2 = is_amd && crate::amdgen::rdna2_workarounds(generation, byte_offset_views);
+        HOST_RDNA2.store(rdna2, Ordering::Relaxed);
         larp_shader::emit::set_host_rdna2(rdna2);
         let native_half = is_amd && crate::half_probe::matches(&device, &queue).unwrap_or(false);
         let native16_ops = {
