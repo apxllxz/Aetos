@@ -158,7 +158,7 @@ pub(crate) fn save(buffer: &ID3D12Resource, footprint: &D3D12_PLACED_SUBRESOURCE
 /// Shows a themed frosted-glass toast notification at top-center for `long`.
 pub fn toast(icon: crate::overlay::ToastIcon, title: String, subtitle: String, long: std::time::Duration) {
     let number = NOTE.fetch_add(1, Ordering::AcqRel) + 1;
-    crate::overlay::show_toast(crate::overlay::ToastView { icon, title, subtitle });
+    crate::overlay::show_toast(crate::overlay::ToastView { icon, icon_id: None, kicker: None, title, subtitle });
     let _ = std::thread::Builder::new().name("aetos note".into()).spawn(move || {
         std::thread::sleep(long);
         if NOTE.load(Ordering::Acquire) == number {

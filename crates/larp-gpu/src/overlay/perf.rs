@@ -25,8 +25,25 @@
 
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
-/// Toggles of the panel so far, odd while it shows; [`UNREAD`] until the
-/// environment was read.
+/// Display mode of the F9 performance overlay: cycles `Off -> Compact -> Expanded -> Off`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u32)]
+pub(crate) enum Mode {
+    Off = 0,
+    Compact = 1,
+    Expanded = 2,
+}
+
+fn mode_from_toggles(t: u32) -> Mode {
+    match t % 3 {
+        1 => Mode::Compact,
+        2 => Mode::Expanded,
+        _ => Mode::Off,
+    }
+}
+
+/// Toggles of the panel so far (`% 3`: 0 = Off, 1 = Compact, 2 = Expanded);
+/// [`UNREAD`] until the environment was read.
 static TOGGLES: AtomicU32 = AtomicU32::new(UNREAD);
 const UNREAD: u32 = u32::MAX;
 
@@ -36,21 +53,36 @@ fn toggles() -> u32 {
     if t != UNREAD {
         return t;
     }
-    let on = std::env::var("AETOS_PERF_OVERLAY")
+    let init = match std::env::var("AETOS_PERF_OVERLAY")
         .or_else(|_| std::env::var("LARP_PERF_OVERLAY"))
-        .is_ok_and(|v| !matches!(v.trim(), "" | "0"));
-    let _ = TOGGLES.compare_exchange(UNREAD, u32::from(on), Ordering::AcqRel, Ordering::Acquire);
+        .as_deref()
+        .map(str::trim)
+    {
+        Ok("2" | "expanded" | "full") => Mode::Expanded as u32,
+        Ok(v) if !matches!(v, "" | "0" | "off" | "false") => Mode::Compact as u32,
+        _ => Mode::Off as u32,
+    };
+    let _ = TOGGLES.compare_exchange(UNREAD, init, Ordering::AcqRel, Ordering::Acquire);
     TOGGLES.load(Ordering::Acquire)
 }
 
-/// Shows the panel if it is hidden, hides it if it shows.
+/// Cycles the performance HUD: `Off -> Compact -> Expanded -> Off`.
 pub fn toggle() {
     toggles();
     // Under the sampler's lock, so that a panel being made as it is hidden
-    // is not shown after.
-    let _sampler = sampler::lock();
-    if TOGGLES.fetch_add(1, Ordering::AcqRel).wrapping_add(1) % 2 == 0 {
-        super::hide_corner();
+    // is not shown after, and Compact -> Expanded refreshes immediately.
+    let mut sampler = sampler::lock();
+    let next = TOGGLES.fetch_add(1, Ordering::AcqRel).wrapping_add(1);
+    match mode_from_toggles(next) {
+        Mode::Off => {
+            *sampler = None;
+            super::hide_corner();
+        }
+        Mode::Compact | Mode::Expanded => {
+            if let Some(s) = sampler.as_mut() {
+                s.force_refresh();
+            }
+        }
     }
 }
 
@@ -84,11 +116,11 @@ mod sampler {
 
     use super::super::{Band, Panel, Row, Span, Tone};
     use crate::hostmem::{Place, Pool};
-    use super::{BUSY, COPIED, Ordering, PRESENTS, TOGGLES, toggles};
+    use super::{BUSY, COPIED, Mode, Ordering, PRESENTS, TOGGLES, mode_from_toggles, toggles};
 
-    /// The panel's width in characters, enough for "resolution" and a
-    /// render and output size of 4K. The graph has a bar for each three
-    /// pixels of it before scaling ([`GRAPH`] frames).
+    /// Compact HUD width (sleek essential metrics).
+    const COMPACT_COLUMNS: u16 = 28;
+    /// Expanded HUD width, enough for "resolution" and a render and output size of 4K.
     const COLUMNS: u16 = 36;
     const GRAPH: usize = COLUMNS as usize * 4;
     /// How often the panel is made anew.
@@ -157,17 +189,24 @@ mod sampler {
 
     /// One of the title's frames reached the host's present (on either
     /// path).
+    impl Sampler {
+        pub(super) fn force_refresh(&mut self) {
+            self.refreshed = None;
+        }
+    }
+
     pub(crate) fn frame() {
-        if toggles() % 2 == 0 {
+        if mode_from_toggles(toggles()) == Mode::Off {
             return;
         }
         let mut held = lock();
         let t = TOGGLES.load(Ordering::Acquire);
-        if t % 2 == 0 {
+        let mode = mode_from_toggles(t);
+        if mode == Mode::Off {
             return;
         }
         let now = Instant::now();
-        if held.as_ref().is_none_or(|s| s.toggles != t) {
+        if held.is_none() {
             *held = Some(Sampler {
                 toggles: t,
                 last: now,
@@ -181,6 +220,7 @@ mod sampler {
             });
         }
         let s = held.as_mut().expect("made above");
+        s.toggles = t;
         if s.refreshed.is_some() {
             let ms = now.duration_since(s.last).as_secs_f32() * 1000.0;
             s.times.push_back(ms);
@@ -202,7 +242,11 @@ mod sampler {
         if s.presents.len() > PRESENT_SAMPLES {
             s.presents.pop_front();
         }
-        let panel = s.panel(now);
+        let panel = match mode {
+            Mode::Compact => s.panel_compact(),
+            Mode::Expanded => s.panel(now),
+            Mode::Off => return,
+        };
         super::super::show_in_corner(panel);
     }
 
@@ -488,7 +532,124 @@ mod sampler {
         }
     }
 
+    /// Compact F9 HUD: sleek, minimal essentials for everyday gameplay.
+    fn right_in(cols: u16, text: impl Into<String>, tone: Tone) -> Span {
+        let text = text.into();
+        span(cols.saturating_sub(larp_core::i18n::display_width(&text) as u16), text, tone)
+    }
+
+    fn line_in(cols: u16, label: &str, value: impl Into<String>, tone: Tone) -> Row {
+        let value = value.into();
+        let room = usize::from(cols).saturating_sub(larp_core::i18n::display_width(&value) + 1);
+        Row {
+            band: Band::Plain,
+            spans: vec![span(0, fit(label, room), Tone::Dim), right_in(cols, value, tone)],
+        }
+    }
+
     impl Sampler {
+        fn panel_compact(&self) -> Panel {
+            let cols = COMPACT_COLUMNS;
+            let each = crate::dlssfg::generated_each();
+            let xess = crate::xefg::status().map(|(_, shown_each)| shown_each);
+            let shown = match (self.presents.front(), self.presents.back()) {
+                (Some(&(t0, c0)), Some(&(t1, c1))) if (each > 0 || xess.is_some()) && t1 > t0 => {
+                    let rate = (c1 - c0) as f64 / t1.duration_since(t0).as_secs_f64();
+                    let amd = crate::fsrfg::proxy() && crate::dlssfg::running() == Some(crate::dlssfg::Generator::Fsr);
+                    Some(match xess {
+                        Some(shown_each) => rate * f64::from(shown_each),
+                        None if amd => rate * f64::from(each + 1),
+                        None => rate,
+                    })
+                }
+                _ => None,
+            };
+            let (mut n, mut sum) = (0u32, 0.0f32);
+            for &ms in self.times.iter().rev() {
+                if sum >= RATE_OVER_MS {
+                    break;
+                }
+                (n, sum) = (n + 1, sum + ms);
+            }
+            let longest = self.times.iter().copied().fold(0.0f32, f32::max);
+            let mut head = Vec::new();
+            if n > 0 {
+                let rate = format!("{:.0}", n as f32 * 1000.0 / sum);
+                let mut after = rate.chars().count() as u16 * 2 + 1;
+                head.push(span(0, rate, Tone::Heading));
+                if let Some(shown) = shown {
+                    let shown = format!("({shown:.0})");
+                    let width = shown.chars().count() as u16;
+                    head.push(span(after, shown, Tone::Rgb(GENERATED)));
+                    after += width + 1;
+                }
+                head.push(span(after, "fps", Tone::Dim));
+                head.push(right_in(cols, format!("{:.1} ms", sum / n as f32), Tone::Value));
+            } else {
+                head.push(span(0, "-", Tone::Dim));
+                head.push(span(3, "fps", Tone::Dim));
+            }
+
+            let mut rows = Vec::with_capacity(8);
+            rows.push(Row {
+                band: Band::Title,
+                spans: vec![span(0, "AETOS", Tone::Heading), right_in(cols, "F9 · Compact", Tone::Dim)],
+            });
+            rows.push(Row { band: Band::Head, spans: head });
+
+            // Mini frametime sparkline (last ~96 frames)
+            let mut sorted: Vec<f32> = self.times.iter().copied().collect();
+            sorted.sort_by(f32::total_cmp);
+            let median = sorted.get(sorted.len() / 2).copied().unwrap_or(0.0);
+            let top = longest.max(1000.0 / 30.0);
+            let bar_cap = (cols as usize) * 3;
+            let skip = self.times.len().saturating_sub(bar_cap);
+            let bars = self
+                .times
+                .iter()
+                .skip(skip)
+                .map(|&ms| {
+                    let tone = if ms > 1.5 * median { Tone::Fixed } else { Tone::Value };
+                    ((ms / top * 255.0).clamp(0.0, 255.0) as u8, tone)
+                })
+                .collect();
+            rows.push(Row { band: Band::Bars(bars), spans: Vec::new() });
+
+            // 1% low
+            let mut slowest: Vec<f32> = self.minute.iter().copied().collect();
+            slowest.sort_by(|a, b| b.total_cmp(a));
+            if slowest.len() >= LOWS_LEAST {
+                let k = ((slowest.len() as f32 * 0.01).ceil() as usize).max(1);
+                let low1 = slowest[..k].iter().sum::<f32>() / k as f32;
+                rows.push(line_in(cols, "1% low", format!("{:.0} fps  {low1:.1} ms", 1000.0 / low1), Tone::Value));
+            } else {
+                rows.push(line_in(cols, "1% low", "-", Tone::Dim));
+            }
+
+            // GPU %
+            let busy = f32::from_bits(BUSY.load(Ordering::Relaxed));
+            if !busy.is_nan() {
+                rows.push(line_in(cols, "GPU", format!("{busy:.0}%"), Tone::Value));
+            }
+
+            // VRAM (with auto-guard indicator if active)
+            if let Some(g) = crate::host::host().and_then(|h| h.video_memory_groups()) {
+                let over = if g[0][1] > g[0][0] { Tone::Fixed } else { Tone::Value };
+                let guard = if crate::cardmem::vram_guard_active() { " · GUARD" } else { "" };
+                rows.push(line_in(
+                    cols,
+                    "VRAM",
+                    format!("{:.1} / {:.1} GB{guard}", gb(g[0][1]), gb(g[0][0])),
+                    if !guard.is_empty() { Tone::Fixed } else { over },
+                ));
+            }
+
+            // RAM
+            rows.push(line_in(cols, "RAM", format!("{:.1} GB", gb(crate::host::private_resident())), Tone::Value));
+
+            Panel { columns: cols, rows }
+        }
+
         fn panel(&mut self, now: Instant) -> Panel {
             // The title's frames: the last second's rate, large, and its
             // frame time; after the rate, in brackets, what the swap chain
@@ -542,7 +703,9 @@ mod sampler {
             // card with how busy it was in the frame line's last second and
             // its own memory in use; and the time since the start.
             let mut rows = Vec::new();
-            let build_ver = option_env!("LARP_VERSION").unwrap_or("aetos-1.8");
+            let build_ver = option_env!("AETOS_VERSION")
+                .or(option_env!("LARP_VERSION"))
+                .unwrap_or("aetos-1.9");
             let ver_fit = fit(build_ver, COLUMNS.saturating_sub(8) as usize);
             rows.push(Row {
                 band: Band::Title,
@@ -717,6 +880,9 @@ mod sampler {
                     Tone::Fixed,
                 ));
             }
+            if crate::cardmem::vram_guard_active() {
+                rows.push(line("VRAM guard", "active (-1 mip band)", Tone::Fixed));
+            }
             Panel { columns: COLUMNS, rows }
         }
     }
@@ -724,6 +890,16 @@ mod sampler {
     #[cfg(test)]
     mod tests {
         use super::{bare, fit, fsr, mode_key};
+        use crate::overlay::perf::{Mode, mode_from_toggles};
+
+        #[test]
+        fn f9_cycles_off_compact_expanded_off() {
+            assert_eq!(mode_from_toggles(0), Mode::Off);
+            assert_eq!(mode_from_toggles(1), Mode::Compact);
+            assert_eq!(mode_from_toggles(2), Mode::Expanded);
+            assert_eq!(mode_from_toggles(3), Mode::Off);
+            assert_eq!(mode_from_toggles(4), Mode::Compact);
+        }
 
         #[test]
         fn names_lose_marks_clock_cores_and_graphics() {

@@ -1821,6 +1821,10 @@ impl Store {
             self.trim_to_limit(frame);
             return;
         };
+        if crate::cardmem::take_emergency_trim() {
+            while self.drop_oldest(frame).is_some() {}
+            return;
+        }
         self.limit = kept_limit(f.target(), kept_cap());
         self.trim_to_limit(frame);
         let going: u64 = self.going.iter().map(|g| g.2).sum();
@@ -2022,10 +2026,11 @@ pub(crate) fn kept_bytes() -> u64 {
 pub(crate) fn submission() {
     static LAST_TRIM_FRAME: AtomicU64 = AtomicU64::new(u64::MAX);
     let frame = crate::frame::current();
-    if LAST_TRIM_FRAME.load(Relaxed) == frame {
+    let urgent = crate::cardmem::emergency_trim_pending();
+    if !urgent && LAST_TRIM_FRAME.load(Relaxed) == frame {
         return;
     }
-    if LAST_TRIM_FRAME.swap(frame, Relaxed) == frame {
+    if !urgent && LAST_TRIM_FRAME.swap(frame, Relaxed) == frame {
         return;
     }
     with_mips(|m| m.store.trim());

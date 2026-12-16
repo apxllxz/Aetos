@@ -193,6 +193,7 @@ fn write_atomic(path: &Path, text: &str) {
 }
 
 struct ToastEvent {
+    id: u32,
     name: String,
     description: String,
     score: u32,
@@ -241,7 +242,9 @@ pub fn init() {
                 play_unlock_sound(ev.score >= 30);
                 larp_gpu::overlay::show_toast(larp_gpu::overlay::ToastView {
                     icon: larp_gpu::overlay::ToastIcon::Trophy,
-                    title: format!("{}  ·  +{} G", ev.name, ev.score),
+                    icon_id: Some(ev.id),
+                    kicker: Some(format!("ACHIEVEMENT UNLOCKED  ·  +{} G", ev.score)),
+                    title: ev.name,
                     subtitle: ev.description,
                 });
                 std::thread::sleep(Duration::from_secs(5));
@@ -333,7 +336,7 @@ pub fn on_http_body(body: &[u8]) {
             if let Some(tx) = TOAST_TX.get()
                 && let Ok(sender) = tx.lock()
             {
-                let _ = sender.send(ToastEvent { name, description: desc, score });
+                let _ = sender.send(ToastEvent { id, name, description: desc, score });
             }
         }
     }

@@ -11,7 +11,10 @@
 
 mod aetos_logo;
 mod font;
+mod icons;
 pub mod perf;
+
+pub use icons::{UiSound, play_ui_sound};
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -125,6 +128,29 @@ pub struct MenuDropdown {
     pub scroll_top: usize,
 }
 
+/// Rich achievement card for the Hydra Neo F10 -> Achievements tab.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AchievementCard {
+    pub id: u32,
+    pub name: String,
+    pub description: String,
+    pub score: u32,
+    pub pct: u8,
+    pub unlocked: bool,
+    pub unlocked_label: String,
+    pub selected: bool,
+}
+
+/// Structured state for the Hydra Neo F10 -> Achievements tab.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AchievementsPage {
+    pub unlocked_count: usize,
+    pub total_count: usize,
+    pub unlocked_score: u32,
+    pub total_score: u32,
+    pub cards: Vec<AchievementCard>,
+}
+
 /// Structured state for the redesigned two-column sidebar F10 settings menu.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MenuView {
@@ -134,6 +160,7 @@ pub struct MenuView {
     pub page_title: String,
     pub page_about: String,
     pub items: Vec<MenuItem>,
+    pub achievements: Option<AchievementsPage>,
     pub scroll_top: usize,
     pub scroll_visible: usize,
     pub scroll_total: usize,
@@ -173,6 +200,7 @@ struct MenuBounds {
     back: [u32; 2],
     scale: f32,
     dropdown: Option<DropdownBounds>,
+    is_achievements: bool,
 }
 
 static MENU_BOUNDS: Mutex<Option<MenuBounds>> = Mutex::new(None);
@@ -185,10 +213,12 @@ pub enum ToastIcon {
     Trophy,
 }
 
-/// Sleek frosted-glass toast notification shown at top-center (e.g. F12 screenshot).
+/// Sleek Hydra Neo obsidian toast notification shown at top-center (F12 screenshot, Trophy unlock).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToastView {
     pub icon: ToastIcon,
+    pub icon_id: Option<u32>,
+    pub kicker: Option<String>,
     pub title: String,
     pub subtitle: String,
 }
@@ -283,7 +313,9 @@ pub(crate) fn shown() -> bool {
 
 /// The embedded Aetos build version string.
 pub fn version() -> &'static str {
-    option_env!("LARP_VERSION").unwrap_or("aetos-1.8")
+    option_env!("AETOS_VERSION")
+        .or(option_env!("LARP_VERSION"))
+        .unwrap_or("aetos-1.9")
 }
 
 /// Normalizes full build / `git describe` strings (e.g. `aetos-1.5-2-g2cbb3c1-dirty`)
@@ -682,6 +714,11 @@ const MENU_CTRL_W: f32 = 204.0;
 pub const MENU_DD_MAX_VISIBLE: usize = 8;
 const MENU_DD_ITEM_H: f32 = 28.0;
 const MENU_DD_PAD_Y: f32 = 6.0;
+pub const ACH_VISIBLE: usize = 6;
+const ACH_HEADER_H: f32 = 72.0;
+const ACH_LIST_Y: f32 = MENU_CARD_Y + ACH_HEADER_H + 12.0;
+const ACH_CARD_H: f32 = 62.0;
+const ACH_CARD_GAP: f32 = 7.0;
 
 fn dropdown_bounds(dd: &MenuDropdown) -> DropdownBounds {
     let vis = dd.options.len().clamp(1, MENU_DD_MAX_VISIBLE);
@@ -747,6 +784,21 @@ pub fn menu_hit(
         if idx < tab_count && in_tab_y <= MENU_TAB_H {
             return MenuHit::Tab(idx);
         }
+    }
+    // Rich Achievements cards hit test
+    if b.is_achievements {
+        let rx = MENU_MAIN_X;
+        let rx_end = MENU_MAIN_X + MENU_MAIN_W - 14.0;
+        if (rx..=rx_end).contains(&lx) && ly >= ACH_LIST_Y {
+            let rel_y = ly - ACH_LIST_Y;
+            let stride = ACH_CARD_H + ACH_CARD_GAP;
+            let slot = (rel_y / stride) as usize;
+            let in_card_y = rel_y - (slot as f32 * stride);
+            if slot < visible_rows && in_card_y <= ACH_CARD_H {
+                return MenuHit::Row { slot, on_control: false, control_left: false };
+            }
+        }
+        return MenuHit::Inside;
     }
     // Settings / Mods rows hit test
     let rx = MENU_MAIN_X + MENU_LIST_PAD_X;
@@ -817,10 +869,12 @@ fn raster_menu(view: &MenuView, s: f32) -> Picture {
     let trad = larp_core::i18n::language() == "zh-TW";
     let one = (1.0 * s).round().max(1.0) as u32;
 
-    // --- Left Sidebar (subtle darker smoked plane + 1px hairline separator) ---
+    // --- Left Sidebar (Hydra Neo deep obsidian plane + crisp specular separator) ---
     let sidebar_w = px(MENU_SIDEBAR_W);
-    c.fill_rect(0, 0, sidebar_w, h, [6, 7, 10, 62]);
-    c.fill_rect(sidebar_w, 0, sidebar_w + one, h, [255, 255, 255, 24]);
+    c.fill_rect(0, 0, sidebar_w, h, [6, 8, 14, 138]);
+    // Subtle indigo studio top-edge aura inside sidebar
+    c.fill_rect(0, 0, sidebar_w, px(2.0).max(1), [138, 124, 255, 58]);
+    c.fill_rect(sidebar_w, 0, sidebar_w + one, h, [255, 255, 255, 28]);
 
     // Brand header block (top-left of sidebar) with transparent Aetos infinity logo
     let brand_h = px(64.0);
@@ -867,61 +921,88 @@ fn raster_menu(view: &MenuView, s: f32) -> Picture {
     // Subtle brand bottom divider
     c.fill_rect(px(14.0), brand_h, sidebar_w - px(14.0), brand_h + one, [255, 255, 255, 16]);
 
-    // Vertical Sidebar Tabs (with active + mouse hover states; bottom-left footer card removed)
+    // Vertical Sidebar Tabs (Hydra Neo 3D depth, subtle lift on hover & glowing active pill)
     let mut tab_y = MENU_TAB_TOP;
     for (ti, tab) in view.tabs.iter().enumerate() {
         let th = MENU_TAB_H;
         let hovered = view.hover_tab == Some(ti) && !tab.active;
+        let lift = if hovered { -1.5f32 } else { 0.0f32 };
+        let ty = tab_y + lift;
         if tab.active {
+            // Soft 3D drop shadow under active tab
             c.rounded_rect(
                 12.0 * s,
-                tab_y * s,
+                (ty + 3.0) * s,
                 212.0 * s,
                 th * s,
-                10.0 * s,
-                Some([255, 255, 255, 24]),
-                Some([255, 255, 255, 44]),
+                11.0 * s,
+                Some([0, 0, 0, 82]),
+                None,
             );
-            c.rounded_rect(15.5 * s, (tab_y + 14.0) * s, 3.0 * s, 30.0 * s, 1.5 * s, Some([250, 251, 254, 235]), None);
+            // Elevated obsidian-indigo active tab surface
+            c.rounded_rect(
+                12.0 * s,
+                ty * s,
+                212.0 * s,
+                th * s,
+                11.0 * s,
+                Some([28, 34, 54, 205]),
+                Some([132, 146, 255, 118]),
+            );
+            // Top 1px specular bevel highlight
+            c.fill_rect(px(22.0), px(ty + 1.0), px(214.0), px(ty + 1.0) + one, [255, 255, 255, 42]);
+            // Glowing indigo-cyan vertical accent bar
+            c.rounded_rect(15.5 * s, (ty + 12.0) * s, 3.2 * s, 34.0 * s, 1.6 * s, Some([124, 168, 255, 245]), None);
         } else if hovered {
+            // 3D hover lift drop shadow + illuminated obsidian border
             c.rounded_rect(
                 12.0 * s,
-                tab_y * s,
+                (ty + 3.5) * s,
                 212.0 * s,
                 th * s,
-                10.0 * s,
-                Some([255, 255, 255, 12]),
-                Some([255, 255, 255, 22]),
+                11.0 * s,
+                Some([0, 0, 0, 68]),
+                None,
             );
+            c.rounded_rect(
+                12.0 * s,
+                ty * s,
+                212.0 * s,
+                th * s,
+                11.0 * s,
+                Some([22, 27, 42, 168]),
+                Some([132, 152, 232, 68]),
+            );
+            c.fill_rect(px(22.0), px(ty + 1.0), px(214.0), px(ty + 1.0) + one, [255, 255, 255, 24]);
         }
         let icon_col = if tab.active {
-            [248, 250, 254, 242]
+            if tab.icon == MenuIcon::Trophy { [248, 206, 102, 248] } else { [152, 188, 255, 248] }
         } else if hovered {
-            [230, 234, 242, 195]
+            [236, 240, 248, 220]
         } else {
-            [210, 216, 226, 132]
+            [184, 194, 212, 138]
         };
-        c.draw_menu_icon(tab.icon, 36.0 * s, (tab_y + th * 0.5) * s, s, icon_col);
+        c.draw_menu_icon(tab.icon, 36.0 * s, (ty + th * 0.5) * s, s, icon_col);
         c.draw_text(
             &tab.name,
             pxi(56.0),
-            pxi(tab_y + 11.0),
+            pxi(ty + 11.0),
             sidebar_w - px(18.0),
             px(13.8).max(11),
             if tab.active { TextStyle::UiSemiBold } else { TextStyle::UiRegular },
-            if tab.active || hovered { [248, 250, 254] } else { [218, 222, 230] },
-            if tab.active { 0.98 } else if hovered { 0.92 } else { 0.78 },
+            if tab.active || hovered { [248, 250, 254] } else { [212, 218, 230] },
+            if tab.active { 0.99 } else if hovered { 0.94 } else { 0.78 },
             trad,
         );
         c.draw_text(
             &tab.subtitle,
             pxi(56.0),
-            pxi(tab_y + 31.0),
+            pxi(ty + 31.0),
             sidebar_w - px(18.0),
             px(11.0).max(9),
             TextStyle::UiRegular,
-            [188, 194, 206],
-            if tab.active { 0.70 } else if hovered { 0.58 } else { 0.45 },
+            if tab.active { [176, 190, 218] } else { [152, 162, 182] },
+            if tab.active { 0.82 } else if hovered { 0.68 } else { 0.50 },
             trad,
         );
         tab_y += th + MENU_TAB_GAP;
@@ -956,18 +1037,293 @@ fn raster_menu(view: &MenuView, s: f32) -> Picture {
         trad,
     );
 
-    // Main Inner Frosted Glass Settings Card
+    // --- Rich Hydra Neo Achievements Tab ---
+    if let Some(ach) = &view.achievements {
+        let card_y = MENU_CARD_Y;
+        let pct_done = if ach.total_count > 0 {
+            (ach.unlocked_count * 100) / ach.total_count
+        } else {
+            0
+        };
+        let frac_done = if ach.total_count > 0 {
+            (ach.unlocked_count as f32 / ach.total_count as f32).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+
+        // Top Master Trophy Summary Card (3D obsidian + warm gold ambient highlight)
+        c.rounded_rect(
+            main_x * s,
+            (card_y + 3.0) * s,
+            main_w * s,
+            ACH_HEADER_H * s,
+            12.0 * s,
+            Some([0, 0, 0, 88]),
+            None,
+        );
+        c.rounded_rect(
+            main_x * s,
+            card_y * s,
+            main_w * s,
+            ACH_HEADER_H * s,
+            12.0 * s,
+            Some([18, 22, 36, 215]),
+            Some([245, 200, 92, 74]),
+        );
+        c.fill_rect(px(main_x + 14.0), px(card_y + 1.0), px(main_r - 14.0), px(card_y + 1.0) + one, [255, 224, 140, 62]);
+
+        // Golden trophy emblem tile
+        c.rounded_rect(
+            (main_x + 14.0) * s,
+            (card_y + 11.0) * s,
+            34.0 * s,
+            34.0 * s,
+            9.0 * s,
+            Some([245, 200, 92, 26]),
+            Some([245, 200, 92, 92]),
+        );
+        c.draw_menu_icon(MenuIcon::Trophy, (main_x + 31.0) * s, (card_y + 28.0) * s, s * 0.95, [252, 214, 114, 248]);
+
+        c.draw_text(
+            &format!("{} / {} Unlocked", ach.unlocked_count, ach.total_count),
+            pxi(main_x + 58.0),
+            pxi(card_y + 10.0),
+            px(main_x + 360.0),
+            px(15.0).max(11),
+            TextStyle::UiSemiBold,
+            [248, 250, 254],
+            0.98,
+            trad,
+        );
+        c.draw_text(
+            &format!("{pct_done}% completion  ·  Tracked natively by Aetos"),
+            pxi(main_x + 58.0),
+            pxi(card_y + 29.0),
+            px(main_x + 420.0),
+            px(11.4).max(9),
+            TextStyle::UiRegular,
+            [176, 188, 210],
+            0.76,
+            trad,
+        );
+        c.draw_text_right(
+            &format!("{} / {} G", ach.unlocked_score, ach.total_score),
+            pxi(main_r - 16.0),
+            pxi(card_y + 15.0),
+            pxi(main_x + 380.0),
+            px(15.0).max(11),
+            TextStyle::UiSemiBold,
+            [250, 212, 108],
+            0.98,
+            trad,
+        );
+
+        // Master golden progress bar
+        let bar_x = main_x + 14.0;
+        let bar_y = card_y + 54.0;
+        let bar_w = main_w - 28.0;
+        let bar_h = 7.0f32;
+        c.rounded_rect(bar_x * s, bar_y * s, bar_w * s, bar_h * s, 3.5 * s, Some([255, 255, 255, 22]), None);
+        let fill_w = (bar_w * frac_done).max(if ach.unlocked_count > 0 { 10.0 } else { 0.0 });
+        if fill_w > 0.5 {
+            c.rounded_rect(bar_x * s, bar_y * s, fill_w * s, bar_h * s, 3.5 * s, Some([244, 198, 86, 240]), None);
+            c.fill_rect(px(bar_x + 2.0), px(bar_y + 1.0), px(bar_x + fill_w - 2.0), px(bar_y + 2.0).max(px(bar_y + 1.0) + one), [255, 240, 185, 130]);
+        }
+
+        // Scrollable Rich Achievement Cards (6 visible cards with real 42x42 PNG icons)
+        let has_scroll = view.scroll_total > view.scroll_visible && view.scroll_visible > 0;
+        let scroll_reserve = if has_scroll { 12.0f32 } else { 0.0 };
+        let card_w = main_w - scroll_reserve;
+
+        for (idx, card) in ach.cards.iter().enumerate() {
+            let cy_base = ACH_LIST_Y + idx as f32 * (ACH_CARD_H + ACH_CARD_GAP);
+            if cy_base + ACH_CARD_H > MENU_BASE_H - 34.0 {
+                break;
+            }
+            let hovered = view.hover_row == Some(idx) && !card.selected;
+            let lift = if hovered { -1.5f32 } else if card.selected { -1.0f32 } else { 0.0f32 };
+            let cy = cy_base + lift;
+
+            // 3D card drop shadow
+            let sh_a = if card.selected { 104u8 } else if hovered { 88u8 } else { 58u8 };
+            c.rounded_rect(
+                main_x * s,
+                (cy + 3.0) * s,
+                card_w * s,
+                ACH_CARD_H * s,
+                11.0 * s,
+                Some([0, 0, 0, sh_a]),
+                None,
+            );
+
+            // Card fill & border (warm gold tint for unlocked selected, indigo-obsidian for others)
+            let (fill, border, accent) = if card.selected {
+                if card.unlocked {
+                    ([26, 30, 46, 224], [246, 206, 102, 132], Some([248, 208, 104, 245]))
+                } else {
+                    ([24, 30, 48, 222], [128, 162, 255, 128], Some([124, 168, 255, 245]))
+                }
+            } else if hovered {
+                ([22, 27, 42, 204], [134, 152, 224, 78], None)
+            } else if card.unlocked {
+                ([16, 20, 32, 192], [245, 200, 92, 42], None)
+            } else {
+                ([14, 17, 27, 178], [255, 255, 255, 22], None)
+            };
+            c.rounded_rect(main_x * s, cy * s, card_w * s, ACH_CARD_H * s, 11.0 * s, Some(fill), Some(border));
+            if card.selected || hovered {
+                c.fill_rect(px(main_x + 12.0), px(cy + 1.0), px(main_x + card_w - 12.0), px(cy + 1.0) + one, [255, 255, 255, if card.selected { 38 } else { 22 }]);
+            }
+            if let Some(acc) = accent {
+                c.rounded_rect((main_x + 3.0) * s, (cy + 11.0) * s, 3.0 * s, (ACH_CARD_H - 22.0) * s, 1.5 * s, Some(acc), None);
+            }
+
+            // Left: Actual 42x42 Achievement PNG Icon inside framed tile
+            let ix = main_x + 13.0;
+            let iy = cy + 10.0;
+            let isize = 42.0f32;
+            let tile_border = if card.unlocked { [246, 204, 98, 125] } else { [255, 255, 255, 36] };
+            c.rounded_rect(ix * s, iy * s, isize * s, isize * s, 8.0 * s, Some([10, 12, 20, 230]), Some(tile_border));
+            if let Some(bmp) = icons::achievement_icon(card.id) {
+                let pad = 2.0f32;
+                c.draw_rgba_scaled(&bmp.rgba, bmp.width, bmp.height, (ix + pad) * s, (iy + pad) * s, (isize - pad * 2.0) * s, (isize - pad * 2.0) * s);
+                if !card.unlocked {
+                    // Subtle obsidian veil on locked icons so unlocked trophies pop visually
+                    c.rounded_rect((ix + 1.0) * s, (iy + 1.0) * s, (isize - 2.0) * s, (isize - 2.0) * s, 7.0 * s, Some([10, 12, 20, 120]), None);
+                }
+            } else {
+                let ic = if card.unlocked { [248, 208, 104, 240] } else { [156, 164, 182, 160] };
+                c.draw_menu_icon(MenuIcon::Trophy, (ix + isize * 0.5) * s, (iy + isize * 0.5) * s, s * 0.95, ic);
+            }
+
+            // Middle: Title + Description + (Inline Progress Bar or Unlocked Date)
+            let tx = main_x + 66.0;
+            let text_right = main_x + card_w - 94.0;
+            let title_col = if card.unlocked || card.selected { [248, 250, 254] } else { [214, 220, 232] };
+            c.draw_text(
+                &card.name,
+                pxi(tx),
+                pxi(cy + 8.0),
+                px(text_right),
+                px(13.6).max(11),
+                TextStyle::UiSemiBold,
+                title_col,
+                if card.unlocked || card.selected { 0.98 } else { 0.86 },
+                trad,
+            );
+            c.draw_text(
+                &card.description,
+                pxi(tx),
+                pxi(cy + 26.0),
+                px(text_right),
+                px(11.3).max(9),
+                TextStyle::UiRegular,
+                [172, 182, 202],
+                0.78,
+                trad,
+            );
+            if card.unlocked {
+                let sub = if card.unlocked_label.is_empty() {
+                    "Unlocked".to_owned()
+                } else {
+                    card.unlocked_label.clone()
+                };
+                c.draw_text(
+                    &sub,
+                    pxi(tx),
+                    pxi(cy + 43.0),
+                    px(text_right),
+                    px(10.4).max(9),
+                    TextStyle::UiSemiBold,
+                    [114, 224, 166],
+                    0.88,
+                    trad,
+                );
+            } else if card.pct > 0 {
+                let pb_y = cy + 46.0;
+                let pb_w = (text_right - tx - 42.0).max(60.0);
+                c.rounded_rect(tx * s, pb_y * s, pb_w * s, 5.0 * s, 2.5 * s, Some([255, 255, 255, 20]), None);
+                let pw = (pb_w * (f32::from(card.pct) / 100.0)).max(6.0);
+                c.rounded_rect(tx * s, pb_y * s, pw * s, 5.0 * s, 2.5 * s, Some([102, 174, 255, 238]), None);
+                c.draw_text(
+                    &format!("{}%", card.pct),
+                    pxi(tx + pb_w + 8.0),
+                    pxi(cy + 41.5),
+                    px(text_right),
+                    px(10.4).max(9),
+                    TextStyle::UiSemiBold,
+                    [132, 192, 255],
+                    0.92,
+                    trad,
+                );
+            }
+
+            // Right: Gamerscore Pill ("✓ 20 G" in warm gold when unlocked, "20 G" in cool slate when locked)
+            let pill_w = 72.0f32;
+            let pill_h = 26.0f32;
+            let pill_x = main_x + card_w - pill_w - 12.0;
+            let pill_y = cy + (ACH_CARD_H - pill_h) * 0.5;
+            let (pfill, pborder, pcol, ptxt) = if card.unlocked {
+                ([245, 200, 92, 34], [245, 200, 92, 118], [252, 216, 116], format!("✓ {} G", card.score))
+            } else {
+                ([255, 255, 255, 14], [255, 255, 255, 32], [178, 186, 204], format!("{} G", card.score))
+            };
+            c.rounded_rect(pill_x * s, pill_y * s, pill_w * s, pill_h * s, 8.0 * s, Some(pfill), Some(pborder));
+            let (pw, _) = font::measure_text(&ptxt, px(11.4).max(9), TextStyle::UiSemiBold, trad);
+            let ptx = pxi(pill_x + pill_w * 0.5) - (pw as i32 / 2);
+            c.draw_text(&ptxt, ptx, pxi(pill_y + 5.5), px(pill_x + pill_w - 4.0), px(11.4).max(9), TextStyle::UiSemiBold, pcol, 0.96, trad);
+        }
+
+        // Scrollbar on Achievements list
+        if has_scroll {
+            let track_x = main_x + main_w - 6.0;
+            let track_y = ACH_LIST_Y + 4.0;
+            let track_h = ACH_VISIBLE as f32 * (ACH_CARD_H + ACH_CARD_GAP) - ACH_CARD_GAP - 8.0;
+            c.rounded_rect(track_x * s, track_y * s, 3.5 * s, track_h * s, 1.75 * s, Some([255, 255, 255, 18]), None);
+            let frac = (view.scroll_visible as f32 / view.scroll_total as f32).clamp(0.10, 1.0);
+            let thumb_h = (track_h * frac).max(24.0);
+            let max_top = view.scroll_total.saturating_sub(view.scroll_visible).max(1) as f32;
+            let pos = (view.scroll_top as f32 / max_top).clamp(0.0, 1.0);
+            let thumb_y = track_y + (track_h - thumb_h) * pos;
+            c.rounded_rect(track_x * s, thumb_y * s, 3.5 * s, thumb_h * s, 1.75 * s, Some([246, 204, 98, 155]), None);
+        }
+
+        c.draw_text(
+            &view.hints,
+            pxi(main_x + 4.0),
+            pxi(577.0),
+            px(main_r - 4.0),
+            px(11.8).max(9),
+            TextStyle::UiRegular,
+            [176, 186, 206],
+            0.62,
+            trad,
+        );
+        return c.into_picture();
+    }
+
+    // Main Inner Hydra Neo 3D Obsidian Settings Card
     let card_y = MENU_CARD_Y;
     let card_h = MENU_CARD_H;
+    c.rounded_rect(
+        main_x * s,
+        (card_y + 4.0) * s,
+        main_w * s,
+        card_h * s,
+        12.0 * s,
+        Some([0, 0, 0, 82]),
+        None,
+    );
     c.rounded_rect(
         main_x * s,
         card_y * s,
         main_w * s,
         card_h * s,
         12.0 * s,
-        Some([255, 255, 255, 10]),
-        Some([255, 255, 255, 24]),
+        Some([14, 18, 28, 185]),
+        Some([255, 255, 255, 30]),
     );
+    c.fill_rect(px(main_x + 14.0), px(card_y + 1.0), px(main_r - 14.0), px(card_y + 1.0) + one, [255, 255, 255, 34]);
 
     let row_h = MENU_ROW_H;
     let list_pad_x = MENU_LIST_PAD_X;
@@ -983,26 +1339,47 @@ fn raster_menu(view: &MenuView, s: f32) -> Picture {
         }
         let rx = main_x + list_pad_x;
         let hovered = view.hover_row == Some(idx) && !item.selected;
+        let row_lift = if hovered { -1.0f32 } else { 0.0f32 };
+        let ry = ry + row_lift;
         if item.selected {
             c.rounded_rect(
                 rx * s,
-                (ry + 1.0) * s,
+                (ry + 3.0) * s,
                 row_w * s,
                 (row_h - 2.0) * s,
                 8.0 * s,
-                Some([255, 255, 255, 26]),
-                Some([255, 255, 255, 54]),
+                Some([0, 0, 0, 74]),
+                None,
             );
-            c.rounded_rect((rx + 3.0) * s, (ry + 8.0) * s, 2.5 * s, (row_h - 16.0) * s, 1.25 * s, Some([248, 250, 254, 235]), None);
-        } else if hovered {
             c.rounded_rect(
                 rx * s,
                 (ry + 1.0) * s,
                 row_w * s,
                 (row_h - 2.0) * s,
                 8.0 * s,
-                Some([255, 255, 255, 12]),
-                Some([255, 255, 255, 22]),
+                Some([28, 35, 56, 212]),
+                Some([128, 162, 255, 118]),
+            );
+            c.fill_rect(px(rx + 10.0), px(ry + 2.0), px(rx + row_w - 10.0), px(ry + 2.0) + one, [255, 255, 255, 34]);
+            c.rounded_rect((rx + 3.0) * s, (ry + 7.5) * s, 2.8 * s, (row_h - 15.0) * s, 1.4 * s, Some([124, 174, 255, 245]), None);
+        } else if hovered {
+            c.rounded_rect(
+                rx * s,
+                (ry + 3.0) * s,
+                row_w * s,
+                (row_h - 2.0) * s,
+                8.0 * s,
+                Some([0, 0, 0, 56]),
+                None,
+            );
+            c.rounded_rect(
+                rx * s,
+                (ry + 1.0) * s,
+                row_w * s,
+                (row_h - 2.0) * s,
+                8.0 * s,
+                Some([22, 27, 42, 168]),
+                Some([128, 152, 230, 64]),
             );
         } else if idx + 1 < view.items.len() {
             c.fill_rect(
@@ -1081,10 +1458,10 @@ fn raster_menu(view: &MenuView, s: f32) -> Picture {
                     sw_w * s,
                     sw_h * s,
                     (sw_h * 0.5) * s,
-                    Some([242, 245, 250, 200]),
-                    Some([255, 255, 255, 220]),
+                    Some([106, 152, 255, 228]),
+                    Some([164, 198, 255, 235]),
                 );
-                c.circle((ctrl_x + sw_w - sw_h * 0.5) * s, (sw_y + sw_h * 0.5) * s, 6.8 * s, [24, 26, 32, 245]);
+                c.circle((ctrl_x + sw_w - sw_h * 0.5) * s, (sw_y + sw_h * 0.5) * s, 6.8 * s, [248, 250, 255, 250]);
             } else {
                 c.rounded_rect(
                     ctrl_x * s,
@@ -1182,18 +1559,28 @@ fn raster_menu(view: &MenuView, s: f32) -> Picture {
         c.rounded_rect(track_x * s, thumb_y * s, 3.0 * s, thumb_h * s, 1.5 * s, Some([244, 246, 250, 118]), None);
     }
 
-    // --- Bottom Inspector Glass Card (Selected Setting Description & Effect) ---
+    // --- Bottom Inspector Hydra Neo Glass Card (Selected Setting Description & Effect) ---
     let desc_y = 478.0f32;
     let desc_h = 88.0f32;
+    c.rounded_rect(
+        main_x * s,
+        (desc_y + 3.0) * s,
+        main_w * s,
+        desc_h * s,
+        10.0 * s,
+        Some([0, 0, 0, 68]),
+        None,
+    );
     c.rounded_rect(
         main_x * s,
         desc_y * s,
         main_w * s,
         desc_h * s,
         10.0 * s,
-        Some([255, 255, 255, 9]),
-        Some([255, 255, 255, 20]),
+        Some([14, 18, 28, 192]),
+        Some([255, 255, 255, 26]),
     );
+    c.rounded_rect((main_x + 4.0) * s, (desc_y + 12.0) * s, 2.5 * s, (desc_h - 24.0) * s, 1.25 * s, Some([124, 168, 255, 160]), None);
     let desc_px = px(12.6).max(10);
     let about_lines = wrap_px(&view.about, px(main_w - 28.0), desc_px, TextStyle::UiRegular, trad, 2);
     for (i, line) in about_lines.iter().enumerate() {
@@ -1331,29 +1718,91 @@ fn raster_toast(view: &ToastView, s: f32) -> Picture {
     let trad = larp_core::i18n::language() == "zh-TW";
     let px = |v: f32| (v * s).round() as u32;
     let pxi = |v: f32| (v * s).round() as i32;
+    let one = (1.0 * s).round().max(1.0) as u32;
+
+    if view.icon == ToastIcon::Trophy {
+        // Premium Hydra Neo Trophy Unlock Toast with real 44x44 PNG icon & golden accent bar
+        let kicker = view.kicker.as_deref().unwrap_or("ACHIEVEMENT UNLOCKED");
+        let kick_h = px(10.5).max(9);
+        let title_h = px(14.5).max(11);
+        let sub_h = px(11.4).max(9);
+        let (kw, _) = font::measure_text(kicker, kick_h, TextStyle::UiSemiBold, trad);
+        let (tw, _) = font::measure_text(&view.title, title_h, TextStyle::UiSemiBold, trad);
+        let (sw, _) = font::measure_text(&view.subtitle, sub_h, TextStyle::UiRegular, trad);
+        let text_w = kw.max(tw).max(sw);
+        let w = (px(78.0) + text_w + px(24.0)).clamp(px(300.0), px(640.0));
+        let h = px(72.0);
+        let mut c = Canvas::new(w, h);
+
+        // Warm gold top specular line + golden bottom accent bar
+        c.fill_rect(px(14.0), 0, w.saturating_sub(px(14.0)), one, [252, 214, 112, 130]);
+        c.fill_rect(px(12.0), h.saturating_sub(px(3.0).max(2)), w.saturating_sub(px(12.0)), h, [246, 200, 86, 228]);
+
+        // Framed 46x46 Achievement PNG Icon tile with golden rim
+        let badge = 46.0f32;
+        let bx = 14.0f32;
+        let by = (72.0 - badge) * 0.5 - 1.0;
+        c.rounded_rect(
+            bx * s,
+            (by + 2.0) * s,
+            badge * s,
+            badge * s,
+            10.0 * s,
+            Some([0, 0, 0, 110]),
+            None,
+        );
+        c.rounded_rect(
+            bx * s,
+            by * s,
+            badge * s,
+            badge * s,
+            10.0 * s,
+            Some([18, 22, 34, 238]),
+            Some([248, 208, 102, 175]),
+        );
+        if let Some(bmp) = view.icon_id.and_then(icons::achievement_icon) {
+            let pad = 2.0f32;
+            c.draw_rgba_scaled(&bmp.rgba, bmp.width, bmp.height, (bx + pad) * s, (by + pad) * s, (badge - pad * 2.0) * s, (badge - pad * 2.0) * s);
+        } else {
+            c.draw_toast_icon(ToastIcon::Trophy, (bx + badge * 0.5) * s, (by + badge * 0.5) * s, s * 1.15, [252, 214, 112, 248]);
+        }
+
+        let tx = pxi(72.0);
+        c.draw_text(kicker, tx, pxi(9.5), w - px(16.0), kick_h, TextStyle::UiSemiBold, [250, 212, 108], 0.96, trad);
+        c.draw_text(&view.title, tx, pxi(25.0), w - px(16.0), title_h, TextStyle::UiSemiBold, [248, 250, 254], 0.99, trad);
+        if !view.subtitle.is_empty() {
+            c.draw_text(&view.subtitle, tx, pxi(45.5), w - px(16.0), sub_h, TextStyle::UiRegular, [182, 194, 214], 0.80, trad);
+        }
+        return c.into_picture();
+    }
+
     let title_h = px(13.5).max(11);
     let sub_h = px(11.5).max(9);
     let (tw, _) = font::measure_text(&view.title, title_h, TextStyle::UiSemiBold, trad);
     let (sw, _) = font::measure_text(&view.subtitle, sub_h, TextStyle::UiRegular, trad);
     let text_w = tw.max(sw);
     let has_sub = !view.subtitle.is_empty();
-    let w = (px(66.0) + text_w + px(22.0)).clamp(px(240.0), px(620.0));
-    let h = if has_sub { px(56.0) } else { px(44.0) };
+    let w = (px(68.0) + text_w + px(22.0)).clamp(px(250.0), px(620.0));
+    let h = if has_sub { px(58.0) } else { px(46.0) };
 
     let mut c = Canvas::new(w, h);
-    // Frosted icon badge on the left
-    let badge = 32.0 * s;
+    // Subtle Hydra Neo cyan-indigo top specular accent + bottom hairline
+    c.fill_rect(px(14.0), 0, w.saturating_sub(px(14.0)), one, [132, 180, 255, 95]);
+    c.fill_rect(px(14.0), h.saturating_sub(px(2.0).max(1)), w.saturating_sub(px(14.0)), h, [112, 162, 255, 165]);
+
+    // 3D obsidian icon badge on the left
+    let badge = 34.0 * s;
     let bx = 14.0 * s;
     let by = (h as f32 - badge) * 0.5;
-    c.rounded_rect(bx, by, badge, badge, 8.0 * s, Some([255, 255, 255, 20]), Some([255, 255, 255, 36]));
-    c.draw_toast_icon(view.icon, bx + badge * 0.5, by + badge * 0.5, s * 0.9, [246, 248, 252, 238]);
+    c.rounded_rect(bx, by, badge, badge, 9.0 * s, Some([24, 30, 48, 220]), Some([132, 174, 255, 108]));
+    c.draw_toast_icon(view.icon, bx + badge * 0.5, by + badge * 0.5, s * 0.92, [196, 220, 255, 245]);
 
-    let tx = pxi(58.0);
+    let tx = pxi(60.0);
     if has_sub {
-        c.draw_text(&view.title, tx, pxi(10.5), w - px(16.0), title_h, TextStyle::UiSemiBold, [246, 248, 252], 0.96, trad);
-        c.draw_text(&view.subtitle, tx, pxi(30.5), w - px(16.0), sub_h, TextStyle::UiRegular, [190, 196, 208], 0.72, trad);
+        c.draw_text(&view.title, tx, pxi(11.0), w - px(16.0), title_h, TextStyle::UiSemiBold, [246, 248, 252], 0.98, trad);
+        c.draw_text(&view.subtitle, tx, pxi(31.5), w - px(16.0), sub_h, TextStyle::UiRegular, [178, 190, 212], 0.78, trad);
     } else {
-        c.draw_text(&view.title, tx, pxi(13.5), w - px(16.0), title_h, TextStyle::UiSemiBold, [246, 248, 252], 0.96, trad);
+        c.draw_text(&view.title, tx, pxi(14.0), w - px(16.0), title_h, TextStyle::UiSemiBold, [246, 248, 252], 0.98, trad);
     }
     c.into_picture()
 }
@@ -1794,27 +2243,34 @@ float4 texel(Corner c) : SV_Target {
     bool compact = (flags & 4u) != 0u;
     float2 u = saturate((rel + half_size) / max(float2(panel_w, panel_h), float2(1.0, 1.0)));
 
-    // Clean, neutral black floating drop shadow outside the glass card (zero colored glow).
-    float sh_off = compact ? 6.0 : 10.0;
+    // Layered 3D floating drop shadow (tight contact shadow + deep ambient elevation).
+    float sh_off = compact ? 7.0 : 12.0;
     float d_sh = sdRoundedBox(rel - float2(0.0, sh_off), half_size, radius);
-    float shadow = exp(-max(d_sh, 0.0) * (compact ? 0.13 : 0.092)) * (compact ? 0.36 : 0.46) * (1.0 - inside);
+    float shadow_far = exp(-max(d_sh, 0.0) * (compact ? 0.115 : 0.080)) * (compact ? 0.44 : 0.56);
+    float shadow_near = exp(-max(d, 0.0) * 0.42) * 0.24;
+    float shadow = saturate(shadow_far + shadow_near) * (1.0 - inside);
     float3 out_col = sharp_bg * (1.0 - shadow);
 
     if (inside > 0.001) {
         float3 blurred = frosted_blur(p_local, blur_radius);
 
-        // Luxury smoked charcoal frosted glass tint (neutral monochrome, zero neon hue).
-        float3 glass_tint = lerp(float3(0.095, 0.098, 0.108), float3(0.066, 0.068, 0.076), u.y);
-        float tint_amt = compact ? 0.64 : 0.58;
-        float top_sheen = pow(saturate(1.0 - u.y * 1.15), 2.6) * 0.045;
+        // Hydra Neo deep obsidian glass base (#0C101B top -> #070910 bottom) + subtle studio depth lighting.
+        float3 glass_tint = lerp(float3(0.058, 0.068, 0.105), float3(0.032, 0.038, 0.062), u.y);
+        float glow_tl = exp(-dot(u - float2(0.08, 0.04), u - float2(0.08, 0.04)) * 3.8) * 0.055;
+        float glow_br = exp(-dot(u - float2(0.92, 0.94), u - float2(0.92, 0.94)) * 4.2) * 0.035;
+        glass_tint += float3(0.36, 0.34, 0.96) * glow_tl + float3(0.22, 0.62, 0.96) * glow_br;
+        float tint_amt = compact ? 0.74 : 0.78;
+        float top_sheen = pow(saturate(1.0 - u.y * 1.35), 3.0) * 0.052;
         float3 surface = lerp(blurred, glass_tint, tint_amt) + top_sheen;
 
-        // Subtle monochrome inner frost edge reflection (pure white, understated).
+        // 3D top specular inner bevel + subtle bottom occlusion for physical depth.
         float inner_dist = max(-d, 0.0);
-        float inner_rim = exp(-inner_dist / 3.5) * (0.035 + 0.055 * saturate(1.0 - u.y * 1.35));
-        surface += float3(1.0, 1.0, 1.0) * inner_rim;
+        float inner_rim = exp(-inner_dist / 3.0) * (0.04 + 0.085 * saturate(1.0 - u.y * 1.6));
+        surface += float3(0.86, 0.91, 1.0) * inner_rim;
+        float bottom_ao = exp(-inner_dist / 5.0) * saturate((u.y - 0.72) * 3.5) * 0.08;
+        surface *= (1.0 - bottom_ao);
 
-        // Composite crisp 1:1 RGBA UI layer (TrueType text, sidebar, cards, toggles).
+        // Composite crisp 1:1 RGBA UI layer (TrueType text, sidebar, cards, icons, toggles).
         float2 q = p_local - float2(pad_l, pad_t);
         if (q.x >= 0.0 && q.y >= 0.0 && q.x < panel_w && q.y < panel_h) {
             float4 fg = panel_tex.Load(int3(int(q.x), int(q.y), 0));
@@ -1824,10 +2280,10 @@ float4 texel(Corner c) : SV_Target {
         out_col = lerp(out_col, surface, inside);
     }
 
-    // Crisp 1px architectural monochrome glass hairline border (no RGB).
+    // Crisp 1px Hydra Neo specular glass border (brighter at top edge for 3D bevel feel).
     float rim_mask = exp(-(d * d) / 0.85);
-    float rim_alpha = saturate(rim_mask * (0.16 + 0.12 * saturate(1.0 - u.y * 1.25)));
-    out_col = lerp(out_col, float3(0.96, 0.97, 1.0), rim_alpha);
+    float rim_alpha = saturate(rim_mask * (0.18 + 0.18 * saturate(1.0 - u.y * 1.4)));
+    out_col = lerp(out_col, float3(0.76, 0.84, 1.0), rim_alpha);
 
     // Micro-dither to prevent 8-bit banding.
     out_col += (hash12(p_local) - 0.5) / 255.0;
@@ -2307,6 +2763,7 @@ mod copy {
         inset: u32,
         scale: f32,
         dropdown: Option<super::DropdownBounds>,
+        is_achievements: bool,
     }
 
     const CORNER_INSET: u32 = 18;
@@ -2453,13 +2910,15 @@ mod copy {
             inset: 0,
             scale: 1.0,
             dropdown: None,
+            is_achievements: false,
         });
         if let Some((number, content)) = fetch_content(place, d.number) {
-            let (picture, scale_used, inset_px, dd_bounds) = match content {
+            let (picture, scale_used, inset_px, dd_bounds, is_ach) = match content {
                 Content::Menu(view) => {
                     let s = menu_scale(width, height)?;
                     let dd_b = view.dropdown.as_ref().map(super::dropdown_bounds);
-                    (raster_menu(&view, s), s, 0, dd_b)
+                    let ach = view.achievements.is_some();
+                    (raster_menu(&view, s), s, 0, dd_b, ach)
                 }
                 Content::Toast(view) => {
                     let s = (height as f32 / 1080.0).clamp(0.85, 2.0);
@@ -2467,7 +2926,7 @@ mod copy {
                     if pic.width + 32 > width || pic.height + 32 > height {
                         return None;
                     }
-                    (pic, s, (20.0 * s).round() as u32, None)
+                    (pic, s, (20.0 * s).round() as u32, None, false)
                 }
                 Content::Grid(panel) => {
                     let look = match place {
@@ -2490,7 +2949,7 @@ mod copy {
                         }
                     };
                     let inset = if place == Place::Middle { 0 } else { look.px(CORNER_INSET) };
-                    (raster_grid(&panel, look), look.scale, inset, None)
+                    (raster_grid(&panel, look), look.scale, inset, None, false)
                 }
             };
             let (upload_format, bpp) = if use_glass {
@@ -2524,6 +2983,7 @@ mod copy {
             d.inset = inset_px;
             d.scale = scale_used;
             d.dropdown = dd_bounds;
+            d.is_achievements = is_ach;
         }
         let (buffer, footprint) = d.buffer.as_ref()?;
         let f = footprint.Footprint;
@@ -2539,6 +2999,7 @@ mod copy {
                     back: [width, height],
                     scale: d.scale,
                     dropdown: d.dropdown,
+                    is_achievements: d.is_achievements,
                 });
                 off
             }
@@ -2606,6 +3067,7 @@ mod tests {
                     read_only: false,
                 },
             ],
+            achievements: None,
             scroll_top: 0,
             scroll_visible: 11,
             scroll_total: 22,
@@ -2633,6 +3095,7 @@ mod tests {
             back: [1920, 1080],
             scale: 1.0,
             dropdown: None,
+            is_achievements: false,
         });
         assert_eq!(menu_hit(500 + 80, 200 + 95, 1920, 1080, 4, 2), MenuHit::Tab(0));
         assert_eq!(menu_hit(500 + 80, 200 + 290, 1920, 1080, 4, 2), MenuHit::Tab(3));
@@ -2647,6 +3110,7 @@ mod tests {
             back: [1920, 1080],
             scale: 1.0,
             dropdown: Some(dd_b),
+            is_achievements: false,
         });
         assert_eq!(
             menu_hit(500 + dd_b.x as i32 + 40, 200 + dd_b.y as i32 + 12, 1920, 1080, 4, 2),
@@ -2657,11 +3121,23 @@ mod tests {
 
         let toast = ToastView {
             icon: ToastIcon::Camera,
+            icon_id: None,
+            kicker: None,
             title: "Screenshot saved".into(),
             subtitle: "screenshots\\GTA VI 2026-12-09.png".into(),
         };
         let tpic = raster_toast(&toast, 1.0);
         assert!(tpic.width >= 240 && tpic.height >= 44);
+
+        let trophy = ToastView {
+            icon: ToastIcon::Trophy,
+            icon_id: Some(1),
+            kicker: Some("ACHIEVEMENT UNLOCKED · +5 G".into()),
+            title: "Like paradise".into(),
+            subtitle: "Complete the first mission.".into(),
+        };
+        let trpic = raster_toast(&trophy, 1.0);
+        assert!(trpic.width >= 300 && trpic.height >= 64);
 
         let panel = Panel {
             columns: 36,

@@ -8,7 +8,10 @@
 use std::time::{Duration, Instant};
 
 use larp_game::settings::{Page, Target, When};
-use larp_gpu::overlay::{self, MENU_DD_MAX_VISIBLE, MenuDropdown, MenuHit, MenuIcon, MenuItem, MenuTab, MenuView, Tone};
+use larp_gpu::overlay::{
+    self, ACH_VISIBLE, AchievementCard, AchievementsPage, MENU_DD_MAX_VISIBLE, MenuDropdown, MenuHit, MenuIcon,
+    MenuItem, MenuTab, MenuView, Tone, UiSound,
+};
 
 use super::{Pick, QUEUED, State, file, save, state};
 
@@ -54,6 +57,10 @@ const ACHIEVEMENTS_TAB: usize = 4;
 
 fn is_readonly_tab(page: usize) -> bool {
     page == MODS_TAB || page == ACHIEVEMENTS_TAB
+}
+
+fn page_visible(page: usize) -> usize {
+    if page == ACHIEVEMENTS_TAB { ACH_VISIBLE } else { VISIBLE }
 }
 
 #[derive(Default)]
@@ -137,12 +144,13 @@ fn clamp_scroll(s: &mut State, page: usize) {
     let at = s.menu.cursor[page].min(len - 1);
     s.menu.cursor[page] = at;
     let top = &mut s.menu.top[page];
+    let vis = page_visible(page);
     if at < *top {
         *top = at;
-    } else if at >= *top + VISIBLE {
-        *top = at + 1 - VISIBLE;
+    } else if at >= *top + vis {
+        *top = at + 1 - vis;
     }
-    let max_top = len.saturating_sub(VISIBLE);
+    let max_top = len.saturating_sub(vis);
     if *top > max_top {
         *top = max_top;
     }
@@ -171,13 +179,14 @@ pub fn mouse_move(client_x: i32, client_y: i32, client_w: u32, client_h: u32) ->
         return false;
     }
     let page = s.menu.page;
-    let visible = page_len(s, page).saturating_sub(s.menu.top[page]).min(VISIBLE);
+    let visible = page_len(s, page).saturating_sub(s.menu.top[page]).min(page_visible(page));
     match overlay::menu_hit(client_x, client_y, client_w, client_h, TAB_COUNT, visible) {
         MenuHit::DropdownItem(slot) => {
             if let Some(cur_e) = s.menu.edit {
                 let target = s.menu.edit_scroll + slot;
                 if target != cur_e {
                     s.menu.edit = Some(target);
+                    overlay::play_ui_sound(UiSound::Hover);
                     show(s);
                 }
             }
@@ -187,6 +196,7 @@ pub fn mouse_move(client_x: i32, client_y: i32, client_w: u32, client_h: u32) ->
             if s.menu.hover_tab != Some(i) || s.menu.hover_row.is_some() {
                 s.menu.hover_tab = Some(i);
                 s.menu.hover_row = None;
+                overlay::play_ui_sound(UiSound::Hover);
                 show(s);
             }
         }
@@ -194,6 +204,7 @@ pub fn mouse_move(client_x: i32, client_y: i32, client_w: u32, client_h: u32) ->
             if s.menu.hover_tab.is_some() || s.menu.hover_row != Some(slot) {
                 s.menu.hover_tab = None;
                 s.menu.hover_row = Some(slot);
+                overlay::play_ui_sound(UiSound::Hover);
                 show(s);
             }
         }
@@ -216,12 +227,13 @@ pub fn mouse_button(client_x: i32, client_y: i32, client_w: u32, client_h: u32, 
         return false;
     }
     let page = s.menu.page;
-    let visible = page_len(s, page).saturating_sub(s.menu.top[page]).min(VISIBLE);
+    let visible = page_len(s, page).saturating_sub(s.menu.top[page]).min(page_visible(page));
     match overlay::menu_hit(client_x, client_y, client_w, client_h, TAB_COUNT, visible) {
         MenuHit::DropdownItem(slot) => {
             if right {
                 s.menu.edit = None;
                 s.menu.edit_scroll = 0;
+                overlay::play_ui_sound(UiSound::Click);
                 show(s);
                 return true;
             }
@@ -235,6 +247,7 @@ pub fn mouse_button(client_x: i32, client_y: i32, client_w: u32, client_h: u32, 
                         s.menu.edit = None;
                         s.menu.edit_scroll = 0;
                         change(s, o, pick(chosen));
+                        overlay::play_ui_sound(UiSound::Click);
                         show(s);
                     }
                 }
@@ -248,6 +261,9 @@ pub fn mouse_button(client_x: i32, client_y: i32, client_w: u32, client_h: u32, 
         }
         MenuHit::Tab(tab_idx) => {
             if !right && tab_idx < TAB_COUNT {
+                if s.menu.page != tab_idx {
+                    overlay::play_ui_sound(UiSound::Tab);
+                }
                 s.menu.page = tab_idx;
                 s.menu.edit = None;
                 s.menu.edit_scroll = 0;
@@ -300,6 +316,7 @@ pub fn mouse_button(client_x: i32, client_y: i32, client_w: u32, client_h: u32, 
                 s.menu.edit_scroll = 0;
             }
             clamp_scroll(s, page);
+            overlay::play_ui_sound(UiSound::Click);
             show(s);
         }
         MenuHit::Inside | MenuHit::Outside => {
@@ -342,11 +359,12 @@ pub fn mouse_wheel(delta: i16) -> bool {
     if len == 0 {
         return true;
     }
-    let max_top = len.saturating_sub(VISIBLE);
+    let vis = page_visible(page);
+    let max_top = len.saturating_sub(vis);
     if delta > 0 {
         s.menu.top[page] = s.menu.top[page].saturating_sub(steps);
-        if s.menu.cursor[page] >= s.menu.top[page] + VISIBLE {
-            s.menu.cursor[page] = (s.menu.top[page] + VISIBLE - 1).min(len - 1);
+        if s.menu.cursor[page] >= s.menu.top[page] + vis {
+            s.menu.cursor[page] = (s.menu.top[page] + vis - 1).min(len - 1);
         }
     } else {
         s.menu.top[page] = (s.menu.top[page] + steps).min(max_top);
@@ -702,56 +720,43 @@ fn show(s: &State) {
         let (unlocked_n, total_n, unlocked_g, total_g) = crate::achievements::summary();
         let pct_done = if total_n > 0 { (unlocked_n * 100) / total_n } else { 0 };
         let total = s.menu.achievements.len();
-        let top = s.menu.top[page].min(total.saturating_sub(VISIBLE));
+        let top = s.menu.top[page].min(total.saturating_sub(ACH_VISIBLE));
         let at = s.menu.cursor[page].min(total.saturating_sub(1));
-        let mut items = Vec::with_capacity(VISIBLE);
-        for slot in 0..VISIBLE {
+        let mut cards = Vec::with_capacity(ACH_VISIBLE);
+        for slot in 0..ACH_VISIBLE {
             let Some(a) = s.menu.achievements.get(top + slot) else { break };
-            let (status_text, status_tone) = if a.unlocked_at != 0 {
-                ("Unlocked".to_owned(), Tone::Now)
-            } else if a.pct > 0 {
-                (format!("{}%", a.pct), Tone::Value)
-            } else {
-                ("Locked".to_owned(), Tone::Dim)
-            };
-            items.push(MenuItem {
-                label: a.name.clone(),
-                value: status_text,
-                value_tone: status_tone,
-                when: format!("{} G", a.score),
-                when_tone: if a.unlocked_at != 0 { Tone::Fixed } else { Tone::Dim },
+            let unlocked = a.unlocked_at != 0;
+            cards.push(AchievementCard {
+                id: a.id,
+                name: a.name.clone(),
+                description: a.description.clone(),
+                score: a.score,
+                pct: a.pct,
+                unlocked,
+                unlocked_label: if unlocked { "✓ Unlocked".to_owned() } else { String::new() },
                 selected: top + slot == at,
-                editing: false,
-                is_toggle: None,
-                read_only: true,
             });
         }
-        let (about, effect, effect_tone) = if let Some(a) = s.menu.achievements.get(at) {
-            let eff = if a.unlocked_at != 0 {
-                format!("Unlocked  ·  +{} G  (100%)", a.score)
-            } else if a.pct > 0 {
-                format!("In progress: {}%  ·  Reward: {} G", a.pct, a.score)
-            } else {
-                format!("Locked  ·  Reward: {} G", a.score)
-            };
-            let tone = if a.unlocked_at != 0 { Tone::Now } else if a.pct > 0 { Tone::Value } else { Tone::Dim };
-            (a.description.clone(), eff, tone)
-        } else {
-            ("Native Aetos achievements tracked locally.".to_owned(), String::new(), Tone::Dim)
-        };
         overlay::show_menu(MenuView {
             brand: "AETOS".to_owned(),
             version: overlay::version().to_owned(),
             tabs,
             page_title,
             page_about: format!("{unlocked_n} / {total_n} unlocked ({pct_done}%)  ·  {unlocked_g} / {total_g} G"),
-            items,
+            items: Vec::new(),
+            achievements: Some(AchievementsPage {
+                unlocked_count: unlocked_n,
+                total_count: total_n,
+                unlocked_score: unlocked_g,
+                total_score: total_g,
+                cards,
+            }),
             scroll_top: top,
-            scroll_visible: VISIBLE,
+            scroll_visible: ACH_VISIBLE,
             scroll_total: total,
-            about,
-            effect,
-            effect_tone,
+            about: String::new(),
+            effect: String::new(),
+            effect_tone: Tone::Dim,
             note: String::new(),
             hints,
             hover_tab: s.menu.hover_tab,
@@ -833,6 +838,7 @@ fn show(s: &State) {
             page_title,
             page_about: format!("{total} installed (priority order)"),
             items,
+            achievements: None,
             scroll_top: top,
             scroll_visible: VISIBLE,
             scroll_total: total,
@@ -969,6 +975,7 @@ fn show(s: &State) {
         page_title,
         page_about,
         items,
+        achievements: None,
         scroll_top: top,
         scroll_visible: VISIBLE,
         scroll_total: list.len(),

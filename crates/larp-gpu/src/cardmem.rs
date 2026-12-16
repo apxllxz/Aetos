@@ -41,7 +41,7 @@
 //! line ([`line`]).
 
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
 use crate::hostmem::Pool;
@@ -174,6 +174,7 @@ fn look() -> (Option<Figures>, u64) {
         if f.used > f.target() {
             add(LOOKS_OVER, 1);
         }
+        vram_guard_tick(Instant::now(), f, shared_used);
         static LAST_LOG: Mutex<Option<(Instant, bool)>> = Mutex::new(None);
         let over_budget = f.used > f.budget;
         let should_log = {
@@ -247,10 +248,131 @@ pub fn ask_texture_drop(levels: u32) {
 /// coarsest stays.
 const MOST_TEXTURE_DROP: u32 = 2;
 
+/// Automatic VRAM overflow relief (`AETOS_VRAM_GUARD`, on by default; set to
+/// `0` to disable). When local VRAM nears or exceeds DXGI budget (or shared
+/// system RAM spill climbs past 2 GiB) for 3 seconds, temporarily steps
+/// streamed textures down by 1 mip band and signals `crate::mips` to flush
+/// kept-texture cache. Recovers after 15 seconds comfortably below target.
+static AUTO_DROP: AtomicU64 = AtomicU64::new(0);
+static EMERGENCY_TRIM: AtomicBool = AtomicBool::new(false);
+
+const GUARD_MARGIN_BYTES: u64 = 256 << 20;
+const GUARD_SHARED_HIGH_BYTES: u64 = 2 << 30;
+const GUARD_SHARED_LOW_BYTES: u64 = 1536 << 20;
+const GUARD_RECOVER_HEADROOM: u64 = 768 << 20;
+const GUARD_ENGAGE_SECS: Duration = Duration::from_secs(3);
+const GUARD_RECOVER_SECS: Duration = Duration::from_secs(15);
+
+#[derive(Debug, Default)]
+struct VramGuard {
+    active: bool,
+    high_since: Option<Instant>,
+    low_since: Option<Instant>,
+}
+
+impl VramGuard {
+    /// Returns `(changed, active)` where `changed` is true on a state transition.
+    fn update(&mut self, now: Instant, f: Figures, shared_used: u64) -> (bool, bool) {
+        if f.budget == 0 {
+            return (false, self.active);
+        }
+        let high = f.used >= f.budget.saturating_sub(GUARD_MARGIN_BYTES)
+            || shared_used >= GUARD_SHARED_HIGH_BYTES;
+        let low = f.used <= f.target().saturating_sub(GUARD_RECOVER_HEADROOM)
+            && shared_used < GUARD_SHARED_LOW_BYTES;
+
+        if !self.active {
+            self.low_since = None;
+            if high {
+                let since = *self.high_since.get_or_insert(now);
+                if now.duration_since(since) >= GUARD_ENGAGE_SECS {
+                    self.active = true;
+                    self.high_since = None;
+                    return (true, true);
+                }
+            } else {
+                self.high_since = None;
+            }
+        } else {
+            self.high_since = None;
+            if low {
+                let since = *self.low_since.get_or_insert(now);
+                if now.duration_since(since) >= GUARD_RECOVER_SECS {
+                    self.active = false;
+                    self.low_since = None;
+                    return (true, false);
+                }
+            } else {
+                self.low_since = None;
+            }
+        }
+        (false, self.active)
+    }
+}
+
+fn vram_guard_enabled() -> bool {
+    static ENABLED: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
+        !matches!(std::env::var("AETOS_VRAM_GUARD").as_deref(), Ok("0" | "false" | "off"))
+    });
+    *ENABLED
+}
+
+fn vram_guard_tick(now: Instant, f: Figures, shared_used: u64) {
+    if !vram_guard_enabled() {
+        return;
+    }
+    static GUARD: Mutex<VramGuard> = Mutex::new(VramGuard {
+        active: false,
+        high_since: None,
+        low_since: None,
+    });
+    let (changed, active) = {
+        let mut g = GUARD.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        g.update(now, f, shared_used)
+    };
+    if changed {
+        if active {
+            AUTO_DROP.store(1, Relaxed);
+            EMERGENCY_TRIM.store(true, Relaxed);
+            tracing::warn!(
+                local_mb = f.used >> 20,
+                budget_mb = f.budget >> 20,
+                shared_mb = shared_used >> 20,
+                "card memory: VRAM guard engaged (flushing mip cache + stepping streamed textures -1 band)"
+            );
+        } else {
+            AUTO_DROP.store(0, Relaxed);
+            tracing::info!(
+                local_mb = f.used >> 20,
+                budget_mb = f.budget >> 20,
+                shared_mb = shared_used >> 20,
+                "card memory: VRAM guard recovered (restoring streamed texture detail)"
+            );
+        }
+    }
+}
+
+/// Whether the automatic VRAM overflow guard is currently active.
+pub fn vram_guard_active() -> bool {
+    AUTO_DROP.load(Relaxed) > 0
+}
+
+/// Returns true once when VRAM guard asks `crate::mips` to drop its kept cache.
+pub(crate) fn take_emergency_trim() -> bool {
+    EMERGENCY_TRIM.swap(false, Relaxed)
+}
+
+/// Peek whether an emergency trim is pending (lock-free fast check).
+pub(crate) fn emergency_trim_pending() -> bool {
+    EMERGENCY_TRIM.load(Relaxed)
+}
+
 /// The levels below the title's choice; read at every band the title
-/// chooses.
+/// chooses. Combines user texture detail setting with automatic VRAM guard.
 pub fn texture_drop() -> u32 {
-    TEXTURE_DROP.load(Relaxed) as u32
+    let base = TEXTURE_DROP.load(Relaxed) as u32;
+    let auto = AUTO_DROP.load(Relaxed) as u32;
+    base.saturating_add(auto).min(MOST_TEXTURE_DROP)
 }
 
 /// The title's band choice is the layer's: [`ask_texture_drop`] reaches it.
@@ -419,5 +541,32 @@ mod placement_budget_tests {
         assert!(!reserve_placement(&placed, 25, 24, 0));
         assert!(!reserve_placement(&placed, 0, u64::MAX, u64::MAX));
         assert_eq!(placed.load(Relaxed), 8);
+    }
+
+    #[test]
+    fn vram_guard_hysteresis_engages_and_recovers() {
+        let t0 = Instant::now();
+        let budget = 14 << 30; // 14 GiB DXGI budget
+        let mut g = VramGuard::default();
+
+        // Normal usage: stays inactive
+        let ok = Figures { budget, system: budget, used: 10 << 30 };
+        assert_eq!(g.update(t0, ok, 256 << 20), (false, false));
+
+        // Spike near budget (< 3s): does not engage prematurely
+        let high = Figures { budget, system: budget, used: budget - (128 << 20) };
+        assert_eq!(g.update(t0 + Duration::from_secs(1), high, 512 << 20), (false, false));
+        assert_eq!(g.update(t0 + Duration::from_secs(3), high, 512 << 20), (false, false));
+
+        // Sustained >= 3s: engages
+        assert_eq!(g.update(t0 + Duration::from_secs(4), high, 512 << 20), (true, true));
+
+        // Brief dip below target (< 15s): stays active (no flicker)
+        let low = Figures { budget, system: budget, used: 10 << 30 };
+        assert_eq!(g.update(t0 + Duration::from_secs(5), low, 512 << 20), (false, true));
+        assert_eq!(g.update(t0 + Duration::from_secs(19), low, 512 << 20), (false, true));
+
+        // Sustained low >= 15s: recovers cleanly
+        assert_eq!(g.update(t0 + Duration::from_secs(20), low, 512 << 20), (true, false));
     }
 }
