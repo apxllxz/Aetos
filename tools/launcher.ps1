@@ -1631,10 +1631,9 @@ function Test-AetosProtectedRelPath([string]$relPath) {
     return $false
 }
 
-$script:pendingUpdate      = $null
-$script:updateCheckTimer   = $null
-$script:updateDownloadTimer = $null
-$script:updateDownloadState = $null
+$script:pendingUpdate  = $null
+$script:updateCheckCtx = $null
+$script:updateDlCtx    = $null
 
 function Show-UpdateModal([pscustomobject]$info) {
     $script:pendingUpdate = $info
@@ -1656,7 +1655,7 @@ function Show-UpdateModal([pscustomobject]$info) {
 
 function Start-UpdateCheck([bool]$manual) {
     if ($SelfTest -and -not $TestUpdateModal -and -not $manual) { return }
-    if ($null -ne $script:updateCheckTimer) { return }
+    if ($null -ne $script:updateCheckCtx) { return }
 
     $checkState = [hashtable]::Synchronized(@{
         Done  = $false
@@ -1701,25 +1700,33 @@ function Start-UpdateCheck([bool]$manual) {
 
     $timer = New-Object System.Windows.Threading.DispatcherTimer
     $timer.Interval = [TimeSpan]::FromMilliseconds(150)
-    $startedAt = [DateTime]::UtcNow
-    $script:updateCheckTimer = $timer
+    $script:updateCheckCtx = @{
+        Timer     = $timer
+        State     = $checkState
+        Ps        = $ps
+        Async     = $async
+        StartedAt = [DateTime]::UtcNow
+        Manual    = $manual
+    }
     $timer.Add_Tick({
-        if (-not $checkState.Done -and ([DateTime]::UtcNow - $startedAt).TotalSeconds -lt 10) { return }
-        $timer.Stop()
-        $script:updateCheckTimer = $null
-        try { $ps.EndInvoke($async) } catch { }
-        $ps.Dispose()
+        $ctx = $script:updateCheckCtx
+        if ($null -eq $ctx) { return }
+        if (-not $ctx.State.Done -and ([DateTime]::UtcNow - $ctx.StartedAt).TotalSeconds -lt 10) { return }
+        $ctx.Timer.Stop()
+        $script:updateCheckCtx = $null
+        try { $ctx.Ps.EndInvoke($ctx.Async) } catch { }
+        $ctx.Ps.Dispose()
 
-        if ($checkState.Error) {
-            if ($manual) {
-                [System.Windows.MessageBox]::Show("Could not check for updates:`n$($checkState.Error)", 'Aetos Updater') | Out-Null
+        if ($ctx.State.Error) {
+            if ($ctx.Manual) {
+                [System.Windows.MessageBox]::Show("Could not check for updates:`n$($ctx.State.Error)", 'Aetos Updater') | Out-Null
             }
             return
         }
-        $info = $checkState.Info
+        $info = $ctx.State.Info
         if ($null -ne $info -and (Test-NewerAetosVersion $AetosVersion $info.Tag)) {
             Show-UpdateModal $info
-        } elseif ($manual) {
+        } elseif ($ctx.Manual) {
             [System.Windows.MessageBox]::Show("You are already on the latest version (Aetos $AetosVersion).", 'Aetos Updater') | Out-Null
         }
     })
@@ -1731,23 +1738,21 @@ $win.FindName('BtnCheckUpdate').Add_Click({
 })
 
 $win.FindName('BtnUpdateLater').Add_Click({
-    if ($null -ne $script:updateDownloadState -and -not $script:updateDownloadState.Done) {
-        $script:updateDownloadState.Cancel = $true
-        if ($null -ne $script:updateDownloadTimer) {
-            $script:updateDownloadTimer.Stop()
-            $script:updateDownloadTimer = $null
+    $ctx = $script:updateDlCtx
+    if ($null -ne $ctx) {
+        if (-not $ctx.State.Done) {
+            $ctx.State.Cancel = $true
         }
-        try {
-            if (Test-Path $script:updateDownloadState.TempDir) {
-                Remove-Item -LiteralPath $script:updateDownloadState.TempDir -Recurse -Force -ErrorAction SilentlyContinue
-            }
-        } catch { }
-        $script:updateDownloadState = $null
+        $ctx.Timer.Stop()
+        $win.FindName('BtnUpdateNow').IsEnabled = $true
+        $win.FindName('BtnUpdateLater').Content = 'Update later'
+        $script:updateDlCtx = $null
     }
     $win.FindName('UpdateModalOverlay').Visibility = 'Collapsed'
 })
 
 $win.FindName('BtnUpdateNow').Add_Click({
+    if ($null -ne $script:updateDlCtx) { return }
     $info = $script:pendingUpdate
     if ($null -eq $info) { return }
 
@@ -1781,7 +1786,6 @@ $win.FindName('BtnUpdateNow').Add_Click({
         Error        = $null
         TempDir      = $tempDir
     })
-    $script:updateDownloadState = $dlState
 
     $ps = [powershell]::Create()
     $null = $ps.AddScript({
@@ -1911,16 +1915,26 @@ $win.FindName('BtnUpdateNow').Add_Click({
 
     $timer = New-Object System.Windows.Threading.DispatcherTimer
     $timer.Interval = [TimeSpan]::FromMilliseconds(100)
-    $script:updateDownloadTimer = $timer
+    $script:updateDlCtx = @{
+        Timer = $timer
+        State = $dlState
+        Ps    = $ps
+        Async = $async
+        Info  = $info
+    }
     $timer.Add_Tick({
-        $phase = $dlState.Phase
+        $ctx = $script:updateDlCtx
+        if ($null -eq $ctx) { return }
+        $st = $ctx.State
+        $inf = $ctx.Info
+        $phase = $st.Phase
         if ($phase -eq 'Downloading') {
-            $win.FindName('BarUpdateProgress').IsIndeterminate = ($dlState.TotalMb -le 0)
-            $win.FindName('BarUpdateProgress').Value = $dlState.Percent
-            if ($dlState.TotalMb -gt 0) {
-                $win.FindName('TxtUpdateStatus').Text = "Downloading $($info.AssetName): $($dlState.DownloadedMb) / $($dlState.TotalMb) MB ($($dlState.Percent)%)"
+            $win.FindName('BarUpdateProgress').IsIndeterminate = ($st.TotalMb -le 0)
+            $win.FindName('BarUpdateProgress').Value = $st.Percent
+            if ($st.TotalMb -gt 0) {
+                $win.FindName('TxtUpdateStatus').Text = "Downloading $($inf.AssetName): $($st.DownloadedMb) / $($st.TotalMb) MB ($($st.Percent)%)"
             } else {
-                $win.FindName('TxtUpdateStatus').Text = "Downloading $($info.AssetName): $($dlState.DownloadedMb) MB..."
+                $win.FindName('TxtUpdateStatus').Text = "Downloading $($inf.AssetName): $($st.DownloadedMb) MB..."
             }
         } elseif ($phase -eq 'Verifying') {
             $win.FindName('BarUpdateProgress').IsIndeterminate = $true
@@ -1930,24 +1944,23 @@ $win.FindName('BtnUpdateNow').Add_Click({
             $win.FindName('TxtUpdateStatus').Text = 'Extracting update package...'
         } elseif ($phase -eq 'Applying') {
             $win.FindName('BarUpdateProgress').IsIndeterminate = $false
-            $win.FindName('BarUpdateProgress').Value = $dlState.Percent
-            $win.FindName('TxtUpdateStatus').Text = "Applying update files (preserving saves, shaders & settings)... $($dlState.Percent)%"
+            $win.FindName('BarUpdateProgress').Value = $st.Percent
+            $win.FindName('TxtUpdateStatus').Text = "Applying update files (preserving saves, shaders & settings)... $($st.Percent)%"
         }
 
-        if (-not $dlState.Done) { return }
-        $timer.Stop()
-        $script:updateDownloadTimer = $null
-        $script:updateDownloadState = $null
-        try { $ps.EndInvoke($async) } catch { }
-        $ps.Dispose()
+        if (-not $st.Done) { return }
+        $ctx.Timer.Stop()
+        $script:updateDlCtx = $null
+        try { $ctx.Ps.EndInvoke($ctx.Async) } catch { }
+        $ctx.Ps.Dispose()
 
-        if ($dlState.Cancelled) { return }
-        if ($dlState.Error) {
+        if ($st.Cancelled) { return }
+        if ($st.Error) {
             $win.FindName('BarUpdateProgress').IsIndeterminate = $false
             $win.FindName('BtnUpdateNow').IsEnabled = $true
             $win.FindName('BtnUpdateLater').Content = 'Update later'
             $eb = $win.FindName('TxtUpdateError')
-            $eb.Text = "Update failed: $($dlState.Error)"
+            $eb.Text = "Update failed: $($st.Error)"
             $eb.Visibility = 'Visible'
             return
         }
