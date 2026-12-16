@@ -10,7 +10,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$AetosVersion     = '1.9'
+$AetosVersion     = '1.9.1'
 $AetosRepo        = 'apxllxz/Aetos'
 $AetosReleasesApi = "https://api.github.com/repos/$AetosRepo/releases/latest"
 Add-Type -AssemblyName PresentationFramework
@@ -450,7 +450,7 @@ function Discover-Mods {
             </Setter>
         </Style>
 
-        <!-- Sidebar Tab RadioButton (Hydra Neo 3D hover slide + glow) -->
+        <!-- Sidebar Tab RadioButton (crisp text + sibling glow layer) -->
         <Style x:Key="SideTab" TargetType="RadioButton">
             <Setter Property="Foreground" Value="#B8C0CE"/>
             <Setter Property="Background" Value="Transparent"/>
@@ -459,24 +459,27 @@ function Discover-Mods {
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="Margin" Value="12,3"/>
             <Setter Property="Padding" Value="14,11"/>
+            <Setter Property="UseLayoutRounding" Value="True"/>
+            <Setter Property="SnapsToDevicePixels" Value="True"/>
+            <Setter Property="TextOptions.TextFormattingMode" Value="Display"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="RadioButton">
-                        <Border x:Name="bg" CornerRadius="10" Background="{TemplateBinding Background}"
-                                BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}"
-                                RenderTransformOrigin="0.5,0.5">
-                            <Border.RenderTransform>
+                        <Grid SnapsToDevicePixels="True" UseLayoutRounding="True">
+                            <Grid.RenderTransform>
                                 <TranslateTransform x:Name="tx" X="0" Y="0"/>
-                            </Border.RenderTransform>
-                            <Border.Effect>
-                                <DropShadowEffect x:Name="sh" Color="#5B7FFF" BlurRadius="0" ShadowDepth="0" Opacity="0"/>
-                            </Border.Effect>
-                            <Grid>
-                                <Border x:Name="pill" Width="3" Height="28" CornerRadius="1.5" HorizontalAlignment="Left"
-                                        Margin="3,0,0,0" Background="#86B4FF" Visibility="Collapsed"/>
-                                <ContentPresenter Margin="{TemplateBinding Padding}" VerticalAlignment="Center"/>
-                            </Grid>
-                        </Border>
+                            </Grid.RenderTransform>
+                            <!-- Sibling glow/background layer: DropShadowEffect never blurs text -->
+                            <Border x:Name="bg" CornerRadius="10" Background="{TemplateBinding Background}"
+                                    BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}">
+                                <Border.Effect>
+                                    <DropShadowEffect x:Name="sh" Color="#5B7FFF" BlurRadius="0" ShadowDepth="0" Opacity="0"/>
+                                </Border.Effect>
+                            </Border>
+                            <Border x:Name="pill" Width="3" Height="28" CornerRadius="1.5" HorizontalAlignment="Left"
+                                    Margin="3,0,0,0" Background="#86B4FF" Visibility="Collapsed"/>
+                            <ContentPresenter Margin="{TemplateBinding Padding}" VerticalAlignment="Center"/>
+                        </Grid>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
                                 <Setter TargetName="bg" Property="Background" Value="#1A263452"/>
@@ -485,20 +488,20 @@ function Discover-Mods {
                                 <Trigger.EnterActions>
                                     <BeginStoryboard>
                                         <Storyboard>
-                                            <DoubleAnimation Storyboard.TargetName="tx" Storyboard.TargetProperty="X" To="3" Duration="0:0:0.12">
+                                            <DoubleAnimation Storyboard.TargetName="tx" Storyboard.TargetProperty="X" To="3" Duration="0:0:0.11">
                                                 <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut"/></DoubleAnimation.EasingFunction>
                                             </DoubleAnimation>
-                                            <DoubleAnimation Storyboard.TargetName="sh" Storyboard.TargetProperty="BlurRadius" To="14" Duration="0:0:0.12"/>
-                                            <DoubleAnimation Storyboard.TargetName="sh" Storyboard.TargetProperty="Opacity" To="0.28" Duration="0:0:0.12"/>
+                                            <DoubleAnimation Storyboard.TargetName="sh" Storyboard.TargetProperty="BlurRadius" To="14" Duration="0:0:0.11"/>
+                                            <DoubleAnimation Storyboard.TargetName="sh" Storyboard.TargetProperty="Opacity" To="0.28" Duration="0:0:0.11"/>
                                         </Storyboard>
                                     </BeginStoryboard>
                                 </Trigger.EnterActions>
                                 <Trigger.ExitActions>
                                     <BeginStoryboard>
                                         <Storyboard>
-                                            <DoubleAnimation Storyboard.TargetName="tx" Storyboard.TargetProperty="X" To="0" Duration="0:0:0.14"/>
-                                            <DoubleAnimation Storyboard.TargetName="sh" Storyboard.TargetProperty="BlurRadius" To="0" Duration="0:0:0.14"/>
-                                            <DoubleAnimation Storyboard.TargetName="sh" Storyboard.TargetProperty="Opacity" To="0" Duration="0:0:0.14"/>
+                                            <DoubleAnimation Storyboard.TargetName="tx" Storyboard.TargetProperty="X" To="0" Duration="0:0:0.13"/>
+                                            <DoubleAnimation Storyboard.TargetName="sh" Storyboard.TargetProperty="BlurRadius" To="0" Duration="0:0:0.13"/>
+                                            <DoubleAnimation Storyboard.TargetName="sh" Storyboard.TargetProperty="Opacity" To="0" Duration="0:0:0.13"/>
                                         </Storyboard>
                                     </BeginStoryboard>
                                 </Trigger.ExitActions>
@@ -515,7 +518,7 @@ function Discover-Mods {
             </Setter>
         </Style>
 
-        <!-- Glass Secondary Button (3D hover lift + indigo glow) -->
+        <!-- Glass Secondary Button (crisp text + 3D hover lift + sibling glow) -->
         <Style x:Key="GlassBtn" TargetType="Button">
             <Setter Property="Foreground" Value="#E8ECF4"/>
             <Setter Property="Background" Value="#16FFFFFF"/>
@@ -525,23 +528,24 @@ function Discover-Mods {
             <Setter Property="FontSize" Value="12.5"/>
             <Setter Property="FontWeight" Value="Medium"/>
             <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="UseLayoutRounding" Value="True"/>
+            <Setter Property="SnapsToDevicePixels" Value="True"/>
+            <Setter Property="TextOptions.TextFormattingMode" Value="Display"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
-                        <Border x:Name="b" CornerRadius="8" Background="{TemplateBinding Background}"
-                                BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}"
-                                Padding="{TemplateBinding Padding}" RenderTransformOrigin="0.5,0.5">
-                            <Border.RenderTransform>
-                                <TransformGroup>
-                                    <ScaleTransform x:Name="sc" ScaleX="1" ScaleY="1"/>
-                                    <TranslateTransform x:Name="tr" Y="0"/>
-                                </TransformGroup>
-                            </Border.RenderTransform>
-                            <Border.Effect>
-                                <DropShadowEffect x:Name="sh" Color="#6E94FF" BlurRadius="6" ShadowDepth="2" Opacity="0.12"/>
-                            </Border.Effect>
-                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                        </Border>
+                        <Grid SnapsToDevicePixels="True" UseLayoutRounding="True">
+                            <Grid.RenderTransform>
+                                <TranslateTransform x:Name="tr" Y="0"/>
+                            </Grid.RenderTransform>
+                            <Border x:Name="b" CornerRadius="8" Background="{TemplateBinding Background}"
+                                    BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}">
+                                <Border.Effect>
+                                    <DropShadowEffect x:Name="sh" Color="#6E94FF" BlurRadius="0" ShadowDepth="0" Opacity="0"/>
+                                </Border.Effect>
+                            </Border>
+                            <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Grid>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
                                 <Setter TargetName="b" Property="Background" Value="#282E3E66"/>
@@ -549,24 +553,20 @@ function Discover-Mods {
                                 <Trigger.EnterActions>
                                     <BeginStoryboard>
                                         <Storyboard>
-                                            <DoubleAnimation Storyboard.TargetName="tr" Storyboard.TargetProperty="Y" To="-2" Duration="0:0:0.11">
+                                            <DoubleAnimation Storyboard.TargetName="tr" Storyboard.TargetProperty="Y" To="-2" Duration="0:0:0.10">
                                                 <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut"/></DoubleAnimation.EasingFunction>
                                             </DoubleAnimation>
-                                            <DoubleAnimation Storyboard.TargetName="sc" Storyboard.TargetProperty="ScaleX" To="1.02" Duration="0:0:0.11"/>
-                                            <DoubleAnimation Storyboard.TargetName="sc" Storyboard.TargetProperty="ScaleY" To="1.02" Duration="0:0:0.11"/>
-                                            <DoubleAnimation Storyboard.TargetName="sh" Storyboard.TargetProperty="BlurRadius" To="16" Duration="0:0:0.11"/>
-                                            <DoubleAnimation Storyboard.TargetName="sh" Storyboard.TargetProperty="Opacity" To="0.38" Duration="0:0:0.11"/>
+                                            <DoubleAnimation Storyboard.TargetName="sh" Storyboard.TargetProperty="BlurRadius" To="14" Duration="0:0:0.10"/>
+                                            <DoubleAnimation Storyboard.TargetName="sh" Storyboard.TargetProperty="Opacity" To="0.34" Duration="0:0:0.10"/>
                                         </Storyboard>
                                     </BeginStoryboard>
                                 </Trigger.EnterActions>
                                 <Trigger.ExitActions>
                                     <BeginStoryboard>
                                         <Storyboard>
-                                            <DoubleAnimation Storyboard.TargetName="tr" Storyboard.TargetProperty="Y" To="0" Duration="0:0:0.13"/>
-                                            <DoubleAnimation Storyboard.TargetName="sc" Storyboard.TargetProperty="ScaleX" To="1" Duration="0:0:0.13"/>
-                                            <DoubleAnimation Storyboard.TargetName="sc" Storyboard.TargetProperty="ScaleY" To="1" Duration="0:0:0.13"/>
-                                            <DoubleAnimation Storyboard.TargetName="sh" Storyboard.TargetProperty="BlurRadius" To="6" Duration="0:0:0.13"/>
-                                            <DoubleAnimation Storyboard.TargetName="sh" Storyboard.TargetProperty="Opacity" To="0.12" Duration="0:0:0.13"/>
+                                            <DoubleAnimation Storyboard.TargetName="tr" Storyboard.TargetProperty="Y" To="0" Duration="0:0:0.12"/>
+                                            <DoubleAnimation Storyboard.TargetName="sh" Storyboard.TargetProperty="BlurRadius" To="0" Duration="0:0:0.12"/>
+                                            <DoubleAnimation Storyboard.TargetName="sh" Storyboard.TargetProperty="Opacity" To="0" Duration="0:0:0.12"/>
                                         </Storyboard>
                                     </BeginStoryboard>
                                 </Trigger.ExitActions>
@@ -576,20 +576,10 @@ function Discover-Mods {
                                 <Trigger.EnterActions>
                                     <BeginStoryboard>
                                         <Storyboard>
-                                            <DoubleAnimation Storyboard.TargetName="sc" Storyboard.TargetProperty="ScaleX" To="0.98" Duration="0:0:0.05"/>
-                                            <DoubleAnimation Storyboard.TargetName="sc" Storyboard.TargetProperty="ScaleY" To="0.98" Duration="0:0:0.05"/>
                                             <DoubleAnimation Storyboard.TargetName="tr" Storyboard.TargetProperty="Y" To="0" Duration="0:0:0.05"/>
                                         </Storyboard>
                                     </BeginStoryboard>
                                 </Trigger.EnterActions>
-                                <Trigger.ExitActions>
-                                    <BeginStoryboard>
-                                        <Storyboard>
-                                            <DoubleAnimation Storyboard.TargetName="sc" Storyboard.TargetProperty="ScaleX" To="1.0" Duration="0:0:0.08"/>
-                                            <DoubleAnimation Storyboard.TargetName="sc" Storyboard.TargetProperty="ScaleY" To="1.0" Duration="0:0:0.08"/>
-                                        </Storyboard>
-                                    </BeginStoryboard>
-                                </Trigger.ExitActions>
                             </Trigger>
                             <Trigger Property="IsEnabled" Value="False">
                                 <Setter Property="Opacity" Value="0.4"/>
@@ -600,7 +590,7 @@ function Discover-Mods {
             </Setter>
         </Style>
 
-        <!-- Luminous Primary Button (3D pop + studio aura) -->
+        <!-- Luminous Primary Button (crisp text + 3D lift + sibling studio aura) -->
         <Style x:Key="PrimaryBtn" TargetType="Button" BasedOn="{StaticResource GlassBtn}">
             <Setter Property="Foreground" Value="#0C0F18"/>
             <Setter Property="Background" Value="#F2F5FC"/>
@@ -609,44 +599,38 @@ function Discover-Mods {
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
-                        <Border x:Name="b" CornerRadius="8" Background="{TemplateBinding Background}"
-                                BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1"
-                                Padding="{TemplateBinding Padding}" RenderTransformOrigin="0.5,0.5">
-                            <Border.RenderTransform>
-                                <TransformGroup>
-                                    <ScaleTransform x:Name="sc" ScaleX="1" ScaleY="1"/>
-                                    <TranslateTransform x:Name="tr" Y="0"/>
-                                </TransformGroup>
-                            </Border.RenderTransform>
-                            <Border.Effect>
-                                <DropShadowEffect x:Name="sh" Color="#A6C4FF" BlurRadius="10" ShadowDepth="2" Opacity="0.22"/>
-                            </Border.Effect>
-                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                        </Border>
+                        <Grid SnapsToDevicePixels="True" UseLayoutRounding="True">
+                            <Grid.RenderTransform>
+                                <TranslateTransform x:Name="tr" Y="0"/>
+                            </Grid.RenderTransform>
+                            <Border x:Name="b" CornerRadius="8" Background="{TemplateBinding Background}"
+                                    BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1">
+                                <Border.Effect>
+                                    <DropShadowEffect x:Name="sh" Color="#A6C4FF" BlurRadius="8" ShadowDepth="2" Opacity="0.18"/>
+                                </Border.Effect>
+                            </Border>
+                            <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Grid>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
                                 <Setter TargetName="b" Property="Background" Value="#FFFFFF"/>
                                 <Trigger.EnterActions>
                                     <BeginStoryboard>
                                         <Storyboard>
-                                            <DoubleAnimation Storyboard.TargetName="tr" Storyboard.TargetProperty="Y" To="-2.2" Duration="0:0:0.11">
+                                            <DoubleAnimation Storyboard.TargetName="tr" Storyboard.TargetProperty="Y" To="-2" Duration="0:0:0.10">
                                                 <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut"/></DoubleAnimation.EasingFunction>
                                             </DoubleAnimation>
-                                            <DoubleAnimation Storyboard.TargetName="sc" Storyboard.TargetProperty="ScaleX" To="1.03" Duration="0:0:0.11"/>
-                                            <DoubleAnimation Storyboard.TargetName="sc" Storyboard.TargetProperty="ScaleY" To="1.03" Duration="0:0:0.11"/>
-                                            <DoubleAnimation Storyboard.TargetName="sh" Storyboard.TargetProperty="BlurRadius" To="22" Duration="0:0:0.11"/>
-                                            <DoubleAnimation Storyboard.TargetName="sh" Storyboard.TargetProperty="Opacity" To="0.52" Duration="0:0:0.11"/>
+                                            <DoubleAnimation Storyboard.TargetName="sh" Storyboard.TargetProperty="BlurRadius" To="20" Duration="0:0:0.10"/>
+                                            <DoubleAnimation Storyboard.TargetName="sh" Storyboard.TargetProperty="Opacity" To="0.48" Duration="0:0:0.10"/>
                                         </Storyboard>
                                     </BeginStoryboard>
                                 </Trigger.EnterActions>
                                 <Trigger.ExitActions>
                                     <BeginStoryboard>
                                         <Storyboard>
-                                            <DoubleAnimation Storyboard.TargetName="tr" Storyboard.TargetProperty="Y" To="0" Duration="0:0:0.13"/>
-                                            <DoubleAnimation Storyboard.TargetName="sc" Storyboard.TargetProperty="ScaleX" To="1" Duration="0:0:0.13"/>
-                                            <DoubleAnimation Storyboard.TargetName="sc" Storyboard.TargetProperty="ScaleY" To="1" Duration="0:0:0.13"/>
-                                            <DoubleAnimation Storyboard.TargetName="sh" Storyboard.TargetProperty="BlurRadius" To="10" Duration="0:0:0.13"/>
-                                            <DoubleAnimation Storyboard.TargetName="sh" Storyboard.TargetProperty="Opacity" To="0.22" Duration="0:0:0.13"/>
+                                            <DoubleAnimation Storyboard.TargetName="tr" Storyboard.TargetProperty="Y" To="0" Duration="0:0:0.12"/>
+                                            <DoubleAnimation Storyboard.TargetName="sh" Storyboard.TargetProperty="BlurRadius" To="8" Duration="0:0:0.12"/>
+                                            <DoubleAnimation Storyboard.TargetName="sh" Storyboard.TargetProperty="Opacity" To="0.18" Duration="0:0:0.12"/>
                                         </Storyboard>
                                     </BeginStoryboard>
                                 </Trigger.ExitActions>
@@ -656,20 +640,10 @@ function Discover-Mods {
                                 <Trigger.EnterActions>
                                     <BeginStoryboard>
                                         <Storyboard>
-                                            <DoubleAnimation Storyboard.TargetName="sc" Storyboard.TargetProperty="ScaleX" To="0.97" Duration="0:0:0.05"/>
-                                            <DoubleAnimation Storyboard.TargetName="sc" Storyboard.TargetProperty="ScaleY" To="0.97" Duration="0:0:0.05"/>
                                             <DoubleAnimation Storyboard.TargetName="tr" Storyboard.TargetProperty="Y" To="0" Duration="0:0:0.05"/>
                                         </Storyboard>
                                     </BeginStoryboard>
                                 </Trigger.EnterActions>
-                                <Trigger.ExitActions>
-                                    <BeginStoryboard>
-                                        <Storyboard>
-                                            <DoubleAnimation Storyboard.TargetName="sc" Storyboard.TargetProperty="ScaleX" To="1.0" Duration="0:0:0.08"/>
-                                            <DoubleAnimation Storyboard.TargetName="sc" Storyboard.TargetProperty="ScaleY" To="1.0" Duration="0:0:0.08"/>
-                                        </Storyboard>
-                                    </BeginStoryboard>
-                                </Trigger.ExitActions>
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -852,7 +826,7 @@ function Discover-Mods {
                             <Image Name="LogoImg" Width="38" Height="26" Stretch="Uniform" VerticalAlignment="Center" Margin="2,0,10,0"/>
                             <TextBlock Text="AETOS" FontSize="17" FontWeight="SemiBold" Foreground="#F6F8FC" VerticalAlignment="Center"/>
                             <Border DockPanel.Dock="Right" HorizontalAlignment="Right" CornerRadius="6" Background="#16FFFFFF" BorderBrush="#24FFFFFF" BorderThickness="1" Padding="7,2" VerticalAlignment="Center">
-                                <TextBlock Name="TxtVersionBadge" Text="1.9" FontSize="11" FontWeight="SemiBold" Foreground="#D4DAE6"/>
+                                <TextBlock Name="TxtVersionBadge" Text="1.9.1" FontSize="11" FontWeight="SemiBold" Foreground="#D4DAE6"/>
                             </Border>
                         </DockPanel>
                     </Border>
@@ -946,7 +920,7 @@ function Discover-Mods {
                                     </Grid.ColumnDefinitions>
                                     <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,16,0">
                                         <Border HorizontalAlignment="Left" CornerRadius="5" Background="#16FFFFFF" BorderBrush="#26FFFFFF" BorderThickness="1" Padding="8,2" Margin="0,0,0,8">
-                                            <TextBlock Text="AETOS 1.9 · XBOX SERIES LAYER" FontSize="10" FontWeight="SemiBold" Foreground="#B8C4D8"/>
+                                            <TextBlock Text="AETOS 1.9.1 · XBOX SERIES LAYER" FontSize="10" FontWeight="SemiBold" Foreground="#B8C4D8"/>
                                         </Border>
                                         <TextBlock Text="Grand Theft Auto VI" FontSize="22" FontWeight="Bold" Foreground="#F8FAFC"/>
                                         <TextBlock Name="TxtGpuInfo" FontSize="12" Foreground="#9EA8B8" Margin="0,4,0,12" TextWrapping="Wrap"/>
@@ -1673,7 +1647,7 @@ function Select-Tab([int]$idx) {
             }
         }
     }
-    if ($idx -eq 1) { Render-AchievementsUi }
+    if ($idx -eq 1 -and $script:achDirty) { Render-AchievementsUi }
     if ($idx -eq 4) { Render-ModsUi $lstMods.SelectedIndex }
 }
 for ($i = 0; $i -lt $pages.Count; $i++) {
@@ -2409,49 +2383,54 @@ function Get-AchBitmap([string]$path) {
     } catch { return $null }
 }
 
+$script:achDirty = $true
 function Build-AchCard([object]$a, [bool]$compact) {
     $bc = New-Object System.Windows.Media.BrushConverter
-    $card = New-Object System.Windows.Controls.Border
-    $card.CornerRadius = New-Object System.Windows.CornerRadius(10)
-    $card.Background = $bc.ConvertFromString($(if ($a.Unlocked) { '#14FFFFFF' } else { '#0AFFFFFF' }))
-    $card.BorderBrush = $bc.ConvertFromString($(if ($a.Unlocked) { '#2E9EE0B5' } elseif ($a.Pct -gt 0) { '#2860A5FA' } else { '#16FFFFFF' }))
-    $card.BorderThickness = New-Object System.Windows.Thickness(1)
-    $card.Padding = New-Object System.Windows.Thickness($(if ($compact) { 10 } else { 12 }), $(if ($compact) { 8 } else { 10 }), $(if ($compact) { 12 } else { 14 }), $(if ($compact) { 8 } else { 10 }))
-    $card.Margin = New-Object System.Windows.Thickness(0, 0, 0, $(if ($compact) { 6 } else { 8 }))
-    $card.Cursor = [System.Windows.Input.Cursors]::Hand
+    # Outer container Grid: sibling $bg Border holds DropShadowEffect ONLY on hover so text stays 100% ClearType crisp!
+    $root = New-Object System.Windows.Controls.Grid
+    $root.Margin = New-Object System.Windows.Thickness(0, 0, 0, $(if ($compact) { 6 } else { 8 }))
+    $root.Cursor = [System.Windows.Input.Cursors]::Hand
+    $root.UseLayoutRounding = $true
+    $root.SnapsToDevicePixels = $true
+    [System.Windows.Media.TextOptions]::SetTextFormattingMode($root, [System.Windows.Media.TextFormattingMode]::Display)
     $cardTx = New-Object System.Windows.Media.TranslateTransform(0, 0)
-    $card.RenderTransform = $cardTx
+    $root.RenderTransform = $cardTx
+
+    $bg = New-Object System.Windows.Controls.Border
+    $bg.CornerRadius = New-Object System.Windows.CornerRadius(10)
+    $restBg = $bc.ConvertFromString($(if ($a.Unlocked) { '#14FFFFFF' } else { '#0AFFFFFF' }))
+    $hoverBg = $bc.ConvertFromString($(if ($a.Unlocked) { '#201F2842' } else { '#1A1C2438' }))
+    $restBorder = $bc.ConvertFromString($(if ($a.Unlocked) { '#2E9EE0B5' } elseif ($a.Pct -gt 0) { '#2860A5FA' } else { '#16FFFFFF' }))
+    $hoverBorder = $bc.ConvertFromString($(if ($a.Unlocked) { '#98F5C85C' } else { '#787EA6FF' }))
+    $bg.Background = $restBg
+    $bg.BorderBrush = $restBorder
+    $bg.BorderThickness = New-Object System.Windows.Thickness(1)
     $glowCol = if ($a.Unlocked) { [System.Windows.Media.Color]::FromRgb(245, 200, 92) } else { [System.Windows.Media.Color]::FromRgb(110, 152, 255) }
-    $cardSh = New-Object System.Windows.Media.Effects.DropShadowEffect
-    $cardSh.Color = $glowCol
-    $cardSh.BlurRadius = 6
-    $cardSh.ShadowDepth = 2
-    $cardSh.Opacity = 0.10
-    $card.Effect = $cardSh
-    $restBorder = $card.BorderBrush
-    $hoverBorder = $bc.ConvertFromString($(if ($a.Unlocked) { '#88F5C85C' } else { '#667EA6FF' }))
-    $card.Add_MouseEnter({
+
+    $root.Add_MouseEnter({
         $ease = New-Object System.Windows.Media.Animation.CubicEase
         $ease.EasingMode = [System.Windows.Media.Animation.EasingMode]::EaseOut
-        $dur = New-Object System.Windows.Duration([TimeSpan]::FromMilliseconds(110))
-        $aY = New-Object System.Windows.Media.Animation.DoubleAnimation(-2.5, $dur); $aY.EasingFunction = $ease
-        $aB = New-Object System.Windows.Media.Animation.DoubleAnimation(16.0, $dur)
-        $aO = New-Object System.Windows.Media.Animation.DoubleAnimation(0.34, $dur)
+        $dur = New-Object System.Windows.Duration([TimeSpan]::FromMilliseconds(100))
+        $aY = New-Object System.Windows.Media.Animation.DoubleAnimation(-2.0, $dur); $aY.EasingFunction = $ease
         $cardTx.BeginAnimation([System.Windows.Media.TranslateTransform]::YProperty, $aY)
-        $cardSh.BeginAnimation([System.Windows.Media.Effects.DropShadowEffect]::BlurRadiusProperty, $aB)
-        $cardSh.BeginAnimation([System.Windows.Media.Effects.DropShadowEffect]::OpacityProperty, $aO)
-        $card.BorderBrush = $hoverBorder
+        $sh = New-Object System.Windows.Media.Effects.DropShadowEffect
+        $sh.Color = $glowCol; $sh.BlurRadius = 14; $sh.ShadowDepth = 2; $sh.Opacity = 0.28
+        $bg.Effect = $sh
+        $bg.Background = $hoverBg
+        $bg.BorderBrush = $hoverBorder
         Play-UiSound 'hover'
     }.GetNewClosure())
-    $card.Add_MouseLeave({
-        $dur = New-Object System.Windows.Duration([TimeSpan]::FromMilliseconds(130))
+    $root.Add_MouseLeave({
+        $dur = New-Object System.Windows.Duration([TimeSpan]::FromMilliseconds(110))
         $cardTx.BeginAnimation([System.Windows.Media.TranslateTransform]::YProperty, (New-Object System.Windows.Media.Animation.DoubleAnimation(0.0, $dur)))
-        $cardSh.BeginAnimation([System.Windows.Media.Effects.DropShadowEffect]::BlurRadiusProperty, (New-Object System.Windows.Media.Animation.DoubleAnimation(6.0, $dur)))
-        $cardSh.BeginAnimation([System.Windows.Media.Effects.DropShadowEffect]::OpacityProperty, (New-Object System.Windows.Media.Animation.DoubleAnimation(0.10, $dur)))
-        $card.BorderBrush = $restBorder
+        $bg.Effect = $null
+        $bg.Background = $restBg
+        $bg.BorderBrush = $restBorder
     }.GetNewClosure())
+    [void]$root.Children.Add($bg)
 
     $g = New-Object System.Windows.Controls.Grid
+    $g.Margin = New-Object System.Windows.Thickness($(if ($compact) { 10 } else { 12 }), $(if ($compact) { 8 } else { 10 }), $(if ($compact) { 12 } else { 14 }), $(if ($compact) { 8 } else { 10 }))
     $c0 = New-Object System.Windows.Controls.ColumnDefinition; $c0.Width = New-Object System.Windows.GridLength($(if ($compact) { 46 } else { 58 }))
     $c1 = New-Object System.Windows.Controls.ColumnDefinition; $c1.Width = New-Object System.Windows.GridLength(1, [System.Windows.GridUnitType]::Star)
     $c2 = New-Object System.Windows.Controls.ColumnDefinition; $c2.Width = New-Object System.Windows.GridLength(0, [System.Windows.GridUnitType]::Auto)
@@ -2549,8 +2528,8 @@ function Build-AchCard([object]$a, [bool]$compact) {
     [System.Windows.Controls.Grid]::SetColumn($right, 2)
     [void]$g.Children.Add($right)
 
-    $card.Child = $g
-    return $card
+    [void]$root.Children.Add($g)
+    return $root
 }
 
 function Render-PlaytimeWidget {
@@ -2690,6 +2669,7 @@ function Render-AchievementsUi {
     foreach ($a in $sorted) {
         [void]$listPanel.Children.Add((Build-AchCard $a $false))
     }
+    $script:achDirty = $false
 }
 
 $win.FindName('TxtAchSearch').Add_TextChanged({ Render-AchievementsUi })

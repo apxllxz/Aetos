@@ -344,10 +344,25 @@ pub fn on_http_body(body: &[u8]) {
 
 #[cfg(windows)]
 fn play_unlock_sound(rare: bool) {
-    #[link(name = "winmm")]
+    use core::ffi::c_void;
+    type FnPlaySoundW = unsafe extern "system" fn(*const u16, *mut c_void, u32) -> i32;
+    #[link(name = "kernel32")]
     unsafe extern "system" {
-        fn PlaySoundW(psz_sound: *const u16, hmod: *mut core::ffi::c_void, fdw_sound: u32) -> i32;
+        fn LoadLibraryA(name: *const u8) -> *mut c_void;
+        fn GetProcAddress(module: *mut c_void, name: *const u8) -> *const c_void;
     }
+    static PLAY_FN: OnceLock<Option<FnPlaySoundW>> = OnceLock::new();
+    let Some(play_sound) = *PLAY_FN.get_or_init(|| unsafe {
+        let h = LoadLibraryA(b"winmm.dll\0".as_ptr());
+        if h.is_null() {
+            return None;
+        }
+        let p = GetProcAddress(h, b"PlaySoundW\0".as_ptr());
+        if p.is_null() { None } else { Some(std::mem::transmute(p)) }
+    }) else {
+        return;
+    };
+
     const SND_ASYNC: u32 = 0x0001;
     const SND_NODEFAULT: u32 = 0x0002;
     const SND_FILENAME: u32 = 0x0002_0000;
@@ -361,7 +376,7 @@ fn play_unlock_sound(rare: bool) {
     let wide: Vec<u16> = file.as_os_str().to_string_lossy().encode_utf16().chain(std::iter::once(0)).collect();
     // SAFETY: valid NUL-terminated UTF-16 path; asynchronous playback.
     unsafe {
-        let _ = PlaySoundW(wide.as_ptr(), std::ptr::null_mut(), SND_FILENAME | SND_ASYNC | SND_NODEFAULT);
+        let _ = play_sound(wide.as_ptr(), std::ptr::null_mut(), SND_FILENAME | SND_ASYNC | SND_NODEFAULT);
     }
 }
 
