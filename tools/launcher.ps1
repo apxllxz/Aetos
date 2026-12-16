@@ -5,10 +5,14 @@ param(
     [string]$Root = (Split-Path -Parent $PSScriptRoot),
     [switch]$NoStart,
     [int]$Tab = 0,
-    [switch]$SelfTest
+    [switch]$SelfTest,
+    [switch]$TestUpdateModal
 )
 
 $ErrorActionPreference = 'Stop'
+$AetosVersion     = '1.6'
+$AetosRepo        = 'apxllxz/Aetos'
+$AetosReleasesApi = "https://api.github.com/repos/$AetosRepo/releases/latest"
 Add-Type -AssemblyName PresentationFramework
 Add-Type -AssemblyName PresentationCore
 Add-Type -AssemblyName WindowsBase
@@ -649,6 +653,27 @@ function Discover-Mods {
             </Setter>
         </Style>
 
+        <!-- Glass ProgressBar -->
+        <Style x:Key="GlassProgress" TargetType="ProgressBar">
+            <Setter Property="Height" Value="8"/>
+            <Setter Property="Minimum" Value="0"/>
+            <Setter Property="Maximum" Value="100"/>
+            <Setter Property="Background" Value="#1AFFFFFF"/>
+            <Setter Property="Foreground" Value="#E8EDF7"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ProgressBar">
+                        <Grid x:Name="TemplateRoot">
+                            <Border CornerRadius="4" Background="{TemplateBinding Background}"/>
+                            <Border x:Name="PART_Track" CornerRadius="4" Background="Transparent">
+                                <Border x:Name="PART_Indicator" CornerRadius="4" HorizontalAlignment="Left" Background="{TemplateBinding Foreground}"/>
+                            </Border>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
         <!-- Frosted Toggle Switch CheckBox -->
         <Style x:Key="GlassToggle" TargetType="CheckBox">
             <Setter Property="Foreground" Value="#E6EAF2"/>
@@ -699,7 +724,7 @@ function Discover-Mods {
                             <Image Name="LogoImg" Width="38" Height="26" Stretch="Uniform" VerticalAlignment="Center" Margin="2,0,10,0"/>
                             <TextBlock Text="AETOS" FontSize="17" FontWeight="SemiBold" Foreground="#F6F8FC" VerticalAlignment="Center"/>
                             <Border DockPanel.Dock="Right" HorizontalAlignment="Right" CornerRadius="6" Background="#16FFFFFF" BorderBrush="#24FFFFFF" BorderThickness="1" Padding="7,2" VerticalAlignment="Center">
-                                <TextBlock Text="1.0" FontSize="11" FontWeight="SemiBold" Foreground="#D4DAE6"/>
+                                <TextBlock Name="TxtVersionBadge" Text="1.6" FontSize="11" FontWeight="SemiBold" Foreground="#D4DAE6"/>
                             </Border>
                         </DockPanel>
                     </Border>
@@ -740,6 +765,7 @@ function Discover-Mods {
 
                     <!-- Sidebar Bottom Utility Buttons -->
                     <StackPanel Grid.Row="2" Margin="14,0,14,14">
+                        <Button Name="BtnCheckUpdate" Style="{StaticResource GlassBtn}" Content="Check for updates" Margin="0,0,0,6"/>
                         <Button Name="BtnLogs" Style="{StaticResource GlassBtn}" Content="Open logs folder" Margin="0,0,0,6"/>
                         <Button Name="BtnZipLogs" Style="{StaticResource GlassBtn}" Content="Zip logs for report"/>
                     </StackPanel>
@@ -977,6 +1003,35 @@ function Discover-Mods {
                     </Grid>
                 </Border>
             </Grid>
+
+            <!-- In-Window Glassmorphism Auto-Update Modal -->
+            <Grid Name="UpdateModalOverlay" Grid.ColumnSpan="2" Background="#BD06070B" Visibility="Collapsed">
+                <Border Width="500" VerticalAlignment="Center" HorizontalAlignment="Center"
+                        CornerRadius="14" Background="#F011141C" BorderBrush="#32FFFFFF" BorderThickness="1" Padding="24">
+                    <StackPanel>
+                        <Border HorizontalAlignment="Left" CornerRadius="5" Background="#16FFFFFF" BorderBrush="#28FFFFFF" BorderThickness="1" Padding="8,3" Margin="0,0,0,10">
+                            <TextBlock Text="UPDATE AVAILABLE" FontSize="10.5" FontWeight="SemiBold" Foreground="#D4DAE6"/>
+                        </Border>
+                        <TextBlock Name="TxtUpdateTitle" FontSize="19" FontWeight="SemiBold" Foreground="#F6F8FC" TextWrapping="Wrap"/>
+                        <TextBlock Name="TxtUpdateMeta" FontSize="12" Foreground="#9EA8B8" Margin="0,4,0,12"/>
+                        <Border CornerRadius="8" Background="#10FFFFFF" BorderBrush="#1CFFFFFF" BorderThickness="1" Padding="12" Margin="0,0,0,10">
+                            <ScrollViewer MaxHeight="180" VerticalScrollBarVisibility="Auto">
+                                <TextBlock Name="TxtUpdateNotes" FontSize="12" Foreground="#DCE2EE" TextWrapping="Wrap" LineHeight="18"/>
+                            </ScrollViewer>
+                        </Border>
+                        <TextBlock Text="Preserves your saves (data\), shader cache (cache\), settings, and mods." FontSize="11.5" Foreground="#9EE0B5" Margin="0,0,0,12"/>
+                        <StackPanel Name="PanelUpdateProgress" Visibility="Collapsed" Margin="0,0,0,12">
+                            <TextBlock Name="TxtUpdateStatus" FontSize="12" Foreground="#D4DAE6" Margin="0,0,0,6"/>
+                            <ProgressBar Name="BarUpdateProgress" Style="{StaticResource GlassProgress}" Value="0"/>
+                        </StackPanel>
+                        <TextBlock Name="TxtUpdateError" Visibility="Collapsed" FontSize="12" Foreground="#F2A6A6" TextWrapping="Wrap" Margin="0,0,0,12"/>
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                            <Button Name="BtnUpdateLater" Style="{StaticResource GlassBtn}" Content="Update later" Height="36" Padding="16,0" Margin="0,0,8,0"/>
+                            <Button Name="BtnUpdateNow" Style="{StaticResource PrimaryBtn}" Content="Update now" Height="36" Padding="18,0"/>
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+            </Grid>
         </Grid>
     </Border>
 </Window>
@@ -984,6 +1039,7 @@ function Discover-Mods {
 
 $reader = New-Object System.Xml.XmlNodeReader $xaml
 $win = [Windows.Markup.XamlReader]::Load($reader)
+$win.FindName('TxtVersionBadge').Text = $AetosVersion
 
 # Wire transparent Aetos logo & icon + Windows 11 DWM Acrylic glass on SourceInitialized
 if (Test-Path $logoPngPath) {
@@ -1542,12 +1598,396 @@ $win.FindName('BtnStart').Add_Click({
     $win.Close()
 })
 
+# --- GitHub Auto-Updater ---
+function Parse-AetosSemVer([string]$raw) {
+    if ([string]::IsNullOrWhiteSpace($raw)) { return $null }
+    $s = $raw.Trim()
+    if ($s -match '^(?i)(?:aetos-|amd-|v)(.+)$') { $s = $Matches[1] }
+    $dash = $s.IndexOf('-')
+    if ($dash -ge 0) { $s = $s.Substring(0, $dash) }
+    $s = $s.Trim()
+    if ($s -match '^\d+$') { $s = "$s.0" }
+    $ver = $null
+    if ([System.Version]::TryParse($s, [ref]$ver)) { return $ver }
+    return $null
+}
+
+function Test-NewerAetosVersion([string]$current, [string]$remote) {
+    $c = Parse-AetosSemVer $current
+    $r = Parse-AetosSemVer $remote
+    if ($null -eq $c -or $null -eq $r) { return $false }
+    return ($r -gt $c)
+}
+
+function Test-AetosProtectedRelPath([string]$relPath) {
+    $norm = $relPath.Replace('/', '\').TrimStart('\')
+    if ([string]::IsNullOrWhiteSpace($norm)) { return $true }
+    $lower = $norm.ToLowerInvariant()
+    foreach ($dirPrefix in @('data\', 'cache\', 'mods\', 'bin\mods\', 'logs\', 'screenshots\')) {
+        if ($lower.StartsWith($dirPrefix) -or $lower -eq $dirPrefix.TrimEnd('\')) { return $true }
+    }
+    $protectedFiles = @('options.ini', 'settings.ini', 'mods.ini', 'bindings.ini', 'controls.ini', 'launcher.ini', 'game-dir.txt')
+    if ($protectedFiles -contains $lower) { return $true }
+    return $false
+}
+
+$script:pendingUpdate      = $null
+$script:updateCheckTimer   = $null
+$script:updateDownloadTimer = $null
+$script:updateDownloadState = $null
+
+function Show-UpdateModal([pscustomobject]$info) {
+    $script:pendingUpdate = $info
+    $verShort = if ($info.Tag -match '^(?i)aetos-(.+)$') { $Matches[1] } else { $info.Tag }
+    $win.FindName('TxtUpdateTitle').Text = "Aetos $verShort is available"
+    $sizeStr = if ($info.AssetSize -gt 0) { "{0:N1} MB" -f ($info.AssetSize / 1MB) } else { "GitHub Release" }
+    $win.FindName('TxtUpdateMeta').Text  = "Installed: $AetosVersion  ->  Latest: $verShort  ($sizeStr)"
+    $notes = if ([string]::IsNullOrWhiteSpace($info.Notes)) { "A new standalone Aetos release is ready to install." } else { $info.Notes.Trim() }
+    $win.FindName('TxtUpdateNotes').Text = $notes
+    $win.FindName('PanelUpdateProgress').Visibility = 'Collapsed'
+    $win.FindName('BarUpdateProgress').Value = 0
+    $win.FindName('TxtUpdateStatus').Text = ''
+    $win.FindName('TxtUpdateError').Visibility = 'Collapsed'
+    $win.FindName('TxtUpdateError').Text = ''
+    $win.FindName('BtnUpdateNow').IsEnabled = $true
+    $win.FindName('BtnUpdateLater').Content = 'Update later'
+    $win.FindName('UpdateModalOverlay').Visibility = 'Visible'
+}
+
+function Start-UpdateCheck([bool]$manual) {
+    if ($SelfTest -and -not $TestUpdateModal -and -not $manual) { return }
+    if ($null -ne $script:updateCheckTimer) { return }
+
+    $checkState = [hashtable]::Synchronized(@{
+        Done  = $false
+        Error = $null
+        Info  = $null
+    })
+
+    $ps = [powershell]::Create()
+    $null = $ps.AddScript({
+        param($apiUrl, $ver, $state)
+        try {
+            [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+            $headers = @{
+                'User-Agent' = "Aetos-Launcher/$ver"
+                'Accept'     = 'application/vnd.github+json'
+            }
+            $rel = Invoke-RestMethod -Uri $apiUrl -Headers $headers -TimeoutSec 6
+            $zipAsset = $rel.assets | Where-Object { $_.name -like 'Aetos-*-win64.zip' } | Select-Object -First 1
+            if (-not $zipAsset) {
+                $zipAsset = $rel.assets | Where-Object { $_.name -like '*.zip' } | Select-Object -First 1
+            }
+            if (-not $zipAsset) {
+                throw 'No standalone release zip found in the latest GitHub release.'
+            }
+            $sumAsset = $rel.assets | Where-Object { $_.name -eq 'SHA256SUMS.txt' } | Select-Object -First 1
+            $state.Info = [pscustomobject]@{
+                Tag        = [string]$rel.tag_name
+                Name       = [string]$rel.name
+                Notes      = [string]$rel.body
+                AssetName  = [string]$zipAsset.name
+                AssetUrl   = [string]$zipAsset.browser_download_url
+                AssetSize  = [int64]$zipAsset.size
+                SumsUrl    = if ($sumAsset) { [string]$sumAsset.browser_download_url } else { $null }
+            }
+        } catch {
+            $state.Error = $_.Exception.Message
+        } finally {
+            $state.Done = $true
+        }
+    }).AddArgument($AetosReleasesApi).AddArgument($AetosVersion).AddArgument($checkState)
+    $async = $ps.BeginInvoke()
+
+    $timer = New-Object System.Windows.Threading.DispatcherTimer
+    $timer.Interval = [TimeSpan]::FromMilliseconds(150)
+    $startedAt = [DateTime]::UtcNow
+    $script:updateCheckTimer = $timer
+    $timer.Add_Tick({
+        if (-not $checkState.Done -and ([DateTime]::UtcNow - $startedAt).TotalSeconds -lt 10) { return }
+        $timer.Stop()
+        $script:updateCheckTimer = $null
+        try { $ps.EndInvoke($async) } catch { }
+        $ps.Dispose()
+
+        if ($checkState.Error) {
+            if ($manual) {
+                [System.Windows.MessageBox]::Show("Could not check for updates:`n$($checkState.Error)", 'Aetos Updater') | Out-Null
+            }
+            return
+        }
+        $info = $checkState.Info
+        if ($null -ne $info -and (Test-NewerAetosVersion $AetosVersion $info.Tag)) {
+            Show-UpdateModal $info
+        } elseif ($manual) {
+            [System.Windows.MessageBox]::Show("You are already on the latest version (Aetos $AetosVersion).", 'Aetos Updater') | Out-Null
+        }
+    })
+    $timer.Start()
+}
+
+$win.FindName('BtnCheckUpdate').Add_Click({
+    Start-UpdateCheck -manual $true
+})
+
+$win.FindName('BtnUpdateLater').Add_Click({
+    if ($null -ne $script:updateDownloadState -and -not $script:updateDownloadState.Done) {
+        $script:updateDownloadState.Cancel = $true
+        if ($null -ne $script:updateDownloadTimer) {
+            $script:updateDownloadTimer.Stop()
+            $script:updateDownloadTimer = $null
+        }
+        try {
+            if (Test-Path $script:updateDownloadState.TempDir) {
+                Remove-Item -LiteralPath $script:updateDownloadState.TempDir -Recurse -Force -ErrorAction SilentlyContinue
+            }
+        } catch { }
+        $script:updateDownloadState = $null
+    }
+    $win.FindName('UpdateModalOverlay').Visibility = 'Collapsed'
+})
+
+$win.FindName('BtnUpdateNow').Add_Click({
+    $info = $script:pendingUpdate
+    if ($null -eq $info) { return }
+
+    $errBox = $win.FindName('TxtUpdateError')
+    $errBox.Visibility = 'Collapsed'
+    $errBox.Text = ''
+
+    if (Get-Process -Name larp -ErrorAction SilentlyContinue) {
+        $errBox.Text = 'Close the running game (larp.exe) before updating.'
+        $errBox.Visibility = 'Visible'
+        return
+    }
+
+    $win.FindName('BtnUpdateNow').IsEnabled = $false
+    $win.FindName('BtnUpdateLater').Content = 'Cancel'
+    $win.FindName('PanelUpdateProgress').Visibility = 'Visible'
+    $win.FindName('BarUpdateProgress').Value = 0
+    $win.FindName('TxtUpdateStatus').Text = "Downloading $($info.AssetName)..."
+
+    $tempDir = Join-Path $env:TEMP ('aetos-update-' + [guid]::NewGuid().ToString('n'))
+    New-Item -ItemType Directory -Force $tempDir | Out-Null
+
+    $dlState = [hashtable]::Synchronized(@{
+        Phase        = 'Downloading'
+        Percent      = 0
+        DownloadedMb = 0.0
+        TotalMb      = if ($info.AssetSize -gt 0) { [math]::Round($info.AssetSize / 1MB, 1) } else { 0.0 }
+        Done         = $false
+        Cancelled    = $false
+        Cancel       = $false
+        Error        = $null
+        TempDir      = $tempDir
+    })
+    $script:updateDownloadState = $dlState
+
+    $ps = [powershell]::Create()
+    $null = $ps.AddScript({
+        param($info, $rootDir, $ver, $state)
+        Add-Type -AssemblyName System.IO.Compression
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        $zipPath    = Join-Path $state.TempDir 'release.zip'
+        $extractDir = Join-Path $state.TempDir 'extracted'
+        try {
+            [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+
+            # 1. Stream-download release zip with live progress
+            $req = [System.Net.HttpWebRequest]::Create($info.AssetUrl)
+            $req.UserAgent = "Aetos-Launcher/$ver"
+            $req.Timeout = 30000
+            $req.ReadWriteTimeout = 30000
+            $resp = $req.GetResponse()
+            try {
+                $total = $resp.ContentLength
+                if ($total -le 0 -and $info.AssetSize -gt 0) { $total = $info.AssetSize }
+                if ($total -gt 0) { $state.TotalMb = [math]::Round($total / 1MB, 1) }
+                $inStream = $resp.GetResponseStream()
+                $outStream = [System.IO.File]::Create($zipPath)
+                try {
+                    $buf = New-Object byte[] 65536
+                    [int64]$readTotal = 0
+                    while (($n = $inStream.Read($buf, 0, $buf.Length)) -gt 0) {
+                        if ($state.Cancel) {
+                            $state.Cancelled = $true
+                            return
+                        }
+                        $outStream.Write($buf, 0, $n)
+                        $readTotal += $n
+                        $state.DownloadedMb = [math]::Round($readTotal / 1MB, 1)
+                        if ($total -gt 0) {
+                            $state.Percent = [math]::Min(100, [int]([math]::Floor(($readTotal * 100.0) / $total)))
+                        }
+                    }
+                } finally {
+                    $outStream.Dispose()
+                    $inStream.Dispose()
+                }
+            } finally {
+                $resp.Dispose()
+            }
+
+            if ($state.Cancel) { $state.Cancelled = $true; return }
+
+            # 2. Optional SHA-256 verification when SHA256SUMS.txt exists
+            if (-not [string]::IsNullOrWhiteSpace($info.SumsUrl)) {
+                $state.Phase = 'Verifying'
+                $state.Percent = 100
+                $sumsText = Invoke-RestMethod -Uri $info.SumsUrl -Headers @{ 'User-Agent' = "Aetos-Launcher/$ver" } -TimeoutSec 15
+                $expected = $null
+                foreach ($line in ($sumsText -split "`r?`n")) {
+                    if ($line -match '^\s*([0-9a-fA-F]{64})\s+\*?(.+?)\s*$') {
+                        if ($Matches[2].Trim() -eq $info.AssetName) {
+                            $expected = $Matches[1].ToLowerInvariant()
+                            break
+                        }
+                    }
+                }
+                if ($expected) {
+                    $actual = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+                    if ($actual -ne $expected) {
+                        throw "SHA-256 checksum mismatch for $($info.AssetName). Expected $expected, got $actual."
+                    }
+                }
+            }
+
+            if ($state.Cancel) { $state.Cancelled = $true; return }
+
+            # 3. Extract release archive
+            $state.Phase = 'Extracting'
+            [System.IO.Compression.ZipFile]::ExtractToDirectory($zipPath, $extractDir)
+
+            # Handle zips with a single wrapped root folder if needed
+            $payloadRoot = $extractDir
+            if (-not (Test-Path (Join-Path $payloadRoot 'bin\larp.exe'))) {
+                $sub = Get-ChildItem -LiteralPath $extractDir -Directory | Select-Object -First 1
+                if ($sub -and (Test-Path (Join-Path $sub.FullName 'bin\larp.exe'))) {
+                    $payloadRoot = $sub.FullName
+                }
+            }
+
+            # 4. Copy updated files while strictly preserving user saves, shader caches, settings & mods
+            $state.Phase = 'Applying'
+            $prefixLen = $payloadRoot.TrimEnd('\').Length + 1
+            $files = @(Get-ChildItem -LiteralPath $payloadRoot -Recurse -File)
+            $idx = 0
+            foreach ($f in $files) {
+                if ($state.Cancel) { $state.Cancelled = $true; return }
+                $rel = $f.FullName.Substring($prefixLen)
+                $norm = $rel.Replace('/', '\').TrimStart('\').ToLowerInvariant()
+                $isProtected = $false
+                foreach ($dirPrefix in @('data\', 'cache\', 'mods\', 'bin\mods\', 'logs\', 'screenshots\')) {
+                    if ($norm.StartsWith($dirPrefix) -or $norm -eq $dirPrefix.TrimEnd('\')) { $isProtected = $true; break }
+                }
+                if (-not $isProtected) {
+                    if (@('options.ini', 'settings.ini', 'mods.ini', 'bindings.ini', 'controls.ini', 'launcher.ini', 'game-dir.txt') -contains $norm) {
+                        $isProtected = $true
+                    }
+                }
+                if (-not $isProtected) {
+                    $dest = Join-Path $rootDir $rel
+                    $destDir = Split-Path -Parent $dest
+                    if (-not (Test-Path -LiteralPath $destDir)) {
+                        New-Item -ItemType Directory -Force $destDir | Out-Null
+                    }
+                    Copy-Item -LiteralPath $f.FullName -Destination $dest -Force
+                }
+                $idx++
+                if ($files.Count -gt 0) {
+                    $state.Percent = [int]([math]::Floor(($idx * 100.0) / $files.Count))
+                }
+            }
+        } catch {
+            $state.Error = $_.Exception.Message
+        } finally {
+            if (Test-Path -LiteralPath $state.TempDir) {
+                Remove-Item -LiteralPath $state.TempDir -Recurse -Force -ErrorAction SilentlyContinue
+            }
+            $state.Done = $true
+        }
+    }).AddArgument($info).AddArgument($Root).AddArgument($AetosVersion).AddArgument($dlState)
+    $async = $ps.BeginInvoke()
+
+    $timer = New-Object System.Windows.Threading.DispatcherTimer
+    $timer.Interval = [TimeSpan]::FromMilliseconds(100)
+    $script:updateDownloadTimer = $timer
+    $timer.Add_Tick({
+        $phase = $dlState.Phase
+        if ($phase -eq 'Downloading') {
+            $win.FindName('BarUpdateProgress').IsIndeterminate = ($dlState.TotalMb -le 0)
+            $win.FindName('BarUpdateProgress').Value = $dlState.Percent
+            if ($dlState.TotalMb -gt 0) {
+                $win.FindName('TxtUpdateStatus').Text = "Downloading $($info.AssetName): $($dlState.DownloadedMb) / $($dlState.TotalMb) MB ($($dlState.Percent)%)"
+            } else {
+                $win.FindName('TxtUpdateStatus').Text = "Downloading $($info.AssetName): $($dlState.DownloadedMb) MB..."
+            }
+        } elseif ($phase -eq 'Verifying') {
+            $win.FindName('BarUpdateProgress').IsIndeterminate = $true
+            $win.FindName('TxtUpdateStatus').Text = 'Verifying SHA-256 checksum...'
+        } elseif ($phase -eq 'Extracting') {
+            $win.FindName('BarUpdateProgress').IsIndeterminate = $true
+            $win.FindName('TxtUpdateStatus').Text = 'Extracting update package...'
+        } elseif ($phase -eq 'Applying') {
+            $win.FindName('BarUpdateProgress').IsIndeterminate = $false
+            $win.FindName('BarUpdateProgress').Value = $dlState.Percent
+            $win.FindName('TxtUpdateStatus').Text = "Applying update files (preserving saves, shaders & settings)... $($dlState.Percent)%"
+        }
+
+        if (-not $dlState.Done) { return }
+        $timer.Stop()
+        $script:updateDownloadTimer = $null
+        $script:updateDownloadState = $null
+        try { $ps.EndInvoke($async) } catch { }
+        $ps.Dispose()
+
+        if ($dlState.Cancelled) { return }
+        if ($dlState.Error) {
+            $win.FindName('BarUpdateProgress').IsIndeterminate = $false
+            $win.FindName('BtnUpdateNow').IsEnabled = $true
+            $win.FindName('BtnUpdateLater').Content = 'Update later'
+            $eb = $win.FindName('TxtUpdateError')
+            $eb.Text = "Update failed: $($dlState.Error)"
+            $eb.Visibility = 'Visible'
+            return
+        }
+
+        $win.FindName('BarUpdateProgress').IsIndeterminate = $false
+        $win.FindName('BarUpdateProgress').Value = 100
+        $win.FindName('TxtUpdateStatus').Text = 'Update complete! Restarting Aetos Launcher...'
+        [System.Windows.MessageBox]::Show("Aetos has been updated cleanly!`nYour saves, shader cache, settings, and mods were preserved.`n`nRestarting Aetos Launcher now.", 'Aetos Updater') | Out-Null
+        $launcherScript = Join-Path $Root 'bin\launcher.ps1'
+        Start-Process powershell -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-STA', '-File', ('"' + $launcherScript + '"') -WorkingDirectory $Root
+        $win.Close()
+    })
+    $timer.Start()
+})
+
 # Initialize Mods list, Sync state & starting tab
 Render-ModsUi -1
 if ($firstRun) { Set-Recommended } else { Sync-Picture 'start' }
 if ($Tab -ge 0 -and $Tab -lt $pages.Count) { Select-Tab $Tab }
 if ($SelfTest) {
     $win.Add_ContentRendered({ Write-Host "LAUNCHER_RENDERED_OK"; $win.Close() })
+} elseif ($TestUpdateModal) {
+    $win.Add_ContentRendered({
+        $sample = [pscustomobject]@{
+            Tag       = 'aetos-1.7'
+            Name      = 'Aetos 1.7 (Standalone)'
+            Notes     = "- Improved frame pacing`n- Preserves saves, shader cache, settings, and mods"
+            AssetName = 'Aetos-1.7-win64.zip'
+            AssetUrl  = 'https://example.invalid/Aetos-1.7-win64.zip'
+            AssetSize = 142000000
+            SumsUrl   = $null
+        }
+        Show-UpdateModal $sample
+        if ($win.FindName('UpdateModalOverlay').Visibility -eq 'Visible') {
+            Write-Host "UPDATE_MODAL_RENDERED_OK"
+        }
+        $win.Close()
+    })
+} else {
+    $win.Add_ContentRendered({ Start-UpdateCheck -manual $false })
 }
 
 [void]$win.ShowDialog()

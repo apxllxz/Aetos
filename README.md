@@ -68,8 +68,8 @@ Aetos is distributed as a **self-contained, standalone Windows package** — no 
 
 **Updating an existing installation:**
 
-1. Extract the new `Aetos-*-win64.zip` over your Aetos folder (or replace `bin\larp.exe` directly from the release assets).
-2. Keep your existing `options.ini`, `settings.ini`, `mods.ini`, `cache\`, and `data\` folders intact (existing shader and pipeline caches remain valid).
+1. Open `launcher.cmd` — when a new release is available on GitHub, an update prompt lets you download and install it automatically in-place (preserving `data\`, `cache\`, `mods\`, `options.ini`, `settings.ini`, and `mods.ini`). You can also trigger a check manually via **Check for updates**.
+2. Or manually extract the new `Aetos-*-win64.zip` over your Aetos folder (or replace `bin\larp.exe`), keeping your existing `options.ini`, `settings.ini`, `mods.ini`, `cache\`, and `data\` folders intact.
 3. Avoid external RAM-trimming utilities while running; aggressive working-set trimming causes severe hitching.
 
 **Hotkeys:**

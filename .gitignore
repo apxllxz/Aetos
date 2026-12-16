@@ -1,4 +1,6 @@
 /target
 /dist-release
+/docs/GITHUB_TOKEN.local.md
+/.github-token
 **/*.rs.bk
 

@@ -281,7 +281,29 @@ pub(crate) fn shown() -> bool {
 
 /// The embedded Aetos build version string.
 pub fn version() -> &'static str {
-    option_env!("LARP_VERSION").unwrap_or("aetos-1.0")
+    option_env!("LARP_VERSION").unwrap_or("aetos-1.6")
+}
+
+/// Normalizes full build / `git describe` strings (e.g. `aetos-1.5-2-g2cbb3c1-dirty`)
+/// into a compact version badge label (`1.5`).
+pub(crate) fn short_version(ver: &str) -> &str {
+    let mut s = ver.trim();
+    for prefix in ["aetos-", "amd-", "v"] {
+        if s.len() > prefix.len() && s[..prefix.len()].eq_ignore_ascii_case(prefix) {
+            s = &s[prefix.len()..];
+            break;
+        }
+    }
+    if let Some((head, _)) = s.split_once('-') {
+        s = head;
+    }
+    s = s.trim();
+    if s.len() > 8 {
+        if let Some((head, _)) = s.char_indices().nth(8) {
+            s = &s[..head];
+        }
+    }
+    if s.is_empty() { "1.6" } else { s }
 }
 
 // ---------------------------------------------------------------------------
@@ -805,12 +827,24 @@ fn raster_menu(view: &MenuView, s: f32) -> Picture {
         0.97,
         trad,
     );
-    // Compact version pill ("1.0")
-    let short_ver = view.version.strip_prefix("aetos-").unwrap_or(&view.version);
-    c.rounded_rect(182.0 * s, 22.0 * s, 36.0 * s, 20.0 * s, 6.0 * s, Some([255, 255, 255, 16]), Some([255, 255, 255, 28]));
+    // Compact version pill ("1.6"), right-aligned inside the 236px sidebar
+    let short_ver = short_version(&view.version);
     let (vw, _) = font::measure_text(short_ver, px(11.0).max(9), TextStyle::UiSemiBold, trad);
-    let vx = pxi(200.0) - (vw as i32 / 2);
-    c.draw_text(short_ver, vx, pxi(25.0), sidebar_w - px(14.0), px(11.0).max(9), TextStyle::UiSemiBold, [220, 226, 236], 0.84, trad);
+    let pill_w = ((vw as f32 / s) + 14.0).clamp(36.0, 68.0);
+    let pill_x = 222.0 - pill_w;
+    c.rounded_rect(pill_x * s, 22.0 * s, pill_w * s, 20.0 * s, 6.0 * s, Some([255, 255, 255, 16]), Some([255, 255, 255, 28]));
+    let vx = (pxi(pill_x + pill_w * 0.5) - (vw as i32 / 2)).max(pxi(pill_x + 4.0));
+    c.draw_text(
+        short_ver,
+        vx,
+        pxi(25.0),
+        px(pill_x + pill_w - 4.0),
+        px(11.0).max(9),
+        TextStyle::UiSemiBold,
+        [220, 226, 236],
+        0.84,
+        trad,
+    );
     // Subtle brand bottom divider
     c.fill_rect(px(14.0), brand_h, sidebar_w - px(14.0), brand_h + one, [255, 255, 255, 16]);
 
@@ -2520,7 +2554,7 @@ mod tests {
     fn menu_toast_and_grid_rasterize_cleanly() {
         let menu = MenuView {
             brand: "AETOS".into(),
-            version: "aetos-1.0".into(),
+            version: "aetos-1.5-2-g2cbb3c1-dirty".into(),
             tabs: vec![
                 MenuTab { name: "Picture".into(), subtitle: "Display & upscaler".into(), icon: MenuIcon::Picture, active: true },
                 MenuTab { name: "Untested".into(), subtitle: "Engine flags".into(), icon: MenuIcon::Untested, active: false },
@@ -2621,5 +2655,13 @@ mod tests {
         assert!(gpic.width > 0 && gpic.height > 0);
         let bottom_corner = gpic.pixels[(gpic.height as usize - 1) * gpic.width as usize];
         assert_eq!(bottom_corner[3], 0);
+    }
+
+    #[test]
+    fn short_version_strips_git_describe_and_dirty_suffixes() {
+        assert_eq!(short_version("aetos-1.6"), "1.6");
+        assert_eq!(short_version("aetos-1.5-2-g2cbb3c1-dirty"), "1.5");
+        assert_eq!(short_version("amd-4.6.1-56-g453f605"), "4.6.1");
+        assert_eq!(short_version("v1.6.2-rc1"), "1.6.2");
     }
 }
