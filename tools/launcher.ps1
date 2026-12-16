@@ -10,7 +10,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$AetosVersion     = '1.9.1'
+$AetosVersion     = '1.9.2'
 $AetosRepo        = 'apxllxz/Aetos'
 $AetosReleasesApi = "https://api.github.com/repos/$AetosRepo/releases/latest"
 Add-Type -AssemblyName PresentationFramework
@@ -482,17 +482,17 @@ function Discover-Mods {
                         </Grid>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="bg" Property="Background" Value="#1A263452"/>
-                                <Setter TargetName="bg" Property="BorderBrush" Value="#487EA6FF"/>
-                                <Setter Property="Foreground" Value="#F6F8FC"/>
+                                <Setter TargetName="bg" Property="Background" Value="#E61A233B"/>
+                                <Setter TargetName="bg" Property="BorderBrush" Value="#AA82AAFF"/>
+                                <Setter Property="Foreground" Value="#FFFFFF"/>
                                 <Trigger.EnterActions>
                                     <BeginStoryboard>
                                         <Storyboard>
                                             <DoubleAnimation Storyboard.TargetName="tx" Storyboard.TargetProperty="X" To="3" Duration="0:0:0.11">
                                                 <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut"/></DoubleAnimation.EasingFunction>
                                             </DoubleAnimation>
-                                            <DoubleAnimation Storyboard.TargetName="sh" Storyboard.TargetProperty="BlurRadius" To="14" Duration="0:0:0.11"/>
-                                            <DoubleAnimation Storyboard.TargetName="sh" Storyboard.TargetProperty="Opacity" To="0.28" Duration="0:0:0.11"/>
+                                            <DoubleAnimation Storyboard.TargetName="sh" Storyboard.TargetProperty="BlurRadius" To="18" Duration="0:0:0.11"/>
+                                            <DoubleAnimation Storyboard.TargetName="sh" Storyboard.TargetProperty="Opacity" To="0.58" Duration="0:0:0.11"/>
                                         </Storyboard>
                                     </BeginStoryboard>
                                 </Trigger.EnterActions>
@@ -548,16 +548,16 @@ function Discover-Mods {
                         </Grid>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="b" Property="Background" Value="#282E3E66"/>
-                                <Setter TargetName="b" Property="BorderBrush" Value="#7094B8FF"/>
+                                <Setter TargetName="b" Property="Background" Value="#EB222D4A"/>
+                                <Setter TargetName="b" Property="BorderBrush" Value="#B490B8FF"/>
                                 <Trigger.EnterActions>
                                     <BeginStoryboard>
                                         <Storyboard>
                                             <DoubleAnimation Storyboard.TargetName="tr" Storyboard.TargetProperty="Y" To="-2" Duration="0:0:0.10">
                                                 <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut"/></DoubleAnimation.EasingFunction>
                                             </DoubleAnimation>
-                                            <DoubleAnimation Storyboard.TargetName="sh" Storyboard.TargetProperty="BlurRadius" To="14" Duration="0:0:0.10"/>
-                                            <DoubleAnimation Storyboard.TargetName="sh" Storyboard.TargetProperty="Opacity" To="0.34" Duration="0:0:0.10"/>
+                                            <DoubleAnimation Storyboard.TargetName="sh" Storyboard.TargetProperty="BlurRadius" To="18" Duration="0:0:0.10"/>
+                                            <DoubleAnimation Storyboard.TargetName="sh" Storyboard.TargetProperty="Opacity" To="0.62" Duration="0:0:0.10"/>
                                         </Storyboard>
                                     </BeginStoryboard>
                                 </Trigger.EnterActions>
@@ -826,7 +826,7 @@ function Discover-Mods {
                             <Image Name="LogoImg" Width="38" Height="26" Stretch="Uniform" VerticalAlignment="Center" Margin="2,0,10,0"/>
                             <TextBlock Text="AETOS" FontSize="17" FontWeight="SemiBold" Foreground="#F6F8FC" VerticalAlignment="Center"/>
                             <Border DockPanel.Dock="Right" HorizontalAlignment="Right" CornerRadius="6" Background="#16FFFFFF" BorderBrush="#24FFFFFF" BorderThickness="1" Padding="7,2" VerticalAlignment="Center">
-                                <TextBlock Name="TxtVersionBadge" Text="1.9.1" FontSize="11" FontWeight="SemiBold" Foreground="#D4DAE6"/>
+                                <TextBlock Name="TxtVersionBadge" Text="1.9.2" FontSize="11" FontWeight="SemiBold" Foreground="#D4DAE6"/>
                             </Border>
                         </DockPanel>
                     </Border>
@@ -920,7 +920,7 @@ function Discover-Mods {
                                     </Grid.ColumnDefinitions>
                                     <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,16,0">
                                         <Border HorizontalAlignment="Left" CornerRadius="5" Background="#16FFFFFF" BorderBrush="#26FFFFFF" BorderThickness="1" Padding="8,2" Margin="0,0,0,8">
-                                            <TextBlock Text="AETOS 1.9.1 · XBOX SERIES LAYER" FontSize="10" FontWeight="SemiBold" Foreground="#B8C4D8"/>
+                                            <TextBlock Text="AETOS 1.9.2 · XBOX SERIES LAYER" FontSize="10" FontWeight="SemiBold" Foreground="#B8C4D8"/>
                                         </Border>
                                         <TextBlock Text="Grand Theft Auto VI" FontSize="22" FontWeight="Bold" Foreground="#F8FAFC"/>
                                         <TextBlock Name="TxtGpuInfo" FontSize="12" Foreground="#9EA8B8" Margin="0,4,0,12" TextWrapping="Wrap"/>
@@ -2399,9 +2399,9 @@ function Build-AchCard([object]$a, [bool]$compact) {
     $bg = New-Object System.Windows.Controls.Border
     $bg.CornerRadius = New-Object System.Windows.CornerRadius(10)
     $restBg = $bc.ConvertFromString($(if ($a.Unlocked) { '#14FFFFFF' } else { '#0AFFFFFF' }))
-    $hoverBg = $bc.ConvertFromString($(if ($a.Unlocked) { '#201F2842' } else { '#1A1C2438' }))
+    $hoverBg = $bc.ConvertFromString($(if ($a.Unlocked) { '#EA1C2234' } else { '#EA182034' }))
     $restBorder = $bc.ConvertFromString($(if ($a.Unlocked) { '#2E9EE0B5' } elseif ($a.Pct -gt 0) { '#2860A5FA' } else { '#16FFFFFF' }))
-    $hoverBorder = $bc.ConvertFromString($(if ($a.Unlocked) { '#98F5C85C' } else { '#787EA6FF' }))
+    $hoverBorder = $bc.ConvertFromString($(if ($a.Unlocked) { '#CCF5C85C' } else { '#B47EA8FF' }))
     $bg.Background = $restBg
     $bg.BorderBrush = $restBorder
     $bg.BorderThickness = New-Object System.Windows.Thickness(1)
@@ -2414,7 +2414,7 @@ function Build-AchCard([object]$a, [bool]$compact) {
         $aY = New-Object System.Windows.Media.Animation.DoubleAnimation(-2.0, $dur); $aY.EasingFunction = $ease
         $cardTx.BeginAnimation([System.Windows.Media.TranslateTransform]::YProperty, $aY)
         $sh = New-Object System.Windows.Media.Effects.DropShadowEffect
-        $sh.Color = $glowCol; $sh.BlurRadius = 14; $sh.ShadowDepth = 2; $sh.Opacity = 0.28
+        $sh.Color = $glowCol; $sh.BlurRadius = 18; $sh.ShadowDepth = 0; $sh.Opacity = 0.55
         $bg.Effect = $sh
         $bg.Background = $hoverBg
         $bg.BorderBrush = $hoverBorder

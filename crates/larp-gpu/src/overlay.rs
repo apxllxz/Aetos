@@ -818,8 +818,8 @@ pub fn menu_hit(
 }
 
 fn menu_scale(back_w: u32, back_h: u32) -> Option<f32> {
-    // Target crisp ~54% height on 1080p/1440p/4K, snapped to clean 0.125 increments.
-    let ideal = (back_h as f32 / 1120.0).clamp(0.75, 2.25);
+    // Crisp native scaling (~62% height on 1080p/1440p/4K), snapped to clean 0.125 steps.
+    let ideal = (back_h as f32 / 980.0).clamp(0.875, 2.5);
     let max_fit = ((back_w as f32 * 0.88) / MENU_BASE_W)
         .min((back_h as f32 * 0.88) / MENU_BASE_H);
     let s = ((ideal.min(max_fit) * 8.0).floor() / 8.0).max(0.5);

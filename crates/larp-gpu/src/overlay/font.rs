@@ -442,8 +442,8 @@ mod windows_gdi {
         }
         let units: Vec<u16> = text.encode_utf16().collect();
         let (face, weight) = style_face_weight(text, style, traditional_cjk);
-        // Measure at 2x supersampled height to match rasterize_string exactly.
-        let font_px = -((pixel_height * 2) as i32).max(16);
+        // Measure natively 1:1 to match rasterize_string exactly.
+        let font_px = -(pixel_height as i32).max(9);
         // SAFETY: self-owned DC and font object, released before returning.
         unsafe {
             let dc = CreateCompatibleDC(std::ptr::null_mut());
@@ -461,8 +461,8 @@ mod windows_gdi {
             SelectObject(dc, old);
             DeleteObject(font);
             DeleteDC(dc);
-            let w = ((extent.cx.max(0) as u32) + 1) / 2;
-            let h = (((extent.cy.max((pixel_height * 2) as i32) as u32) + 1) / 2).max(pixel_height);
+            let w = extent.cx.max(0) as u32;
+            let h = (extent.cy.max(pixel_height as i32) as u32).max(pixel_height);
             (w, h)
         }
     }
@@ -487,7 +487,9 @@ mod windows_gdi {
 
         let units: Vec<u16> = text.encode_utf16().collect();
         let (face, weight) = style_face_weight(text, style, traditional_cjk);
-        let ss_font_px = -((pixel_height * 2) as i32).max(16);
+        // Render natively 1:1 at exact display pixel height with ClearType grid-fitting
+        // so TrueType stems snap crisply to whole display pixels (zero 2x2 box-blur smearing).
+        let font_px = -(pixel_height as i32).max(9);
 
         // SAFETY: self-owned DC, DIB section, and font object, released before returning.
         let bmp_out = unsafe {
@@ -495,7 +497,7 @@ mod windows_gdi {
             if dc.is_null() {
                 return None;
             }
-            let font = CreateFontW(ss_font_px, 0, 0, 0, weight, 0, 0, 0, 1, 0, 0, CLEARTYPE_QUALITY, 0, face.as_ptr());
+            let font = CreateFontW(font_px, 0, 0, 0, weight, 0, 0, 0, 1, 0, 0, CLEARTYPE_QUALITY, 0, face.as_ptr());
             if font.is_null() {
                 DeleteDC(dc);
                 return None;
@@ -503,16 +505,14 @@ mod windows_gdi {
             let old_font = SelectObject(dc, font);
             let mut extent = GdiSize { cx: 0, cy: 0 };
             GetTextExtentPoint32W(dc, units.as_ptr(), units.len() as i32, &mut extent);
-            let out_w = ((extent.cx.max(2) as u32) + 1) / 2 + 2;
-            let out_h = (((extent.cy.max((pixel_height * 2) as i32) as u32) + 1) / 2) + 2;
-            let ss_w = out_w * 2;
-            let ss_h = out_h * 2;
+            let out_w = (extent.cx.max(1) as u32) + 2;
+            let out_h = (extent.cy.max(pixel_height as i32) as u32) + 2;
 
             let info = BitmapInfo {
                 header: BitmapInfoHeader {
                     size: std::mem::size_of::<BitmapInfoHeader>() as u32,
-                    width: ss_w as i32,
-                    height: -(ss_h as i32),
+                    width: out_w as i32,
+                    height: -(out_h as i32),
                     planes: 1,
                     bit_count: 32,
                     compression: 0,
@@ -536,43 +536,31 @@ mod windows_gdi {
                 return None;
             }
             let old_bmp = SelectObject(dc, dib);
-            let total_ss = (ss_w * ss_h) as usize;
-            std::ptr::write_bytes(bits_ptr.cast::<u32>(), 0, total_ss);
+            let total = (out_w * out_h) as usize;
+            std::ptr::write_bytes(bits_ptr.cast::<u32>(), 0, total);
             SetBkMode(dc, TRANSPARENT);
             SetTextColor(dc, 0x00FF_FFFF);
-            TextOutW(dc, 2, 2, units.as_ptr(), units.len() as i32);
+            TextOutW(dc, 1, 1, units.as_ptr(), units.len() as i32);
             GdiFlush();
 
-            let raw = std::slice::from_raw_parts(bits_ptr.cast::<u32>(), total_ss);
-            let mut alpha = Vec::with_capacity((out_w * out_h) as usize);
+            let raw = std::slice::from_raw_parts(bits_ptr.cast::<u32>(), total);
+            let mut alpha = Vec::with_capacity(total);
             let gamma = if matches!(style, TextStyle::MonoRegular | TextStyle::MonoSemiBold) {
-                0.78f32
+                0.86f32
             } else {
-                0.74f32
+                0.84f32
             };
-            let sample = |x: u32, y: u32| -> u32 {
-                let p = raw[(y * ss_w + x) as usize];
+            for &p in raw {
                 let r = (p >> 16) & 0xFF;
                 let g = (p >> 8) & 0xFF;
                 let b = p & 0xFF;
-                (r + g + b) / 3
-            };
-            for oy in 0..out_h {
-                let sy = oy * 2;
-                for ox in 0..out_w {
-                    let sx = ox * 2;
-                    let avg = (sample(sx, sy)
-                        + sample(sx + 1, sy)
-                        + sample(sx, sy + 1)
-                        + sample(sx + 1, sy + 1)) as f32
-                        / (4.0 * 255.0);
-                    let corrected = if avg <= 0.002 {
-                        0u8
-                    } else {
-                        (avg.powf(gamma) * 255.0).round().clamp(0.0, 255.0) as u8
-                    };
-                    alpha.push(corrected);
-                }
+                let lum = (r + g + b) as f32 / (3.0 * 255.0);
+                let corrected = if lum <= 0.004 {
+                    0u8
+                } else {
+                    (lum.powf(gamma) * 255.0).round().clamp(0.0, 255.0) as u8
+                };
+                alpha.push(corrected);
             }
 
             SelectObject(dc, old_bmp);

@@ -532,6 +532,50 @@ mod sampler {
         }
     }
 
+    /// System-wide CPU utilization (0..=100%) via `GetSystemTimes` delta.
+    #[cfg(windows)]
+    fn cpu_usage_pct() -> Option<f32> {
+        use windows_sys::Win32::Foundation::FILETIME;
+        use windows_sys::Win32::System::Threading::GetSystemTimes;
+
+        let ft_u64 = |ft: FILETIME| (u64::from(ft.dwHighDateTime) << 32) | u64::from(ft.dwLowDateTime);
+        let mut idle = FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 };
+        let mut kernel = FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 };
+        let mut user = FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 };
+        // SAFETY: valid out-pointers to stack FILETIME structs.
+        if unsafe { GetSystemTimes(&mut idle, &mut kernel, &mut user) } == 0 {
+            return None;
+        }
+        let idle = ft_u64(idle);
+        let total = ft_u64(kernel).saturating_add(ft_u64(user));
+
+        static PREV: Mutex<Option<(u64, u64, f32)>> = Mutex::new(None);
+        let mut g = PREV.lock().unwrap_or_else(|e| e.into_inner());
+        let pct = match *g {
+            Some((pi, pt, last)) => {
+                let dt = total.saturating_sub(pt);
+                if dt > 0 {
+                    let di = idle.saturating_sub(pi);
+                    let busy = ((dt.saturating_sub(di)) as f64 / dt as f64 * 100.0).clamp(0.0, 100.0) as f32;
+                    *g = Some((idle, total, busy));
+                    Some(busy)
+                } else {
+                    Some(last)
+                }
+            }
+            None => {
+                *g = Some((idle, total, 0.0));
+                None
+            }
+        };
+        pct
+    }
+
+    #[cfg(not(windows))]
+    fn cpu_usage_pct() -> Option<f32> {
+        None
+    }
+
     /// Compact F9 HUD: sleek, minimal essentials for everyday gameplay.
     fn right_in(cols: u16, text: impl Into<String>, tone: Tone) -> Span {
         let text = text.into();
@@ -626,10 +670,13 @@ mod sampler {
                 rows.push(line_in(cols, "1% low", "-", Tone::Dim));
             }
 
-            // GPU %
+            // GPU % and CPU %
             let busy = f32::from_bits(BUSY.load(Ordering::Relaxed));
             if !busy.is_nan() {
                 rows.push(line_in(cols, "GPU", format!("{busy:.0}%"), Tone::Value));
+            }
+            if let Some(cpu) = cpu_usage_pct() {
+                rows.push(line_in(cols, "CPU", format!("{cpu:.0}%"), Tone::Value));
             }
 
             // VRAM (with auto-guard indicator if active)
@@ -767,9 +814,12 @@ mod sampler {
                     rows.push(line(larp_core::i18n::text(key), "-", Tone::Dim));
                 }
             }
-            // The card's last second, from the frame line.
+            // The card's last second, from the frame line, plus CPU %.
             if !busy.is_nan() {
                 rows.push(line("GPU", format!("{busy:.0}%  {copied:.0} MB/frame"), Tone::Value));
+            }
+            if let Some(cpu) = cpu_usage_pct() {
+                rows.push(line("CPU", format!("{cpu:.0}%"), Tone::Value));
             }
             // Memory: the process's private memory in the PC's physical
             // memory (`crate::host::private_resident`); the card's own memory in
