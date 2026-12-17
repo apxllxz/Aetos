@@ -109,10 +109,28 @@ pub(crate) fn times() -> bool {
     *ON.get_or_init(|| std::env::var("LARP_CARD_TIMES").is_ok_and(|value| !value.is_empty() && value != "0"))
 }
 
+/// Lightweight default GPU pass timing (`AETOS_GPU_PASSES`, ON by default;
+/// set `0` / `false` / `off` to disable). Records coarse pass/phase timestamps
+/// without per-draw pipeline splitting (`draws_by_pipeline()` stays off).
+pub(crate) fn gpu_passes() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        !matches!(
+            std::env::var("AETOS_GPU_PASSES").as_deref(),
+            Ok("0" | "false" | "off")
+        )
+    })
+}
+
+#[inline(always)]
+fn any_times() -> bool {
+    times() || gpu_passes()
+}
+
 /// Whether lists take timestamps at all in this run.
 #[inline(always)]
 fn on() -> bool {
-    larp_tracy::ON || times()
+    larp_tracy::ON || any_times()
 }
 
 /// Whether a draw is marked by its pipeline and not by its targets.
@@ -138,7 +156,7 @@ static FRAMES: AtomicU64 = AtomicU64::new(0);
 /// At each frame presented.
 #[inline(always)]
 pub(crate) fn frame() {
-    if times() {
+    if any_times() {
         FRAMES.fetch_add(1, Ordering::Relaxed);
     }
 }
@@ -287,7 +305,7 @@ fn marked(
     zones.key.store(key, Ordering::Relaxed);
     let mut m = zones.marks();
     if m.marks.is_empty() {
-        m.on = times() || larp_tracy::connected();
+        m.on = any_times() || larp_tracy::connected();
         if m.on && m.stamps.is_none() {
             m.stamps = stamps(limit() as u32 + 2);
             m.on = m.stamps.is_some();
@@ -392,7 +410,7 @@ static SPARE: Mutex<Vec<Layer>> = Mutex::new(Vec::new());
 /// goes to the graphics queue at once, ahead of the submission's lists;
 /// else it runs among them. [`layer_close`] takes its last.
 pub(crate) fn layer(list: &ID3D12GraphicsCommandList, ahead: bool, name: &'static str) {
-    if !on() || !(times() || larp_tracy::connected()) {
+    if !on() || !(any_times() || larp_tracy::connected()) {
         return;
     }
     let spare = SPARE.lock().unwrap_or_else(|e| e.into_inner()).pop();
@@ -451,7 +469,7 @@ static WAITS: [AtomicU8; 2] = [const { AtomicU8::new(0) }; 2];
 /// Host queue `queue` was told to make the wait `what` (a `WAIT_`): the
 /// next submission sent to it stands behind it. With the sums on only.
 pub(crate) fn behind(queue: usize, what: u8) {
-    if times() {
+    if any_times() {
         WAITS[queue].fetch_or(what, Ordering::Relaxed);
     }
 }
@@ -501,7 +519,7 @@ thread_local! {
 /// `queue`: noted at the first of them, for the time between lists
 /// ([`between`]). With the sums on only.
 pub(crate) fn sending(host: &crate::host::Host, queue: usize) {
-    if !times() {
+    if !any_times() {
         return;
     }
     if SENT.get().submission == 0 {
@@ -629,7 +647,7 @@ fn landed_on(queue: usize, zones: &OnList, sent: Sending) {
     // SAFETY: the mapped buffer the list's run copied `closed` timestamps
     // into; the run is over.
     let t = unsafe { std::slice::from_raw_parts(stamps.at, m.closed + usize::from(m.probed)) };
-    if times() {
+    if any_times() {
         sum(queue, &m.marks, t);
         // The list's end: its close, or behind the read-back a close that
         // measured it took first, so that the time to the next list holds
@@ -828,9 +846,10 @@ fn between(queue: usize, late: u64) -> Gaps {
 /// summed over all pipelines by the program of their last stage, the
 /// heaviest thirty.
 pub(crate) fn report() {
-    if !times() {
+    if !any_times() {
         return;
     }
+    let verbose = times();
     let frames = FRAMES.swap(0, Ordering::Relaxed).max(1) as f64;
     let mut all: Vec<(f64, f64, f64, String)> = Vec::new();
     let mut queues = [(0.0, 0); 2];
@@ -903,6 +922,23 @@ pub(crate) fn report() {
         }
     }
     all.sort_by(|a, b| b.0.total_cmp(&a.0));
+    if !verbose {
+        let top: Vec<String> = all
+            .iter()
+            .filter(|(ms, ..)| *ms >= 0.15)
+            .take(10)
+            .map(|(ms, _, _, name)| format!("{name}={ms:.2}ms"))
+            .collect();
+        if !top.is_empty() {
+            tracing::info!(
+                "aetos-gpu-passes (over {frames:.0}f): gfx_q={:.2}ms compute_q={:.2}ms | top: {}",
+                queues[0].0,
+                queues[1].0,
+                top.join(" | "),
+            );
+        }
+        return;
+    }
     let heaviest: Vec<String> =
         all.iter().take(40).map(|(ms, n, longest, name)| format!("{name} {ms:.3} ({n:.1}, {longest:.3})")).collect();
     let mut last_stage: Vec<(String, f64)> = last_stage.into_iter().collect();

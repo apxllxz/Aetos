@@ -1341,7 +1341,7 @@ fn enqueue_all(list: &HostList, globals: &[Global], buffers: &[Buffer], textures
     if pending.overlaps(buffers, textures) {
         {
             let _prof_d3d = crate::prof::scope(crate::prof::Bucket::BarriersD3d12);
-            record(&list.list7, &pending.globals, &pending.buffers, &pending.textures);
+            record_for(list, &pending.globals, &pending.buffers, &pending.textures);
         }
         pending.clear();
     }
@@ -1367,7 +1367,7 @@ fn flush_slow(list: &HostList) {
     if !pending.is_empty() {
         {
             let _prof_d3d = crate::prof::scope(crate::prof::Bucket::BarriersD3d12);
-            record(&list.list7, &pending.globals, &pending.buffers, &pending.textures);
+            record_for(list, &pending.globals, &pending.buffers, &pending.textures);
         }
         pending.clear();
     }
@@ -1393,6 +1393,144 @@ pub(crate) fn wait(list: &HostList, wait: Wait) {
     crate::passes::by(wait.site());
     enqueue(list, &[wait.global()], &[]);
     flush(list);
+}
+
+/// Sanitizes a `D3D12_BARRIER_SYNC` bitmask for `D3D12_COMMAND_LIST_TYPE_COMPUTE`:
+/// maps `ALL_SHADING`/`NON_PIXEL_SHADING` to `COMPUTE_SHADING`, strips
+/// graphics-only stages, and widens to `SYNC_ALL` if non-`NONE` becomes empty.
+pub(crate) fn sanitize_compute_sync(sync: u32) -> u32 {
+    if sync == SYNC_NONE {
+        return SYNC_NONE;
+    }
+    if (sync & SYNC_ALL) != 0 {
+        return SYNC_ALL;
+    }
+    const SYNC_NON_PIXEL_SHADING: u32 = 0x2000;
+    const COMPUTE_LEGAL_SYNC: u32 = SYNC_ALL
+        | SYNC_COMPUTE_SHADING
+        | 0x0010_0000 /* RAYTRACING */
+        | SYNC_COPY
+        | SYNC_EXECUTE_INDIRECT
+        | 0x0040_0000 /* EMIT_RT_POSTBUILD */
+        | 0x0080_0000 /* CLEAR_UAV */
+        | 0x0100_0000 /* BUILD_RT_AS */
+        | 0x0200_0000 /* COPY_RT_AS */
+        | 0x8000_0000 /* SPLIT */;
+    let mut bits = sync;
+    if (bits & (SYNC_ALL_SHADING | SYNC_NON_PIXEL_SHADING)) != 0 {
+        bits |= SYNC_COMPUTE_SHADING;
+    }
+    let filtered = bits & COMPUTE_LEGAL_SYNC;
+    if filtered == 0 { SYNC_ALL } else { filtered }
+}
+
+/// Sanitizes a `D3D12_BARRIER_ACCESS` bitmask for `D3D12_COMMAND_LIST_TYPE_COMPUTE`.
+pub(crate) fn sanitize_compute_access(access: u32) -> u32 {
+    if access == ACCESS_COMMON || access == ACCESS_NO_ACCESS {
+        return access;
+    }
+    const COMPUTE_LEGAL_ACCESS: u32 = 0x2 /* CONSTANT_BUFFER */
+        | ACCESS_UNORDERED_ACCESS
+        | ACCESS_SHADER_RESOURCE
+        | ACCESS_INDIRECT_ARGUMENT
+        | ACCESS_COPY_DEST
+        | ACCESS_COPY_SOURCE
+        | 0x0004_0000 /* RT_AS_READ */
+        | 0x0008_0000 /* RT_AS_WRITE */;
+    let filtered = access & COMPUTE_LEGAL_ACCESS;
+    if filtered == 0 { ACCESS_COMMON } else { filtered }
+}
+
+/// Sanitizes a `(sync, access)` pair for `D3D12_COMMAND_LIST_TYPE_COMPUTE`,
+/// enforcing `SYNC_NONE -> ACCESS_NO_ACCESS` and sync/access compatibility.
+pub(crate) fn sanitize_compute_sync_access(sync: u32, access: u32) -> (u32, u32) {
+    let mut s = sanitize_compute_sync(sync);
+    if s == SYNC_NONE {
+        return (SYNC_NONE, ACCESS_NO_ACCESS);
+    }
+    let a = sanitize_compute_access(access);
+    if (a & (ACCESS_SHADER_RESOURCE | 0x2 /* CONSTANT_BUFFER */)) != 0
+        && (s & (SYNC_ALL | SYNC_COMPUTE_SHADING | 0x0010_0000 /* RAYTRACING */)) == 0
+    {
+        s |= SYNC_COMPUTE_SHADING;
+    }
+    (s, a)
+}
+
+/// Sanitizes a `D3D12_BARRIER_LAYOUT` value for `D3D12_COMMAND_LIST_TYPE_COMPUTE`.
+pub(crate) fn sanitize_compute_layout(layout: u32) -> u32 {
+    match layout {
+        LAYOUT_UNDEFINED
+        | LAYOUT_COMMON
+        | LAYOUT_GENERIC_READ
+        | LAYOUT_UNORDERED_ACCESS
+        | LAYOUT_SHADER_RESOURCE
+        | LAYOUT_COPY_SOURCE
+        | LAYOUT_COPY_DEST
+        | 24..=29 /* COMPUTE_QUEUE_* */ => layout,
+        _ => LAYOUT_COMMON,
+    }
+}
+
+/// Sanitizes a legacy `D3D12_RESOURCE_STATES` bitmask for `D3D12_COMMAND_LIST_TYPE_COMPUTE`.
+pub(crate) fn sanitize_compute_legacy_state(state: u32) -> u32 {
+    const PSR: u32 = 0x80;
+    const NON_PSR: u32 = 0x40;
+    const LEGAL: u32 = 0x1 /* VCB */
+        | 0x8 /* UAV */
+        | NON_PSR
+        | 0x200 /* INDIRECT */
+        | 0x400 /* COPY_DEST */
+        | 0x800 /* COPY_SOURCE */
+        | 0x40_0000 /* RT_AS */;
+    let mut s = state;
+    if (s & PSR) != 0 {
+        s = (s & !PSR) | NON_PSR;
+    }
+    s & LEGAL
+}
+
+fn sanitize_compute_global(g: Global) -> Global {
+    let (s0, a0) = sanitize_compute_sync_access(g.sync[0], g.access[0]);
+    let (s1, a1) = sanitize_compute_sync_access(g.sync[1], g.access[1]);
+    Global { sync: [s0, s1], access: [a0, a1] }
+}
+
+fn sanitize_compute_buffer(b: Buffer) -> Buffer {
+    let (s0, a0) = sanitize_compute_sync_access(b.sync[0], b.access[0]);
+    let (s1, a1) = sanitize_compute_sync_access(b.sync[1], b.access[1]);
+    Buffer { sync: [s0, s1], access: [a0, a1], ..b }
+}
+
+fn sanitize_compute_texture(t: Texture) -> Texture {
+    let (s0, a0) = sanitize_compute_sync_access(t.sync[0], t.access[0]);
+    let (s1, a1) = sanitize_compute_sync_access(t.sync[1], t.access[1]);
+    Texture {
+        sync: [s0, s1],
+        access: [a0, a1],
+        layout: [sanitize_compute_layout(t.layout[0]), sanitize_compute_layout(t.layout[1])],
+        ..t
+    }
+}
+
+fn record_for(list: &HostList, globals: &[Global], buffers: &[Buffer], textures: &[Texture]) {
+    if !list.is_compute() {
+        record(&list.list7, globals, buffers, textures);
+        return;
+    }
+    thread_local! {
+        static CSCRATCH: std::cell::RefCell<(Vec<Global>, Vec<Buffer>, Vec<Texture>)> =
+            const { std::cell::RefCell::new((Vec::new(), Vec::new(), Vec::new())) };
+    }
+    CSCRATCH.with_borrow_mut(|(sg, sb, st)| {
+        sg.clear();
+        sb.clear();
+        st.clear();
+        sg.extend(globals.iter().copied().map(sanitize_compute_global));
+        sb.extend(buffers.iter().copied().map(sanitize_compute_buffer));
+        st.extend(textures.iter().copied().map(sanitize_compute_texture));
+        record(&list.list7, sg, sb, st);
+    });
 }
 
 /// One `Barrier` call of the global, buffer, and texture barriers (not all empty),
@@ -1543,7 +1681,7 @@ pub(crate) fn title_groups(list: &HostList, count: u32, groups: *const u8) -> bo
                 crate::passes::by(stats::SITE_TITLE);
                 {
                     let _prof_d3d = crate::prof::scope(crate::prof::Bucket::BarriersD3d12);
-                    record(&list.list7, &read.kept, &read.buffers, &read.textures);
+                    record_for(list, &read.kept, &read.buffers, &read.textures);
                 }
                 #[cfg(feature = "diagnostics")]
                 recorded(list, stats::SITE_TITLE);
@@ -2230,5 +2368,15 @@ mod tests {
         assert!(buffer_sync_valid([SYNC_COMPUTE_SHADING, SYNC_EXECUTE_INDIRECT]));
         assert!(!buffer_sync_valid([0x40 /* RENDER_TARGET */, SYNC_COMPUTE_SHADING]));
         assert_eq!(normalize_sync(SYNC_ALL | SYNC_COMPUTE_SHADING), SYNC_ALL);
+
+        // Compute queue sanitization strips graphics-only bits and preserves legal compute bits.
+        assert_eq!(sanitize_compute_sync_access(SYNC_NONE, ACCESS_SHADER_RESOURCE), (SYNC_NONE, ACCESS_NO_ACCESS));
+        assert_eq!(sanitize_compute_sync(0x40 /* RENDER_TARGET */), SYNC_ALL);
+        assert_eq!(sanitize_compute_sync(SYNC_ALL_SHADING), SYNC_COMPUTE_SHADING);
+        assert_eq!(sanitize_compute_access(0x8 /* RENDER_TARGET */), ACCESS_COMMON);
+        assert_eq!(sanitize_compute_layout(LAYOUT_RENDER_TARGET), LAYOUT_COMMON);
+        assert_eq!(sanitize_compute_layout(LAYOUT_UNORDERED_ACCESS), LAYOUT_UNORDERED_ACCESS);
+        assert_eq!(sanitize_compute_legacy_state(0x80 /* PSR */), 0x40 /* NON_PSR */);
+        assert_eq!(sanitize_compute_legacy_state(0x4 /* RENDER_TARGET */), 0);
     }
 }
