@@ -72,7 +72,13 @@ pub(crate) fn driver_too_old(generation: Option<AmdGen>, byte_offset_views: bool
 /// it (32.0.32029.2010).
 pub(crate) fn driver_version(umd: i64) -> String {
     let v = umd as u64;
-    format!("{}.{}.{}.{}", v >> 48, (v >> 32) & 0xffff, (v >> 16) & 0xffff, v & 0xffff)
+    format!(
+        "{}.{}.{}.{}",
+        v >> 48,
+        (v >> 32) & 0xffff,
+        (v >> 16) & 0xffff,
+        v & 0xffff
+    )
 }
 
 #[cfg(test)]

@@ -132,7 +132,11 @@ fn described(relation: u32) -> Option<Vec<Vec<u8>>> {
     if len == 0 || describe(relation, words.as_mut_ptr().cast(), &mut len) == 0 {
         return None;
     }
-    let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).take(len as usize).collect();
+    let bytes: Vec<u8> = words
+        .iter()
+        .flat_map(|w| w.to_le_bytes())
+        .take(len as usize)
+        .collect();
     let mut entries = Vec::new();
     let mut at = 0;
     while at + 8 <= bytes.len() {
@@ -150,7 +154,10 @@ fn described(relation: u32) -> Option<Vec<Vec<u8>>> {
 
 /// The `n` bytes of `bytes` at `at` as a number.
 fn word(bytes: &[u8], at: usize, n: usize) -> u64 {
-    bytes[at..at + n].iter().rev().fold(0u64, |v, &b| v << 8 | u64::from(b))
+    bytes[at..at + n]
+        .iter()
+        .rev()
+        .fold(0u64, |v, &b| v << 8 | u64::from(b))
 }
 
 /// The host's cores: of each, its efficiency class and its processors.
@@ -183,7 +190,10 @@ fn better() -> Option<u64> {
     const ENTRY: usize = 56;
     let cores = classed_cores().ok()?;
     let fastest = cores.iter().map(|core| core.0).max()?;
-    let fast = cores.iter().filter(|core| core.0 == fastest).fold(0, |all, core| all | core.1);
+    let fast = cores
+        .iter()
+        .filter(|core| core.0 == fastest)
+        .fold(0, |all, core| all | core.1);
     // (size, the processors under it) of each third-level cache over them.
     let caches: Vec<(u64, u64)> = described(CACHE)
         .unwrap_or_default()
@@ -193,8 +203,15 @@ fn better() -> Option<u64> {
         .filter(|cache| cache.1 & fast != 0)
         .collect();
     let largest = caches.iter().map(|cache| cache.0).max();
-    let under = caches.iter().filter(|cache| Some(cache.0) == largest).fold(0, |all, cache| all | cache.1);
-    Some(if under & fast != 0 { under & fast } else { fast })
+    let under = caches
+        .iter()
+        .filter(|cache| Some(cache.0) == largest)
+        .fold(0, |all, cache| all | cache.1);
+    Some(if under & fast != 0 {
+        under & fast
+    } else {
+        fast
+    })
 }
 
 /// What `LARP_CORES` asks for (the module's text).
@@ -250,11 +267,15 @@ fn chosen() -> Option<usize> {
     let get = host!("kernel32.dll", "GetProcessAffinityMask": extern "system" fn(*mut c_void, *mut usize, *mut usize) -> i32);
     let (mut allowed, mut system) = (0usize, 0usize);
     if get(process, &mut allowed, &mut system) == 0 {
-        tracing::warn!("thread placement: the host would not say the process's processors; nothing is bound");
+        tracing::warn!(
+            "thread placement: the host would not say the process's processors; nothing is bound"
+        );
         return None;
     }
     let Some(better) = better() else {
-        tracing::info!("thread placement: the host does not describe its cores in one group; nothing is bound");
+        tracing::info!(
+            "thread placement: the host does not describe its cores in one group; nothing is bound"
+        );
         return None;
     };
     // (Inside what the process was started with.)
@@ -386,7 +407,8 @@ fn raise_frame_thread() {
     if !recording_on() {
         return;
     }
-    let set = host!("kernel32.dll", "SetThreadPriority": extern "system" fn(*mut c_void, i32) -> i32);
+    let set =
+        host!("kernel32.dll", "SetThreadPriority": extern "system" fn(*mut c_void, i32) -> i32);
     if set(current_thread(), PRIORITY_HIGHEST) == 0 {
         if RAISED[1].fetch_add(1, Relaxed) == 0 {
             tracing::warn!(error = %std::io::Error::last_os_error(), "frame threads: the host refused to raise one's priority");
@@ -394,7 +416,9 @@ fn raise_frame_thread() {
         return;
     }
     if RAISED[2].fetch_add(1, Relaxed) == 0 {
-        tracing::info!("frame threads: the layer's raised to the title's task workers' priority (highest) as each starts");
+        tracing::info!(
+            "frame threads: the layer's raised to the title's task workers' priority (highest) as each starts"
+        );
     }
 }
 
@@ -435,14 +459,26 @@ pub extern "system" fn CreateThread(
     let create = host!("kernel32.dll", "CreateThread": extern "system" fn(*const c_void, usize, *const c_void, *mut c_void, u32, *mut u32) -> *mut c_void);
     let (entry, arg, boxed) = if !start.is_null() && flush_denormals() {
         // SAFETY: title passed a Windows thread start routine (`LPTHREAD_START_ROUTINE`).
-        let start_fn: extern "system" fn(*mut c_void) -> u32 = unsafe { std::mem::transmute(start) };
-        let raw = Box::into_raw(Box::new(Start { start: start_fn, parameter }));
-        (title_start as *const c_void, raw.cast::<c_void>(), Some(raw))
+        let start_fn: extern "system" fn(*mut c_void) -> u32 =
+            unsafe { std::mem::transmute(start) };
+        let raw = Box::into_raw(Box::new(Start {
+            start: start_fn,
+            parameter,
+        }));
+        (
+            title_start as *const c_void,
+            raw.cast::<c_void>(),
+            Some(raw),
+        )
     } else {
         (start, parameter, None)
     };
     let bind_it = bound_to().is_some();
-    let create_flags = if bind_it { flags | CREATE_SUSPENDED } else { flags };
+    let create_flags = if bind_it {
+        flags | CREATE_SUSPENDED
+    } else {
+        flags
+    };
     let thread = create(attributes, stack, entry, arg, create_flags, id);
     if thread.is_null() {
         if let Some(raw) = boxed {
@@ -475,7 +511,11 @@ pub extern "system" fn SetThreadAffinityMask(thread: *mut c_void, mask: usize) -
             });
             bound
         }
-        None => host!("kernel32.dll", "SetThreadAffinityMask": extern "system" fn(*mut c_void, usize) -> usize)(thread, mask),
+        None => {
+            host!("kernel32.dll", "SetThreadAffinityMask": extern "system" fn(*mut c_void, usize) -> usize)(
+                thread, mask,
+            )
+        }
     }
 }
 
@@ -483,8 +523,16 @@ fn host_cores() -> Result<[u64; CONSOLE_PROCESSORS], NoCores> {
     // (efficiency class, the core's processors)
     let found = classed_cores()?;
     // On a host with two kinds of core, the faster kind (the higher class).
-    let fastest = found.iter().map(|core| core.0).max().ok_or(NoCores::NotTold)?;
-    let mut masks: Vec<u64> = found.iter().filter(|core| core.0 == fastest && core.1 != 0).map(|core| core.1).collect();
+    let fastest = found
+        .iter()
+        .map(|core| core.0)
+        .max()
+        .ok_or(NoCores::NotTold)?;
+    let mut masks: Vec<u64> = found
+        .iter()
+        .filter(|core| core.0 == fastest && core.1 != 0)
+        .map(|core| core.1)
+        .collect();
     masks.sort_unstable_by_key(|mask| mask.trailing_zeros());
     if masks.len() < CONSOLE_PROCESSORS {
         return Err(NoCores::Few(masks.len()));
@@ -505,7 +553,11 @@ fn listed(mask: u64) -> String {
         while n < 64 && mask >> n & 1 == 1 {
             n += 1;
         }
-        out.push(if n - 1 == first { format!("{first}") } else { format!("{first}-{}", n - 1) });
+        out.push(if n - 1 == first {
+            format!("{first}")
+        } else {
+            format!("{first}-{}", n - 1)
+        });
     }
     out.join(", ")
 }
@@ -530,7 +582,9 @@ fn placed(mask: u64) -> Placed {
     }
     match cores() {
         Ok(cores) => Placed::Host(
-            (0..CONSOLE_PROCESSORS).filter(|k| mask >> k & 1 == 1).fold(0, |host, k| host | cores[k]),
+            (0..CONSOLE_PROCESSORS)
+                .filter(|k| mask >> k & 1 == 1)
+                .fold(0, |host, k| host | cores[k]),
         ),
         Err(_) => Placed::Dropped,
     }
@@ -552,7 +606,10 @@ fn said(mask: u64, host: Option<u64>, done: bool) {
             accepted = done,
             "thread placement: the title places a thread on console processors; it runs on the host's"
         ),
-        None => tracing::debug!(console = listed(mask), "thread placement: the title places a thread on console processors; not passed on"),
+        None => tracing::debug!(
+            console = listed(mask),
+            "thread placement: the title places a thread on console processors; not passed on"
+        ),
     }
 }
 
@@ -573,9 +630,16 @@ static RAISED: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
 fn recording_on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        let on = !matches!(std::env::var("LARP_RECORD_PRIORITY").as_deref().map(str::trim), Ok("off" | "0"));
+        let on = !matches!(
+            std::env::var("LARP_RECORD_PRIORITY")
+                .as_deref()
+                .map(str::trim),
+            Ok("off" | "0")
+        );
         if !on {
-            tracing::info!("recording and frame threads: LARP_RECORD_PRIORITY=off; their priority is as made");
+            tracing::info!(
+                "recording and frame threads: LARP_RECORD_PRIORITY=off; their priority is as made"
+            );
         }
         on
     })
@@ -594,7 +658,8 @@ fn recording_priority(thread: *mut c_void, mask: u64) {
     if !recording_on() || mask == 0 || mask & !RECORDING_PROCESSORS != 0 {
         return;
     }
-    let set = host!("kernel32.dll", "SetThreadPriority": extern "system" fn(*mut c_void, i32) -> i32);
+    let set =
+        host!("kernel32.dll", "SetThreadPriority": extern "system" fn(*mut c_void, i32) -> i32);
     if set(thread, PRIORITY_HIGHEST) == 0 {
         if RAISED[1].fetch_add(1, Relaxed) == 0 {
             tracing::warn!(error = %std::io::Error::last_os_error(), "recording threads: the host refused to raise one's priority");
@@ -624,13 +689,20 @@ pub extern "system" fn SetThreadGroupAffinity(
     // SAFETY: the title passes a `GROUP_AFFINITY`.
     let asked = unsafe { affinity.read_unaligned() };
     recording_priority(thread, asked.mask as u64);
-    let placed = if mode() == Mode::Title { placed(asked.mask as u64) } else { Placed::Dropped };
+    let placed = if mode() == Mode::Title {
+        placed(asked.mask as u64)
+    } else {
+        Placed::Dropped
+    };
     match placed {
         Placed::AsItIs => set(thread, affinity, previous),
         Placed::Host(mask) => {
             // (The group as the title has it: it reads the thread's own
             // first, and the cores are all of group 0.)
-            let host = GroupAffinity { mask: mask as usize, ..asked };
+            let host = GroupAffinity {
+                mask: mask as usize,
+                ..asked
+            };
             let done = set(thread, &host, previous);
             said(asked.mask as u64, Some(mask), done != 0);
             done
@@ -656,6 +728,10 @@ pub(crate) fn module() -> HleModule {
             "api-ms-win-core-processtopology-*",
             "api-ms-win-core-processthreads-*",
         ],
-        exports: vec![hle_export!(SetThreadGroupAffinity), hle_export!(SetThreadAffinityMask), hle_export!(CreateThread)],
+        exports: vec![
+            hle_export!(SetThreadGroupAffinity),
+            hle_export!(SetThreadAffinityMask),
+            hle_export!(CreateThread),
+        ],
     }
 }

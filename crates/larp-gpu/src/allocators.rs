@@ -167,7 +167,10 @@ fn open_with<T>(
                 taken.let_go();
                 taken.frame = frame;
             }
-            let found = taken.by_kind[kind].iter().find(|p| claim(p, frame)).cloned();
+            let found = taken.by_kind[kind]
+                .iter()
+                .find(|p| claim(p, frame))
+                .cloned();
             match found {
                 Some(p) => Ok(p),
                 None => {
@@ -184,7 +187,10 @@ fn open_with<T>(
             claim(&p, frame);
             Ok(p)
         })?;
-    let lease = Lease { pooled, recording: AtomicBool::new(true) };
+    let lease = Lease {
+        pooled,
+        recording: AtomicBool::new(true),
+    };
     COUNTS[LISTS].fetch_add(1, Relaxed);
     let made = with(&lease.pooled.allocator)?;
     Ok((lease, made))
@@ -215,11 +221,25 @@ fn take(kind: usize, taken: bool) -> windows::core::Result<Arc<Pooled>> {
             let Some(host) = crate::host::host() else {
                 return Err(windows::core::Error::empty());
             };
-            crate::made::at(if kind == COPY { "copy command allocator" } else { "command allocator" }, 0);
+            crate::made::at(
+                if kind == COPY {
+                    "copy command allocator"
+                } else {
+                    "command allocator"
+                },
+                0,
+            );
             // SAFETY: plain object creation.
-            let allocator: ID3D12CommandAllocator = { let _vt = crate::vramtrace::scope(crate::vramtrace::Site::CommandAllocator); unsafe { host.device.CreateCommandAllocator(KINDS[kind]) } }?;
+            let allocator: ID3D12CommandAllocator = {
+                let _vt = crate::vramtrace::scope(crate::vramtrace::Site::CommandAllocator);
+                unsafe { host.device.CreateCommandAllocator(KINDS[kind]) }
+            }?;
             COUNTS[ALIVE].fetch_add(1, Relaxed);
-            Arc::new(Pooled { allocator, kind, state: Mutex::default() })
+            Arc::new(Pooled {
+                allocator,
+                kind,
+                state: Mutex::default(),
+            })
         }
     };
     lock(&pooled).taken = taken;
@@ -237,17 +257,35 @@ pub(crate) fn open(kind: usize, list: &ID3D12GraphicsCommandList) -> windows::co
 
 /// A new list of `kind`, open for recording on one of this thread's
 /// allocators, and its lease.
-pub(crate) fn create(kind: usize, device: &ID3D12Device) -> windows::core::Result<(Lease, ID3D12GraphicsCommandList)> {
+pub(crate) fn create(
+    kind: usize,
+    device: &ID3D12Device,
+) -> windows::core::Result<(Lease, ID3D12GraphicsCommandList)> {
     // SAFETY: plain object creation, on an allocator of its type no other
     // list is recording on.
-    open_with(kind, |allocator| { let _vt = crate::vramtrace::scope(crate::vramtrace::Site::CommandList); unsafe { device.CreateCommandList(0, KINDS[kind], allocator, None) } })
+    open_with(kind, |allocator| {
+        let _vt = crate::vramtrace::scope(crate::vramtrace::Site::CommandList);
+        unsafe { device.CreateCommandList(0, KINDS[kind], allocator, None) }
+    })
 }
 
 /// A new list of `kind`, closed, on no allocator ([`open`] opens it).
-pub(crate) fn closed_list(kind: usize, device: &ID3D12Device) -> windows::core::Result<ID3D12GraphicsCommandList> {
+pub(crate) fn closed_list(
+    kind: usize,
+    device: &ID3D12Device,
+) -> windows::core::Result<ID3D12GraphicsCommandList> {
     use windows::core::Interface;
     // SAFETY: plain object creation.
-    { let _vt = crate::vramtrace::scope(crate::vramtrace::Site::CommandList); unsafe { device.cast::<ID3D12Device4>()?.CreateCommandList1(0, KINDS[kind], D3D12_COMMAND_LIST_FLAG_NONE) } }
+    {
+        let _vt = crate::vramtrace::scope(crate::vramtrace::Site::CommandList);
+        unsafe {
+            device.cast::<ID3D12Device4>()?.CreateCommandList1(
+                0,
+                KINDS[kind],
+                D3D12_COMMAND_LIST_FLAG_NONE,
+            )
+        }
+    }
 }
 
 const USED: usize = 0;
@@ -283,8 +321,14 @@ pub(crate) fn sent_untouched() {
 /// The report's line, per frame (every build, beside the host objects
 /// made).
 pub(crate) fn log(frames: f64) {
-    let [used, reset, lists, skipped] = [USED, RESET, LISTS, SKIPPED].map(|i| COUNTS[i].swap(0, Relaxed));
-    let free = FREE.lock().unwrap_or_else(|e| e.into_inner()).iter().map(Vec::len).sum::<usize>();
+    let [used, reset, lists, skipped] =
+        [USED, RESET, LISTS, SKIPPED].map(|i| COUNTS[i].swap(0, Relaxed));
+    let free = FREE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .map(Vec::len)
+        .sum::<usize>();
     #[cfg(feature = "diagnostics")]
     let untouched = format!(
         "; host lists sent that hold no work (no draw, dispatch, copy, clear, texture state or bottom-of-pipe write) {:.1}",

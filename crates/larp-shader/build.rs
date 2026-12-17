@@ -21,7 +21,10 @@ fn sources(root: &Path, dir: &Path, out: &mut Vec<PathBuf>) {
         .collect();
     entries.sort();
     for path in entries {
-        let rel = path.strip_prefix(root).expect("under the root").to_path_buf();
+        let rel = path
+            .strip_prefix(root)
+            .expect("under the root")
+            .to_path_buf();
         let name = rel.to_string_lossy().replace('\\', "/");
         if path.is_dir() {
             if name != "src/emit/by_hash" {
@@ -43,8 +46,12 @@ fn main() {
     // The manifest verifies other sources (or none): the shader cache keys
     // on the sources then (`emit::key`), and every change to the code
     // translates every shader again until the check tool is run.
-    let manifest = std::fs::read_to_string(root.join("translation-manifest.txt")).unwrap_or_default();
-    let verified = manifest.lines().find_map(|l| l.strip_prefix("sources ")).map(str::trim);
+    let manifest =
+        std::fs::read_to_string(root.join("translation-manifest.txt")).unwrap_or_default();
+    let verified = manifest
+        .lines()
+        .find_map(|l| l.strip_prefix("sources "))
+        .map(str::trim);
     if verified != Some(digest.as_str()) {
         println!(
             "cargo:warning=larp-shader: translation-manifest.txt is not for these sources; the shader cache keys on the \

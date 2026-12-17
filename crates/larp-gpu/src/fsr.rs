@@ -109,7 +109,9 @@ pub fn prepare() -> Result<String, String> {
         .get_or_init(|| {
             let line = ffx::prepare()?;
             if ffx::versions(ffx::CREATE_UPSCALE).is_empty() {
-                return Err(format!("the FidelityFX runtime offers no upscaler on this device ({line})"));
+                return Err(format!(
+                    "the FidelityFX runtime offers no upscaler on this device ({line})"
+                ));
             }
             Ok(line)
         })
@@ -129,7 +131,8 @@ pub const VERSION_AUTO: u32 = 0;
 pub const VERSION_31: u32 = 1;
 pub const VERSION_4: u32 = 2;
 
-static ASKED_VERSION: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(VERSION_AUTO);
+static ASKED_VERSION: std::sync::atomic::AtomicU32 =
+    std::sync::atomic::AtomicU32::new(VERSION_AUTO);
 
 /// Sets the requested FSR upscaler version (`None` / `0` = auto: FSR 3.1 on RDNA 2, newest else;
 /// `1` = FSR 3.1; `2` = FSR 4). Overridden by `LARP_FSR_VERSION` if set.
@@ -165,7 +168,16 @@ fn resolve_requested_version(env: Option<&str>, asked: u32, is_rdna2: bool) -> O
 /// the newest the runtime offers (the one it picks).
 pub fn version() -> Option<String> {
     let running = RUNNING.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    running.or_else(|| if ready() { ffx::versions(ffx::CREATE_UPSCALE).into_iter().next().map(|v| v.1) } else { None })
+    running.or_else(|| {
+        if ready() {
+            ffx::versions(ffx::CREATE_UPSCALE)
+                .into_iter()
+                .next()
+                .map(|v| v.1)
+        } else {
+            None
+        }
+    })
 }
 
 /// The runtime's context. Destroyed when the last share goes: the title's
@@ -188,7 +200,10 @@ impl Drop for Runtime {
         let context = self.context.get_mut().unwrap_or_else(|e| e.into_inner());
         // SAFETY: a context the runtime made, used by nothing still to run.
         // Traced as its making is, so the tracer's sum for the contexts is what they hold now.
-        let result = { let _vt = crate::vramtrace::scope(crate::vramtrace::Site::Ffx); unsafe { (api.destroy)(context, std::ptr::null()) } };
+        let result = {
+            let _vt = crate::vramtrace::scope(crate::vramtrace::Site::Ffx);
+            unsafe { (api.destroy)(context, std::ptr::null()) }
+        };
         if result != ffx::OK {
             tracing::warn!(result, "FSR: a context could not be destroyed");
         }
@@ -265,14 +280,29 @@ pub(crate) fn create(desc: *const u8) -> (Context, u32) {
             "FSR: the title's upscaler context was not made: {why}; its dispatches record nothing and the output keeps \
              what it had"
         );
-        (Context { runtime: None }, if result == ffx::OK { ffx::ERROR } else { result })
+        (
+            Context { runtime: None },
+            if result == ffx::OK {
+                ffx::ERROR
+            } else {
+                result
+            },
+        )
     };
-    let Some(api) = ffx::api() else { return refused("no FidelityFX runtime", ffx::ERROR) };
-    let Some(mut backend) = ffx::backend() else { return refused("no host device", ffx::ERROR) };
+    let Some(api) = ffx::api() else {
+        return refused("no FidelityFX runtime", ffx::ERROR);
+    };
+    let Some(mut backend) = ffx::backend() else {
+        return refused("no host device", ffx::ERROR);
+    };
     let version = title_version(desc);
-    let mut version_desc = UpscaleVersion { header: Header::new(ffx::CREATE_UPSCALE_VERSION), version: version.unwrap_or(0) };
+    let mut version_desc = UpscaleVersion {
+        header: Header::new(ffx::CREATE_UPSCALE_VERSION),
+        version: version.unwrap_or(0),
+    };
     let env_ver = std::env::var("LARP_FSR_VERSION").ok();
-    let requested_ver = resolve_requested_version(env_ver.as_deref(), asked_version(), crate::host::is_rdna2());
+    let requested_ver =
+        resolve_requested_version(env_ver.as_deref(), asked_version(), crate::host::is_rdna2());
     let mut override_desc = requested_ver.and_then(|want| {
         ffx::versions(ffx::CREATE_UPSCALE)
             .into_iter()
@@ -300,7 +330,10 @@ pub(crate) fn create(desc: *const u8) -> (Context, u32) {
         backend.header.next = &mut ov.header;
     }
     let mut create = CreateUpscale {
-        header: Header { kind: ffx::CREATE_UPSCALE, next: &mut backend.header },
+        header: Header {
+            kind: ffx::CREATE_UPSCALE,
+            next: &mut backend.header,
+        },
         flags: title.flags,
         max_render: title.max_render,
         max_upscale: title.max_upscale,
@@ -317,7 +350,10 @@ pub(crate) fn create(desc: *const u8) -> (Context, u32) {
     memory("right before the FSR context is made");
     // SAFETY: the runtime's call with a chain of our descriptions, alive
     // for the call.
-    let result = { let _vt = crate::vramtrace::scope(crate::vramtrace::Site::Ffx); unsafe { (api.create)(&mut context, &mut create.header, std::ptr::null()) } };
+    let result = {
+        let _vt = crate::vramtrace::scope(crate::vramtrace::Site::Ffx);
+        unsafe { (api.create)(&mut context, &mut create.header, std::ptr::null()) }
+    };
     memory("right after the FSR context is made");
     if result != ffx::OK || context.is_null() {
         return refused("the runtime refused it", result);
@@ -328,12 +364,24 @@ pub(crate) fn create(desc: *const u8) -> (Context, u32) {
         flags = format_args!("{:#x}", title.flags),
         max_render = format_args!("{}x{}", title.max_render[0], title.max_render[1]),
         max_upscale = format_args!("{}x{}", title.max_upscale[0], title.max_upscale[1]),
-        headers = version.map_or("none".to_owned(), |v| format!("{}.{}.{}", v >> 22, (v >> 12) & 0x3FF, v & 0xFFF)),
+        headers = version.map_or("none".to_owned(), |v| format!(
+            "{}.{}.{}",
+            v >> 22,
+            (v >> 12) & 0x3FF,
+            v & 0xFFF
+        )),
         runs = running.as_deref().unwrap_or("?"),
         "FSR: the title's upscaler context made"
     );
     *RUNNING.lock().unwrap_or_else(|e| e.into_inner()) = running;
-    (Context { runtime: Some(Arc::new(Runtime { context: Mutex::new(context) })) }, ffx::OK)
+    (
+        Context {
+            runtime: Some(Arc::new(Runtime {
+                context: Mutex::new(context),
+            })),
+        },
+        ffx::OK,
+    )
 }
 
 /// `ffxQuery` on an FSR context: the jitter phase count, jitter offset and
@@ -354,7 +402,9 @@ pub(crate) fn query(ctx: &Context, desc: *mut u8) -> Option<u32> {
     };
     let mut copy = [0u64; 5];
     // SAFETY: the title's description of `size` bytes, into ours of 40.
-    unsafe { std::ptr::copy_nonoverlapping(desc.cast_const(), copy.as_mut_ptr().cast::<u8>(), size) };
+    unsafe {
+        std::ptr::copy_nonoverlapping(desc.cast_const(), copy.as_mut_ptr().cast::<u8>(), size)
+    };
     copy[1] = 0;
     let mut context = runtime.context.lock().unwrap_or_else(|e| e.into_inner());
     // SAFETY: the runtime's context and a description of the type it names.
@@ -367,15 +417,17 @@ fn legacy_state(state: u32) -> u32 {
     const MAP: [(u32, u32); 9] = [
         (ffx::STATE_UNORDERED_ACCESS, 0x8),
         (ffx::STATE_COMPUTE_READ, 0x40),
-        (1 << 3, 0x80),   // pixel read
-        (1 << 4, 0x800),  // copy source
-        (1 << 5, 0x400),  // copy destination
-        (1 << 6, 0x200),  // indirect argument
-        (1 << 8, 0x4),    // render target
-        (1 << 9, 0x10),   // depth attachment
-        (1 << 0, 0),      // common
+        (1 << 3, 0x80),  // pixel read
+        (1 << 4, 0x800), // copy source
+        (1 << 5, 0x400), // copy destination
+        (1 << 6, 0x200), // indirect argument
+        (1 << 8, 0x4),   // render target
+        (1 << 9, 0x10),  // depth attachment
+        (1 << 0, 0),     // common
     ];
-    MAP.iter().filter(|(bit, _)| state & bit != 0).fold(0, |s, (_, legacy)| s | legacy)
+    MAP.iter()
+        .filter(|(bit, _)| state & bit != 0)
+        .fold(0, |s, (_, legacy)| s | legacy)
 }
 
 fn once_failed(what: &str, result: u32) {
@@ -399,7 +451,9 @@ pub(crate) fn dispatch(ctx: &Context, ctx_flags: u32, desc: *const u8, title_lis
     let _zone = larp_tracy::zone!("upscaler: FSR dispatch");
     // SAFETY: the title's description of this type.
     let title = unsafe { desc.cast::<DispatchUpscale>().read_unaligned() };
-    let Some(api) = ffx::api() else { return ffx::ERROR };
+    let Some(api) = ffx::api() else {
+        return ffx::ERROR;
+    };
     let Some(runtime) = ctx.runtime.clone() else {
         SKIPPED.fetch_add(1, Relaxed);
         return ffx::ERROR;
@@ -411,11 +465,23 @@ pub(crate) fn dispatch(ctx: &Context, ctx_flags: u32, desc: *const u8, title_lis
         let named = title.resources.map(|r| r.resource as This);
         // Each resource stated as the title states it, where that holds
         // the runtime's use; else moved for the dispatch (module comment).
-        let needs = |i: usize| if i == OUTPUT { ffx::STATE_UNORDERED_ACCESS } else { ffx::STATE_COMPUTE_READ };
+        let needs = |i: usize| {
+            if i == OUTPUT {
+                ffx::STATE_UNORDERED_ACCESS
+            } else {
+                ffx::STATE_COMPUTE_READ
+            }
+        };
         let moved: Vec<(usize, u32, u32)> = (0..7)
             .filter(|&i| !named[i].is_null() && crate::resource::host_side(named[i]).is_some())
             .filter(|&i| title.resources[i].state & needs(i) == 0)
-            .map(|i| (i, legacy_state(title.resources[i].state), legacy_state(needs(i))))
+            .map(|i| {
+                (
+                    i,
+                    legacy_state(title.resources[i].state),
+                    legacy_state(needs(i)),
+                )
+            })
             .collect();
         for &(i, from, to) in &moved {
             crate::barriers::title_transition(list, named[i] as usize, u32::MAX, from, to);
@@ -426,7 +492,11 @@ pub(crate) fn dispatch(ctx: &Context, ctx_flags: u32, desc: *const u8, title_lis
                 _ => crate::dlss::input_resource(list, named[i]),
             })
             .collect();
-        let missing: Vec<usize> = REQUIRED.into_iter().chain([OUTPUT]).filter(|&i| host[i].is_none()).collect();
+        let missing: Vec<usize> = REQUIRED
+            .into_iter()
+            .chain([OUTPUT])
+            .filter(|&i| host[i].is_none())
+            .collect();
         let mut result = None;
         if missing.is_empty() {
             let mut d = title;
@@ -434,7 +504,11 @@ pub(crate) fn dispatch(ctx: &Context, ctx_flags: u32, desc: *const u8, title_lis
             list.flush_barriers();
             d.command_list = list.list.as_raw();
             for (i, resource) in d.resources.iter_mut().enumerate() {
-                let stated = if moved.iter().any(|m| m.0 == i) { needs(i) } else { title.resources[i].state };
+                let stated = if moved.iter().any(|m| m.0 == i) {
+                    needs(i)
+                } else {
+                    title.resources[i].state
+                };
                 *resource = match host[i] {
                     Some(h) => ffx::resource(h, stated),
                     None => ffx::Resource::NONE,
@@ -523,14 +597,29 @@ mod version_tests {
     #[test]
     fn rdna2_auto_picks_fsr31_while_explicit_overrides_win() {
         // Auto on RDNA 2 avoids heavy ML emulation and picks FSR 3.1
-        assert_eq!(resolve_requested_version(None, VERSION_AUTO, true).as_deref(), Some("3.1"));
+        assert_eq!(
+            resolve_requested_version(None, VERSION_AUTO, true).as_deref(),
+            Some("3.1")
+        );
         // Auto on RDNA 3/4 leaves None so runtime picks newest (FSR 4)
         assert_eq!(resolve_requested_version(None, VERSION_AUTO, false), None);
         // Explicit F10/settings choice overrides auto
-        assert_eq!(resolve_requested_version(None, VERSION_4, true).as_deref(), Some("4"));
-        assert_eq!(resolve_requested_version(None, VERSION_31, false).as_deref(), Some("3.1"));
+        assert_eq!(
+            resolve_requested_version(None, VERSION_4, true).as_deref(),
+            Some("4")
+        );
+        assert_eq!(
+            resolve_requested_version(None, VERSION_31, false).as_deref(),
+            Some("3.1")
+        );
         // Explicit LARP_FSR_VERSION env var wins over settings choice
-        assert_eq!(resolve_requested_version(Some("4.1.2"), VERSION_31, true).as_deref(), Some("4.1.2"));
-        assert_eq!(resolve_requested_version(Some("auto"), VERSION_4, true).as_deref(), Some("3.1"));
+        assert_eq!(
+            resolve_requested_version(Some("4.1.2"), VERSION_31, true).as_deref(),
+            Some("4.1.2")
+        );
+        assert_eq!(
+            resolve_requested_version(Some("auto"), VERSION_4, true).as_deref(),
+            Some("3.1")
+        );
     }
 }

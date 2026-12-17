@@ -25,14 +25,17 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, WAIT_OBJECT_0};
 use windows::Win32::Graphics::Direct3D12::{
-    D3D12_COMMAND_LIST_TYPE_DIRECT, D3D12_FENCE_FLAG_NONE, ID3D12CommandQueue, ID3D12Device, ID3D12Fence,
+    D3D12_COMMAND_LIST_TYPE_DIRECT, D3D12_FENCE_FLAG_NONE, ID3D12CommandQueue, ID3D12Device,
+    ID3D12Fence,
 };
 use windows::Win32::Graphics::Dxgi::{
-    DXGI_PRESENT_ALLOW_TEARING, DXGI_SWAP_CHAIN_DESC1, IDXGIFactory2, IDXGISwapChain1, IDXGISwapChain2,
+    DXGI_PRESENT_ALLOW_TEARING, DXGI_SWAP_CHAIN_DESC1, IDXGIFactory2, IDXGISwapChain1,
+    IDXGISwapChain2,
 };
 use windows::Win32::System::Threading::{
-    CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, CreateEventW, CreateWaitableTimerExW, GetCurrentThread, SetEvent,
-    SetThreadPriority, SetWaitableTimer, THREAD_PRIORITY_TIME_CRITICAL, TIMER_ALL_ACCESS, WaitForSingleObject,
+    CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, CreateEventW, CreateWaitableTimerExW, GetCurrentThread,
+    SetEvent, SetThreadPriority, SetWaitableTimer, THREAD_PRIORITY_TIME_CRITICAL, TIMER_ALL_ACCESS,
+    WaitForSingleObject,
 };
 use windows::core::Interface;
 
@@ -100,7 +103,10 @@ fn owner_slot() -> &'static Mutex<Option<Arc<Owner>>> {
 }
 
 fn current_owner() -> Option<Arc<Owner>> {
-    owner_slot().lock().unwrap_or_else(|e| e.into_inner()).clone()
+    owner_slot()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
 }
 
 /// High-resolution monotonic clock in nanoseconds (`QueryPerformanceCounter`).
@@ -109,7 +115,10 @@ fn now_ns() -> i64 {
     let freq = *FREQ.get_or_init(|| {
         let mut f = 0i64;
         // SAFETY: valid pointer.
-        if unsafe { windows_sys::Win32::System::Performance::QueryPerformanceFrequency(&mut f) } != 0 && f > 0 {
+        if unsafe { windows_sys::Win32::System::Performance::QueryPerformanceFrequency(&mut f) }
+            != 0
+            && f > 0
+        {
             f
         } else {
             0
@@ -120,7 +129,9 @@ fn now_ns() -> i64 {
     }
     let mut ticks = 0i64;
     // SAFETY: valid pointer.
-    if unsafe { windows_sys::Win32::System::Performance::QueryPerformanceCounter(&mut ticks) } == 0 || ticks < 0 {
+    if unsafe { windows_sys::Win32::System::Performance::QueryPerformanceCounter(&mut ticks) } == 0
+        || ticks < 0
+    {
         return 0;
     }
     let secs = ticks / freq;
@@ -241,7 +252,8 @@ impl JitterBufferClock {
         if !self.released || self.effective_ns <= 0 {
             return 0;
         }
-        self.last_flip_ns.saturating_add(self.effective_ns.max(self.floor_ns))
+        self.last_flip_ns
+            .saturating_add(self.effective_ns.max(self.floor_ns))
     }
 
     #[allow(dead_code)]
@@ -291,7 +303,9 @@ impl JitterBufferClock {
                 self.interval += Self::RATE_GAIN * (sample - self.interval);
             }
         }
-        self.effective_ns = (self.interval.round() as i64).max(self.floor_ns).max(Self::MIN_INTERVAL_NS as i64);
+        self.effective_ns = (self.interval.round() as i64)
+            .max(self.floor_ns)
+            .max(Self::MIN_INTERVAL_NS as i64);
     }
 
     /// Plans the release timestamp for an output (`first == true` for output 0 of a batch).
@@ -313,8 +327,9 @@ impl JitterBufferClock {
             // Smoothly rescale per-output interval on live multiplier changes (`2x <-> 6x`).
             if self.outputs != 0 && self.outputs != outputs && self.interval > 0.0 {
                 self.interval = self.interval * f64::from(self.outputs) / f64::from(outputs);
-                self.effective_ns =
-                    (self.interval.round() as i64).max(self.floor_ns).max(Self::MIN_INTERVAL_NS as i64);
+                self.effective_ns = (self.interval.round() as i64)
+                    .max(self.floor_ns)
+                    .max(Self::MIN_INTERVAL_NS as i64);
             }
             let delta = submit_ns.saturating_sub(self.last_submit_ns);
             if submit_ns <= 0
@@ -350,11 +365,19 @@ impl JitterBufferClock {
                 let ceiling = (0.50 * batch_ns) as i64;
                 self.target_ns = base_target.max(prod_need).min(ceiling);
 
-                if !out.hitch && self.released && submit_ns > 0 && self.effective_ns > 0 && self.target_ns > 0 {
-                    let next_slot = self.last_flip_ns.saturating_add(self.interval.round() as i64);
+                if !out.hitch
+                    && self.released
+                    && submit_ns > 0
+                    && self.effective_ns > 0
+                    && self.target_ns > 0
+                {
+                    let next_slot = self
+                        .last_flip_ns
+                        .saturating_add(self.interval.round() as i64);
                     let latency = next_slot.saturating_sub(submit_ns);
                     let error = ((latency - self.target_ns) as f64 / batch_ns).clamp(-1.0, 1.0);
-                    let correction = (Self::PHASE_GAIN * error).clamp(-Self::MAX_CORRECTION, Self::MAX_CORRECTION);
+                    let correction = (Self::PHASE_GAIN * error)
+                        .clamp(-Self::MAX_CORRECTION, Self::MAX_CORRECTION);
                     self.effective_ns = ((self.interval * (1.0 - correction)).round() as i64)
                         .max(self.floor_ns)
                         .max(Self::MIN_INTERVAL_NS as i64);
@@ -415,7 +438,8 @@ const FACTORY_VTABLE_SLOTS: usize = 32;
 const SLOT_CREATE_FOR_HWND: usize = 15;
 
 static FACTORY_SCOPE_LOCK: Mutex<()> = Mutex::new(());
-static mut FACTORY_VTABLE_COPY: [*const c_void; FACTORY_VTABLE_SLOTS + 1] = [std::ptr::null(); FACTORY_VTABLE_SLOTS + 1];
+static mut FACTORY_VTABLE_COPY: [*const c_void; FACTORY_VTABLE_SLOTS + 1] =
+    [std::ptr::null(); FACTORY_VTABLE_SLOTS + 1];
 static ORIG_CREATE_FOR_HWND: AtomicUsize = AtomicUsize::new(0);
 static TARGET_NATIVE_BUFFERS: AtomicU32 = AtomicU32::new(8);
 
@@ -458,7 +482,10 @@ unsafe extern "system" fn raised_create_swap_chain_for_hwnd(
 }
 
 impl NativeBuffersScope {
-    pub(super) fn enter(factory: &IDXGIFactory2, target_buffers: u32) -> Option<(Self, std::sync::MutexGuard<'static, ()>)> {
+    pub(super) fn enter(
+        factory: &IDXGIFactory2,
+        target_buffers: u32,
+    ) -> Option<(Self, std::sync::MutexGuard<'static, ()>)> {
         if !INSTALLED.load(Ordering::Acquire) || target_buffers < 4 {
             return None;
         }
@@ -472,26 +499,37 @@ impl NativeBuffersScope {
         if orig_vtable.is_null() {
             return None;
         }
-        let orig_create = read_checked::<usize>((orig_vtable as usize) + SLOT_CREATE_FOR_HWND * size_of::<usize>())?;
+        let orig_create = read_checked::<usize>(
+            (orig_vtable as usize) + SLOT_CREATE_FOR_HWND * size_of::<usize>(),
+        )?;
         if orig_create == 0 {
             return None;
         }
         unsafe {
             // Preserve optional RTTI pointer at vtable[-1] if readable.
-            FACTORY_VTABLE_COPY[0] = read_checked::<*const c_void>((orig_vtable as usize).wrapping_sub(size_of::<usize>()))
-                .unwrap_or(std::ptr::null());
+            FACTORY_VTABLE_COPY[0] = read_checked::<*const c_void>(
+                (orig_vtable as usize).wrapping_sub(size_of::<usize>()),
+            )
+            .unwrap_or(std::ptr::null());
             for i in 0..FACTORY_VTABLE_SLOTS {
                 FACTORY_VTABLE_COPY[1 + i] =
                     read_checked::<*const c_void>((orig_vtable as usize) + i * size_of::<usize>())
                         .unwrap_or(std::ptr::null());
             }
-            FACTORY_VTABLE_COPY[1 + SLOT_CREATE_FOR_HWND] = raised_create_swap_chain_for_hwnd as *const () as *const c_void;
+            FACTORY_VTABLE_COPY[1 + SLOT_CREATE_FOR_HWND] =
+                raised_create_swap_chain_for_hwnd as *const () as *const c_void;
             ORIG_CREATE_FOR_HWND.store(orig_create, Ordering::Release);
             TARGET_NATIVE_BUFFERS.store(target_buffers.clamp(4, 12), Ordering::Release);
             let copy_ptr = (&raw const FACTORY_VTABLE_COPY[1]) as *const *const c_void;
             *obj = copy_ptr;
         }
-        Some((Self { factory_obj: obj, orig_vtable }, guard))
+        Some((
+            Self {
+                factory_obj: obj,
+                orig_vtable,
+            },
+            guard,
+        ))
     }
 }
 
@@ -754,10 +792,19 @@ fn meter_thread(owner: Arc<Owner>) {
         };
 
         let release = if let Some(rns) = effective_ready {
-            clock.plan(rns, item.submit_ns, item.first, item.outputs, if slot > 0 { committed } else { 0 })
+            clock.plan(
+                rns,
+                item.submit_ns,
+                item.first,
+                item.outputs,
+                if slot > 0 { committed } else { 0 },
+            )
         } else {
             clock.reset();
-            Release { ns: signaled_ns, ..Default::default() }
+            Release {
+                ns: signaled_ns,
+                ..Default::default()
+            }
         };
 
         stat_outputs += 1;
@@ -833,7 +880,8 @@ fn gate_before_present(
         match kind {
             SiteKind::First => {
                 let want_outputs = ACTIVE_OUTPUTS.load(Ordering::Acquire).clamp(2, 6);
-                let ok = valid_mode && is_gen && owner.max_latency >= want_outputs.saturating_sub(1);
+                let ok =
+                    valid_mode && is_gen && owner.max_latency >= want_outputs.saturating_sub(1);
                 owner.sdk_pace.store(!ok, Ordering::Release);
                 if !ok {
                     b.active = false;
@@ -948,7 +996,18 @@ unsafe extern "system" fn hook_present_first(
     resource: *const *mut c_void,
     generated: u8,
 ) -> i32 {
-    unsafe { dispatch_present(SiteKind::First, presenter, sync, flags, frame, params, resource, generated) }
+    unsafe {
+        dispatch_present(
+            SiteKind::First,
+            presenter,
+            sync,
+            flags,
+            frame,
+            params,
+            resource,
+            generated,
+        )
+    }
 }
 
 unsafe extern "system" fn hook_present_extra(
@@ -960,7 +1019,18 @@ unsafe extern "system" fn hook_present_extra(
     resource: *const *mut c_void,
     generated: u8,
 ) -> i32 {
-    unsafe { dispatch_present(SiteKind::Extra, presenter, sync, flags, frame, params, resource, generated) }
+    unsafe {
+        dispatch_present(
+            SiteKind::Extra,
+            presenter,
+            sync,
+            flags,
+            frame,
+            params,
+            resource,
+            generated,
+        )
+    }
 }
 
 unsafe extern "system" fn hook_present_real(
@@ -972,7 +1042,18 @@ unsafe extern "system" fn hook_present_real(
     resource: *const *mut c_void,
     generated: u8,
 ) -> i32 {
-    unsafe { dispatch_present(SiteKind::Real, presenter, sync, flags, frame, params, resource, generated) }
+    unsafe {
+        dispatch_present(
+            SiteKind::Real,
+            presenter,
+            sync,
+            flags,
+            frame,
+            params,
+            resource,
+            generated,
+        )
+    }
 }
 
 unsafe extern "system" fn hook_pace(
@@ -1007,7 +1088,13 @@ fn read_checked<T: Copy>(addr: usize) -> Option<T> {
     }
     let mut info = std::mem::MaybeUninit::<MEMORY_BASIC_INFORMATION>::zeroed();
     // SAFETY: valid output buffer.
-    let got = unsafe { VirtualQuery(addr as *const c_void, info.as_mut_ptr(), size_of::<MEMORY_BASIC_INFORMATION>()) };
+    let got = unsafe {
+        VirtualQuery(
+            addr as *const c_void,
+            info.as_mut_ptr(),
+            size_of::<MEMORY_BASIC_INFORMATION>(),
+        )
+    };
     if got != size_of::<MEMORY_BASIC_INFORMATION>() {
         return None;
     }
@@ -1026,7 +1113,9 @@ fn read_checked<T: Copy>(addr: usize) -> Option<T> {
 
 /// Allocates a single 4 KiB page within ±1.5 GiB of `anchor` so 32-bit `E8`/`E9` relative calls reach it.
 fn alloc_near_page(anchor: usize) -> Option<*mut u8> {
-    use windows_sys::Win32::System::Memory::{MEM_COMMIT, MEM_RESERVE, PAGE_READWRITE, VirtualAlloc};
+    use windows_sys::Win32::System::Memory::{
+        MEM_COMMIT, MEM_RESERVE, PAGE_READWRITE, VirtualAlloc,
+    };
     const STEP: usize = 0x10000; // 64 KiB allocation granularity
     const MAX_DIST: usize = 0x5800_0000; // ~1.375 GiB (safely inside ±2 GiB rel32)
     let base = anchor & !(STEP - 1);
@@ -1038,7 +1127,14 @@ fn alloc_near_page(anchor: usize) -> Option<*mut u8> {
                 continue;
             }
             // SAFETY: requesting a new private RW page at hint `addr`.
-            let p = unsafe { VirtualAlloc(addr as *const c_void, 0x1000, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE) };
+            let p = unsafe {
+                VirtualAlloc(
+                    addr as *const c_void,
+                    0x1000,
+                    MEM_COMMIT | MEM_RESERVE,
+                    PAGE_READWRITE,
+                )
+            };
             if !p.is_null() {
                 let delta = (p as isize).wrapping_sub(anchor as isize);
                 if (i32::MIN as isize + 0x10000..=i32::MAX as isize - 0x10000).contains(&delta) {
@@ -1068,15 +1164,17 @@ fn write_stub(slot: *mut u8, target: usize) {
 pub(super) fn install(fg: *mut c_void, version: &super::Version) -> bool {
     use windows_sys::Win32::System::Diagnostics::Debug::FlushInstructionCache;
     use windows_sys::Win32::System::Memory::{
-        MEM_COMMIT, MEM_IMAGE, MEMORY_BASIC_INFORMATION, PAGE_EXECUTE_READ,
-        VirtualProtect, VirtualQuery,
+        MEM_COMMIT, MEM_IMAGE, MEMORY_BASIC_INFORMATION, PAGE_EXECUTE_READ, VirtualProtect,
+        VirtualQuery,
     };
     use windows_sys::Win32::System::Threading::GetCurrentProcess;
 
     if INSTALLED.load(Ordering::Acquire) {
         return true;
     }
-    if std::env::var("AETOS_XEFG_FLIP_QUEUE").is_ok_and(|v| matches!(v.trim(), "0" | "off" | "false")) {
+    if std::env::var("AETOS_XEFG_FLIP_QUEUE")
+        .is_ok_and(|v| matches!(v.trim(), "0" | "off" | "false"))
+    {
         tracing::info!("XeMFG flip queue pacer disabled via AETOS_XEFG_FLIP_QUEUE=0");
         return false;
     }
@@ -1087,7 +1185,13 @@ pub(super) fn install(fg: *mut c_void, version: &super::Version) -> bool {
     let check_site = |rva: usize, expected: &[u8; 5]| -> Option<(*mut u8, u32)> {
         let addr = base.checked_add(rva)?;
         let mut info = std::mem::MaybeUninit::<MEMORY_BASIC_INFORMATION>::zeroed();
-        let got = unsafe { VirtualQuery(addr as *const c_void, info.as_mut_ptr(), size_of::<MEMORY_BASIC_INFORMATION>()) };
+        let got = unsafe {
+            VirtualQuery(
+                addr as *const c_void,
+                info.as_mut_ptr(),
+                size_of::<MEMORY_BASIC_INFORMATION>(),
+            )
+        };
         if got != size_of::<MEMORY_BASIC_INFORMATION>() {
             return None;
         }
@@ -1109,10 +1213,18 @@ pub(super) fn install(fg: *mut c_void, version: &super::Version) -> bool {
     if check_site(RVA_THUNK_PRESENT, &BYTES_THUNK_PRESENT).is_none() {
         return false;
     }
-    let Some((p_first, prot_first)) = check_site(RVA_CALL_FIRST, &BYTES_CALL_FIRST) else { return false };
-    let Some((p_extra, prot_extra)) = check_site(RVA_CALL_EXTRA, &BYTES_CALL_EXTRA) else { return false };
-    let Some((p_real, prot_real)) = check_site(RVA_CALL_REAL, &BYTES_CALL_REAL) else { return false };
-    let Some((p_pace, prot_pace)) = check_site(RVA_THUNK_PACE, &BYTES_THUNK_PACE) else { return false };
+    let Some((p_first, prot_first)) = check_site(RVA_CALL_FIRST, &BYTES_CALL_FIRST) else {
+        return false;
+    };
+    let Some((p_extra, prot_extra)) = check_site(RVA_CALL_EXTRA, &BYTES_CALL_EXTRA) else {
+        return false;
+    };
+    let Some((p_real, prot_real)) = check_site(RVA_CALL_REAL, &BYTES_CALL_REAL) else {
+        return false;
+    };
+    let Some((p_pace, prot_pace)) = check_site(RVA_THUNK_PACE, &BYTES_THUNK_PACE) else {
+        return false;
+    };
 
     let Some(page) = alloc_near_page(base + RVA_CALL_FIRST) else {
         tracing::warn!("XeMFG flip queue pacer: could not allocate near trampoline page");
@@ -1123,9 +1235,18 @@ pub(super) fn install(fg: *mut c_void, version: &super::Version) -> bool {
     ORIG_PACE_ADDR.store(base + RVA_PACE, Ordering::Release);
 
     let stubs = [
-        (unsafe { page.add(0x00) }, hook_present_first as *const () as usize),
-        (unsafe { page.add(0x10) }, hook_present_extra as *const () as usize),
-        (unsafe { page.add(0x20) }, hook_present_real as *const () as usize),
+        (
+            unsafe { page.add(0x00) },
+            hook_present_first as *const () as usize,
+        ),
+        (
+            unsafe { page.add(0x10) },
+            hook_present_extra as *const () as usize,
+        ),
+        (
+            unsafe { page.add(0x20) },
+            hook_present_real as *const () as usize,
+        ),
         (unsafe { page.add(0x30) }, hook_pace as *const () as usize),
     ];
     for (slot, target) in stubs {
@@ -1138,10 +1259,34 @@ pub(super) fn install(fg: *mut c_void, version: &super::Version) -> bool {
     unsafe { FlushInstructionCache(GetCurrentProcess(), page.cast(), 0x40) };
 
     let patches = [
-        (p_first, prot_first, BYTES_CALL_FIRST, 0xE8u8, stubs[0].0 as usize),
-        (p_extra, prot_extra, BYTES_CALL_EXTRA, 0xE8u8, stubs[1].0 as usize),
-        (p_real, prot_real, BYTES_CALL_REAL, 0xE8u8, stubs[2].0 as usize),
-        (p_pace, prot_pace, BYTES_THUNK_PACE, 0xE9u8, stubs[3].0 as usize),
+        (
+            p_first,
+            prot_first,
+            BYTES_CALL_FIRST,
+            0xE8u8,
+            stubs[0].0 as usize,
+        ),
+        (
+            p_extra,
+            prot_extra,
+            BYTES_CALL_EXTRA,
+            0xE8u8,
+            stubs[1].0 as usize,
+        ),
+        (
+            p_real,
+            prot_real,
+            BYTES_CALL_REAL,
+            0xE8u8,
+            stubs[2].0 as usize,
+        ),
+        (
+            p_pace,
+            prot_pace,
+            BYTES_THUNK_PACE,
+            0xE9u8,
+            stubs[3].0 as usize,
+        ),
     ];
 
     let mut applied: Vec<(*mut u8, [u8; 5], u32)> = Vec::with_capacity(4);
@@ -1163,7 +1308,9 @@ pub(super) fn install(fg: *mut c_void, version: &super::Version) -> bool {
     }
 
     INSTALLED.store(true, Ordering::Release);
-    tracing::info!("XeMFG flip queue pacer: hooks installed on libxess_fg.dll 1.3.1 (First/Extra/Real + Pace)");
+    tracing::info!(
+        "XeMFG flip queue pacer: hooks installed on libxess_fg.dll 1.3.1 (First/Extra/Real + Pace)"
+    );
     true
 }
 
@@ -1207,38 +1354,68 @@ fn rollback(applied: &[(*mut u8, [u8; 5], u32)]) {
 }
 
 /// Registers the initialized XeFG context so the Flip Queue pacer gates its presentation queue.
-pub(super) fn register(fg_handle: *mut c_void, device: &ID3D12Device, initial_outputs: u32) -> bool {
+pub(super) fn register(
+    fg_handle: *mut c_void,
+    device: &ID3D12Device,
+    initial_outputs: u32,
+) -> bool {
     if !INSTALLED.load(Ordering::Acquire) || fg_handle.is_null() {
         return false;
     }
     ACTIVE_OUTPUTS.store(initial_outputs.clamp(2, 6), Ordering::Release);
 
     let handle = fg_handle as usize;
-    let Some(magic) = read_checked::<u32>(handle) else { return false };
+    let Some(magic) = read_checked::<u32>(handle) else {
+        return false;
+    };
     if magic != XEFG_HANDLE_MAGIC {
-        tracing::warn!(magic = format_args!("{magic:#x}"), "XeMFG flip queue: unexpected handle magic");
+        tracing::warn!(
+            magic = format_args!("{magic:#x}"),
+            "XeMFG flip queue: unexpected handle magic"
+        );
         return false;
     }
-    let Some(impl_ptr) = read_checked::<usize>(handle + 8) else { return false };
-    let Some(chain_ptr) = read_checked::<usize>(impl_ptr + OFF_IMPL_CHAIN) else { return false };
-    let Some(chain_queue) = read_checked::<usize>(chain_ptr + OFF_CHAIN_QUEUE) else { return false };
-    let Some(chain_native) = read_checked::<usize>(chain_ptr + OFF_CHAIN_NATIVE) else { return false };
-    let Some(presenter) = read_checked::<usize>(chain_ptr + OFF_CHAIN_PRESENTER) else { return false };
-    let Some(presenter_queue) = read_checked::<usize>(presenter + OFF_PRESENTER_QUEUE) else { return false };
-    let Some(presenter_native) = read_checked::<usize>(presenter + OFF_PRESENTER_NATIVE) else { return false };
+    let Some(impl_ptr) = read_checked::<usize>(handle + 8) else {
+        return false;
+    };
+    let Some(chain_ptr) = read_checked::<usize>(impl_ptr + OFF_IMPL_CHAIN) else {
+        return false;
+    };
+    let Some(chain_queue) = read_checked::<usize>(chain_ptr + OFF_CHAIN_QUEUE) else {
+        return false;
+    };
+    let Some(chain_native) = read_checked::<usize>(chain_ptr + OFF_CHAIN_NATIVE) else {
+        return false;
+    };
+    let Some(presenter) = read_checked::<usize>(chain_ptr + OFF_CHAIN_PRESENTER) else {
+        return false;
+    };
+    let Some(presenter_queue) = read_checked::<usize>(presenter + OFF_PRESENTER_QUEUE) else {
+        return false;
+    };
+    let Some(presenter_native) = read_checked::<usize>(presenter + OFF_PRESENTER_NATIVE) else {
+        return false;
+    };
 
-    if chain_queue == 0 || chain_queue != presenter_queue || chain_native == 0 || chain_native != presenter_native {
-        tracing::warn!("XeMFG flip queue: internal queue/native layout mismatch; keeping stock pacing");
+    if chain_queue == 0
+        || chain_queue != presenter_queue
+        || chain_native == 0
+        || chain_native != presenter_native
+    {
+        tracing::warn!(
+            "XeMFG flip queue: internal queue/native layout mismatch; keeping stock pacing"
+        );
         return false;
     }
 
     // Borrow & AddRef the presentation ID3D12CommandQueue via COM QueryInterface.
     let raw_queue = chain_queue as *mut c_void;
     // SAFETY: verified live COM pointer inside XeFG's initialized swap chain.
-    let flip_queue: ID3D12CommandQueue = match unsafe { ID3D12CommandQueue::from_raw_borrowed(&raw_queue) } {
-        Some(q) => q.clone(),
-        None => return false,
-    };
+    let flip_queue: ID3D12CommandQueue =
+        match unsafe { ID3D12CommandQueue::from_raw_borrowed(&raw_queue) } {
+            Some(q) => q.clone(),
+            None => return false,
+        };
     // SAFETY: valid D3D12 command queue.
     if unsafe { flip_queue.GetDesc() }.Type != D3D12_COMMAND_LIST_TYPE_DIRECT {
         tracing::warn!("XeMFG flip queue: presentation queue is not DIRECT; keeping stock pacing");
@@ -1247,21 +1424,22 @@ pub(super) fn register(fg_handle: *mut c_void, device: &ID3D12Device, initial_ou
 
     // Inspect native swap chain back buffer count & base maximum frame latency.
     let raw_native = chain_native as *mut c_void;
-    let (native_sc2, buffers, base_latency) = match unsafe { IDXGISwapChain1::from_raw_borrowed(&raw_native) } {
-        Some(sc1) => {
-            let buffers = unsafe { sc1.GetDesc1() }
-                .map(|d| d.BufferCount.clamp(2, 16))
-                .unwrap_or(4);
-            let sc2 = sc1.cast::<IDXGISwapChain2>().ok();
-            let base = sc2
-                .as_ref()
-                .and_then(|s| unsafe { s.GetMaximumFrameLatency() }.ok())
-                .map(|v| v.clamp(1, 16))
-                .unwrap_or(3);
-            (sc2, buffers, base)
-        }
-        None => (None, 4, 3),
-    };
+    let (native_sc2, buffers, base_latency) =
+        match unsafe { IDXGISwapChain1::from_raw_borrowed(&raw_native) } {
+            Some(sc1) => {
+                let buffers = unsafe { sc1.GetDesc1() }
+                    .map(|d| d.BufferCount.clamp(2, 16))
+                    .unwrap_or(4);
+                let sc2 = sc1.cast::<IDXGISwapChain2>().ok();
+                let base = sc2
+                    .as_ref()
+                    .and_then(|s| unsafe { s.GetMaximumFrameLatency() }.ok())
+                    .map(|v| v.clamp(1, 16))
+                    .unwrap_or(3);
+                (sc2, buffers, base)
+            }
+            None => (None, 4, 3),
+        };
     let max_latency = buffers.saturating_sub(1).max(base_latency);
 
     let Ok(gate) = (unsafe { device.CreateFence::<ID3D12Fence>(0, D3D12_FENCE_FLAG_NONE) }) else {
@@ -1344,7 +1522,8 @@ pub(super) fn notify_paused() {
 
 /// Returns whether the GPU-gated Flip Queue pacer is currently active and healthy.
 pub(super) fn active() -> bool {
-    current_owner().is_some_and(|o| !o.failed.load(Ordering::Acquire) && !o.stop.load(Ordering::Acquire))
+    current_owner()
+        .is_some_and(|o| !o.failed.load(Ordering::Acquire) && !o.stop.load(Ordering::Acquire))
 }
 
 #[cfg(test)]
@@ -1369,7 +1548,11 @@ mod tests {
             }
             t += batch_ns;
         }
-        assert!((clock.interval_ns() - 8_333_333).abs() < 200_000, "interval={}", clock.interval_ns());
+        assert!(
+            (clock.interval_ns() - 8_333_333).abs() < 200_000,
+            "interval={}",
+            clock.interval_ns()
+        );
 
         // Check a 4x batch's inter-frame gaps are ~8.33 ms each, not clumped.
         let mut flips = [0i64; 4];
@@ -1377,7 +1560,9 @@ mod tests {
             let first = i == 0;
             let slot = clock.slot(first);
             let ready = t + 2_000_000 + i64::from(i) * 300_000;
-            flips[i as usize] = clock.plan(ready, if first { t } else { 0 }, first, 4, slot).ns;
+            flips[i as usize] = clock
+                .plan(ready, if first { t } else { 0 }, first, 4, slot)
+                .ns;
         }
         for w in flips.windows(2) {
             let gap = w[1] - w[0];
@@ -1394,7 +1579,9 @@ mod tests {
             let r = clock.plan(t + 1_000_000, t, true, 4, clock.slot(true));
             let mut prev = r.ns;
             for _ in 1..4 {
-                prev = clock.plan(prev + 200_000, 0, false, 4, clock.slot(false)).ns;
+                prev = clock
+                    .plan(prev + 200_000, 0, false, 4, clock.slot(false))
+                    .ns;
             }
             t += batch_ns;
         }
@@ -1404,7 +1591,12 @@ mod tests {
         t += 90_000_000;
         let r = clock.plan(t + 1_000_000, t, true, 4, clock.slot(true));
         assert!(r.hitch);
-        assert!((clock.interval_ns() - steady).abs() < 100_000, "hitch stretched interval: {} vs {}", clock.interval_ns(), steady);
+        assert!(
+            (clock.interval_ns() - steady).abs() < 100_000,
+            "hitch stretched interval: {} vs {}",
+            clock.interval_ns(),
+            steady
+        );
 
         // Live switch 4x -> 5x rescales interval from ~8.33 ms to ~6.67 ms (±4% phase lock).
         t += batch_ns;
@@ -1430,7 +1622,14 @@ mod tests {
         }
         let late_before = clock.late_firsts();
         // Now feed alternating ±5 ms base frame jitter (28.3 ms / 38.3 ms).
-        let deltas = [28_333_333i64, 38_333_333, 29_333_333, 37_333_333, 28_333_333, 38_333_333];
+        let deltas = [
+            28_333_333i64,
+            38_333_333,
+            29_333_333,
+            37_333_333,
+            28_333_333,
+            38_333_333,
+        ];
         let mut flips = Vec::new();
         for &d in &deltas {
             let s0 = clock.slot(true);
@@ -1441,7 +1640,11 @@ mod tests {
             flips.push(r1.ns);
             t += d;
         }
-        assert_eq!(clock.late_firsts(), late_before, "2x cushion should absorb ±5 ms jitter with 0 late_firsts");
+        assert_eq!(
+            clock.late_firsts(),
+            late_before,
+            "2x cushion should absorb ±5 ms jitter with 0 late_firsts"
+        );
         for w in flips.windows(2) {
             let gap = w[1] - w[0];
             assert!(
@@ -1461,7 +1664,10 @@ mod tests {
         assert_eq!(decode(RVA_CALL_FIRST, BYTES_CALL_FIRST), RVA_THUNK_PRESENT);
         assert_eq!(decode(RVA_CALL_EXTRA, BYTES_CALL_EXTRA), RVA_THUNK_PRESENT);
         assert_eq!(decode(RVA_CALL_REAL, BYTES_CALL_REAL), RVA_THUNK_PRESENT);
-        assert_eq!(decode(RVA_THUNK_PRESENT, BYTES_THUNK_PRESENT), RVA_NATIVE_PRESENT);
+        assert_eq!(
+            decode(RVA_THUNK_PRESENT, BYTES_THUNK_PRESENT),
+            RVA_NATIVE_PRESENT
+        );
         assert_eq!(decode(RVA_THUNK_PACE, BYTES_THUNK_PACE), RVA_PACE);
     }
 }

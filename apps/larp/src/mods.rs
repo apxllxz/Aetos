@@ -23,7 +23,11 @@ fn load_library(path: &Path) -> Result<(), u32> {
     use windows_sys::Win32::Foundation::GetLastError;
     use windows_sys::Win32::System::LibraryLoader::LoadLibraryW;
 
-    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+    let wide: Vec<u16> = path
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
     // SAFETY: NUL-terminated UTF-16 path.
     let handle = unsafe { LoadLibraryW(wide.as_ptr()) };
     if handle.is_null() {
@@ -79,7 +83,10 @@ pub fn load_mfg() {
         Ok(()) => {
             MFG_LOADED.store(true, Ordering::Relaxed);
             tracing::info!(path = %dll.display(), "MFG Unlocker loaded (Backspace opens its menu)");
-            eprintln!("MFG Unlocker loaded ({}). Backspace opens its menu.", dll.display());
+            eprintln!(
+                "MFG Unlocker loaded ({}). Backspace opens its menu.",
+                dll.display()
+            );
         }
         Err(code) => {
             tracing::warn!(path = %dll.display(), error = code, "MFG Unlocker failed to load");
@@ -93,7 +100,9 @@ pub fn load_mfg() {
 #[cfg(windows)]
 fn load_winmm(host_name: Option<&str>) {
     use std::os::windows::ffi::OsStrExt;
-    use windows_sys::Win32::System::LibraryLoader::{GetModuleFileNameW, GetModuleHandleW, LoadLibraryW};
+    use windows_sys::Win32::System::LibraryLoader::{
+        GetModuleFileNameW, GetModuleHandleW, LoadLibraryW,
+    };
     use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
 
     if mfg_loaded() {
@@ -166,7 +175,9 @@ pub fn load_mods() {
         }
         // Defer `.asi` files that sit beside an enabled ASI host until after the host loads.
         if e.is_asi
-            && e.path.parent().is_some_and(|dir| host_dirs_enabled.contains(dir))
+            && e.path
+                .parent()
+                .is_some_and(|dir| host_dirs_enabled.contains(dir))
         {
             deferred_asis.push(e);
             continue;
@@ -179,33 +190,59 @@ pub fn load_mods() {
                 }
                 larp_core::mods::record_status(&e.file_name, LoadStatus::Loaded);
                 tracing::info!(priority = e.priority, mod_name = %e.display_name, path = %e.path.display(), "mod loaded");
-                eprintln!("Mod #{} {} loaded ({}).", e.priority, e.display_name, e.path.display());
+                eprintln!(
+                    "Mod #{} {} loaded ({}).",
+                    e.priority,
+                    e.display_name,
+                    e.path.display()
+                );
             }
             Err(code) => {
                 larp_core::mods::record_status(&e.file_name, LoadStatus::Failed(code));
                 tracing::warn!(priority = e.priority, mod_name = %e.display_name, path = %e.path.display(), error = code, "mod failed to load");
-                eprintln!("Mod #{} {} did not load (Windows error {code}): running without it.", e.priority, e.display_name);
+                eprintln!(
+                    "Mod #{} {} did not load (Windows error {code}): running without it.",
+                    e.priority, e.display_name
+                );
             }
         }
     }
 
     for asi in deferred_asis {
-        if asi.path.parent().is_some_and(|dir| host_dirs_loaded.contains(dir)) {
-            let host = asi.managed_by.clone().unwrap_or_else(|| "ViceHook.dll".to_owned());
+        if asi
+            .path
+            .parent()
+            .is_some_and(|dir| host_dirs_loaded.contains(dir))
+        {
+            let host = asi
+                .managed_by
+                .clone()
+                .unwrap_or_else(|| "ViceHook.dll".to_owned());
             larp_core::mods::record_status(&asi.file_name, LoadStatus::ManagedByHost(host.clone()));
             tracing::info!(mod_name = %asi.display_name, host = %host, "mod left to its plugin host");
-            eprintln!("Mod {} left to {host} (loads .asi beside it).", asi.display_name);
+            eprintln!(
+                "Mod {} left to {host} (loads .asi beside it).",
+                asi.display_name
+            );
         } else {
             match load_library(&asi.path) {
                 Ok(()) => {
                     larp_core::mods::record_status(&asi.file_name, LoadStatus::Loaded);
                     tracing::info!(priority = asi.priority, mod_name = %asi.display_name, path = %asi.path.display(), "mod loaded (fallback)");
-                    eprintln!("Mod #{} {} loaded ({}).", asi.priority, asi.display_name, asi.path.display());
+                    eprintln!(
+                        "Mod #{} {} loaded ({}).",
+                        asi.priority,
+                        asi.display_name,
+                        asi.path.display()
+                    );
                 }
                 Err(code) => {
                     larp_core::mods::record_status(&asi.file_name, LoadStatus::Failed(code));
                     tracing::warn!(priority = asi.priority, mod_name = %asi.display_name, path = %asi.path.display(), error = code, "mod failed to load");
-                    eprintln!("Mod #{} {} did not load (Windows error {code}).", asi.priority, asi.display_name);
+                    eprintln!(
+                        "Mod #{} {} did not load (Windows error {code}).",
+                        asi.priority, asi.display_name
+                    );
                 }
             }
         }

@@ -81,7 +81,16 @@ const DRAWN_AGE: u32 = 20;
 const DISPATCHED_FILE: &str = "dispatched-pipelines.txt";
 
 /// The stages a record names, by their number in it.
-const STAGES: [&str; 8] = ["vertex", "pixel", "domain", "hull", "geometry", "compute", "amplification", "mesh"];
+const STAGES: [&str; 8] = [
+    "vertex",
+    "pixel",
+    "domain",
+    "hull",
+    "geometry",
+    "compute",
+    "amplification",
+    "mesh",
+];
 
 /// The input layout's subobject type: the one whose data is pointers.
 const INPUT_LAYOUT: u32 = 12;
@@ -98,12 +107,18 @@ pub(crate) struct Record {
 
 impl Record {
     pub(crate) fn new(stream: bool) -> Record {
-        Record { shaders: Vec::new(), count: 0, state: stream.then(Vec::new) }
+        Record {
+            shaders: Vec::new(),
+            count: 0,
+            state: stream.then(Vec::new),
+        }
     }
 
     pub(crate) fn shader(&mut self, s: &Shader) {
-        let (Some(stage), Ok(hash)) = (STAGES.iter().position(|&n| n == s.stage), u64::from_str_radix(&s.hash, 16))
-        else {
+        let (Some(stage), Ok(hash)) = (
+            STAGES.iter().position(|&n| n == s.stage),
+            u64::from_str_radix(&s.hash, 16),
+        ) else {
             return;
         };
         self.shaders.push(stage as u8);
@@ -126,7 +141,10 @@ impl Record {
                 if layout.pInputElementDescs.is_null() {
                     return;
                 }
-                let elements = std::slice::from_raw_parts(layout.pInputElementDescs, layout.NumElements as usize);
+                let elements = std::slice::from_raw_parts(
+                    layout.pInputElementDescs,
+                    layout.NumElements as usize,
+                );
                 data.extend_from_slice(&layout.NumElements.to_le_bytes());
                 for e in elements {
                     let name = CStr::from_ptr(e.SemanticName.0.cast()).to_bytes();
@@ -146,7 +164,9 @@ impl Record {
             }
         } else {
             // SAFETY: the caller's subobject; its data begins at +4.
-            data.extend_from_slice(unsafe { std::slice::from_raw_parts(at.add(4), size.saturating_sub(4)) });
+            data.extend_from_slice(unsafe {
+                std::slice::from_raw_parts(at.add(4), size.saturating_sub(4))
+            });
         }
         state.extend_from_slice(&kind.to_le_bytes());
         state.extend_from_slice(&(data.len() as u32).to_le_bytes());
@@ -195,7 +215,9 @@ pub(crate) fn note(key: &str, record: &Record, shaders: &[Arc<Shader>]) {
         noted.fresh.push((key.to_owned(), record.body()));
         for s in shaders {
             if noted.shaders.insert(s.hash.clone()) {
-                noted.fresh_shaders.push((s.hash.clone(), s.container.clone()));
+                noted
+                    .fresh_shaders
+                    .push((s.hash.clone(), s.container.clone()));
             }
         }
     }
@@ -241,13 +263,17 @@ pub(crate) fn note_dispatched(key: &str) {
 
 /// Whether anything waits for a save.
 pub(crate) fn waiting() -> bool {
-    NOTED.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|n| {
-        !n.fresh.is_empty()
-            || !n.fresh_shaders.is_empty()
-            || !n.fresh_quads.is_empty()
-            || !n.fresh_drawn.is_empty()
-            || !n.fresh_dispatched.is_empty()
-    })
+    NOTED
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .is_some_and(|n| {
+            !n.fresh.is_empty()
+                || !n.fresh_shaders.is_empty()
+                || !n.fresh_quads.is_empty()
+                || !n.fresh_drawn.is_empty()
+                || !n.fresh_dispatched.is_empty()
+        })
 }
 
 /// The files as the saves of this run know them: the keys of the list's
@@ -270,7 +296,12 @@ static DISK: Mutex<Option<Disk>> = Mutex::new(None);
 
 /// Writes `bodies`, each behind its length, at `whole` of the file at
 /// `path` (behind `tag` in a new file); the file's length then.
-fn append(path: &Path, whole: u64, tag: &[u8; 8], bodies: &[(String, Vec<u8>)]) -> std::io::Result<u64> {
+fn append(
+    path: &Path,
+    whole: u64,
+    tag: &[u8; 8],
+    bodies: &[(String, Vec<u8>)],
+) -> std::io::Result<u64> {
     let mut out = Vec::new();
     if whole == 0 {
         out.extend_from_slice(tag);
@@ -279,7 +310,11 @@ fn append(path: &Path, whole: u64, tag: &[u8; 8], bodies: &[(String, Vec<u8>)]) 
         out.extend_from_slice(&(body.len() as u32).to_le_bytes());
         out.extend_from_slice(body);
     }
-    let mut file = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(path)?;
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(path)?;
     file.set_len(whole)?;
     file.seek(SeekFrom::End(0))?;
     file.write_all(&out)?;
@@ -318,9 +353,12 @@ pub(crate) fn save() -> Option<std::io::Result<(usize, usize)>> {
     let disk = disk.get_or_insert_with(|| {
         let (records, whole) = parse(&std::fs::read(dir.join(FILE)).unwrap_or_default());
         let mut shaders = HashSet::new();
-        let shaders_whole = visit_shaders(&std::fs::read(dir.join(SHADERS_FILE)).unwrap_or_default(), |hash, _| {
-            shaders.insert(hash.to_hex()[..16].to_owned());
-        });
+        let shaders_whole = visit_shaders(
+            &std::fs::read(dir.join(SHADERS_FILE)).unwrap_or_default(),
+            |hash, _| {
+                shaders.insert(hash.to_hex()[..16].to_owned());
+            },
+        );
         Disk {
             keys: records.iter().map(Listed::key).collect(),
             whole,
@@ -331,28 +369,49 @@ pub(crate) fn save() -> Option<std::io::Result<(usize, usize)>> {
             dispatched: dispatched(),
         }
     });
-    let new_shaders: Vec<_> = fresh_shaders.into_iter().filter(|(hash, _)| !disk.shaders.contains(hash)).collect();
-    let new: Vec<_> = fresh.into_iter().filter(|(key, _)| !disk.keys.contains(key)).collect();
-    let new_quads: Vec<_> = fresh_quads.into_iter().filter(|key| !disk.quads.contains(key)).collect();
+    let new_shaders: Vec<_> = fresh_shaders
+        .into_iter()
+        .filter(|(hash, _)| !disk.shaders.contains(hash))
+        .collect();
+    let new: Vec<_> = fresh
+        .into_iter()
+        .filter(|(key, _)| !disk.keys.contains(key))
+        .collect();
+    let new_quads: Vec<_> = fresh_quads
+        .into_iter()
+        .filter(|key| !disk.quads.contains(key))
+        .collect();
     // Each pipeline once a run (`note_drawn`), listed already or not: its
     // line with this session's number keeps it from ageing.
     let new_drawn = fresh_drawn;
-    let new_dispatched: Vec<_> = fresh_dispatched.into_iter().filter(|key| !disk.dispatched.contains(key)).collect();
-    let put_back =
-        |new_shaders, new, new_quads: Vec<String>, new_drawn: Vec<String>, new_dispatched: Vec<String>| {
-            if let Some(noted) = NOTED.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
-                noted.fresh_shaders.extend::<Vec<_>>(new_shaders);
-                noted.fresh.extend::<Vec<_>>(new);
-                noted.fresh_quads.extend(new_quads);
-                noted.fresh_drawn.extend(new_drawn);
-                noted.fresh_dispatched.extend(new_dispatched);
-            }
-        };
+    let new_dispatched: Vec<_> = fresh_dispatched
+        .into_iter()
+        .filter(|key| !disk.dispatched.contains(key))
+        .collect();
+    let put_back = |new_shaders,
+                    new,
+                    new_quads: Vec<String>,
+                    new_drawn: Vec<String>,
+                    new_dispatched: Vec<String>| {
+        if let Some(noted) = NOTED.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+            noted.fresh_shaders.extend::<Vec<_>>(new_shaders);
+            noted.fresh.extend::<Vec<_>>(new);
+            noted.fresh_quads.extend(new_quads);
+            noted.fresh_drawn.extend(new_drawn);
+            noted.fresh_dispatched.extend(new_dispatched);
+        }
+    };
     if !new_shaders.is_empty() {
-        match append(&dir.join(SHADERS_FILE), disk.shaders_whole, SHADERS_TAG, &new_shaders) {
+        match append(
+            &dir.join(SHADERS_FILE),
+            disk.shaders_whole,
+            SHADERS_TAG,
+            &new_shaders,
+        ) {
             Ok(whole) => {
                 disk.shaders_whole = whole;
-                disk.shaders.extend(new_shaders.into_iter().map(|(hash, _)| hash));
+                disk.shaders
+                    .extend(new_shaders.into_iter().map(|(hash, _)| hash));
             }
             Err(e) => {
                 put_back(new_shaders, new, new_quads, new_drawn, new_dispatched);
@@ -378,7 +437,14 @@ pub(crate) fn save() -> Option<std::io::Result<(usize, usize)>> {
             .create(true)
             .append(true)
             .open(dir.join(file))
-            .and_then(|mut f| f.write_all(keys.iter().map(|key| format!("{key}\n")).collect::<String>().as_bytes()))
+            .and_then(|mut f| {
+                f.write_all(
+                    keys.iter()
+                        .map(|key| format!("{key}\n"))
+                        .collect::<String>()
+                        .as_bytes(),
+                )
+            })
     };
     if !new_quads.is_empty() {
         match append_lines(QUADS_FILE, &new_quads) {
@@ -400,7 +466,13 @@ pub(crate) fn save() -> Option<std::io::Result<(usize, usize)>> {
                 disk.dispatched.extend(new_dispatched);
             }
             Err(e) => {
-                put_back(Vec::new(), Vec::new(), Vec::new(), new_drawn, new_dispatched);
+                put_back(
+                    Vec::new(),
+                    Vec::new(),
+                    Vec::new(),
+                    new_drawn,
+                    new_dispatched,
+                );
                 return Some(Err(e));
             }
         }
@@ -408,7 +480,9 @@ pub(crate) fn save() -> Option<std::io::Result<(usize, usize)>> {
     if !new_drawn.is_empty() {
         let (kept, session) = drawn_kept();
         let lines = |entries: &mut dyn Iterator<Item = (&str, u32)>| {
-            entries.map(|(key, session)| format!("{key} {session}\n")).collect::<String>()
+            entries
+                .map(|(key, session)| format!("{key} {session}\n"))
+                .collect::<String>()
         };
         let fresh_lines = lines(&mut new_drawn.iter().map(|key| (key.as_str(), *session)));
         // The run's first write puts the aged and capped list in place of
@@ -424,7 +498,8 @@ pub(crate) fn save() -> Option<std::io::Result<(usize, usize)>> {
             let mut text = lines(&mut kept.iter().map(|(key, session)| (key.as_str(), *session)));
             text.push_str(&fresh_lines);
             let whole = dir.join(format!("{DRAWN_FILE}.new"));
-            std::fs::write(&whole, text).and_then(|()| std::fs::rename(&whole, dir.join(DRAWN_FILE)))
+            std::fs::write(&whole, text)
+                .and_then(|()| std::fs::rename(&whole, dir.join(DRAWN_FILE)))
         };
         match written {
             Ok(()) => {
@@ -461,7 +536,9 @@ fn visit_shaders<'a>(bytes: &'a [u8], mut visit: impl FnMut(blake3::Hash, &'a [u
 }
 
 pub(crate) fn container_bytes() -> Vec<u8> {
-    super::blobs::dir().and_then(|dir| std::fs::read(dir.join(SHADERS_FILE)).ok()).unwrap_or_default()
+    super::blobs::dir()
+        .and_then(|dir| std::fs::read(dir.join(SHADERS_FILE)).ok())
+        .unwrap_or_default()
 }
 
 /// The listed thread owns this index. Many recipes name the same shader: a
@@ -479,24 +556,40 @@ impl<'a> ListedShaders<'a> {
 
     pub(crate) fn resolve(&mut self, stage: &'static str, short: &str) -> Option<Arc<Shader>> {
         let (full, bytes, held) = self.0.get_mut(short)?;
-        Some(held.get_or_insert_with(|| super::shader_hashed(stage, bytes, *full)).clone())
+        Some(
+            held.get_or_insert_with(|| super::shader_hashed(stage, bytes, *full))
+                .clone(),
+        )
     }
 }
 
 /// The keys of the pipelines a draw of some run asked a quad mask variant
 /// of.
 pub(crate) fn quads() -> HashSet<String> {
-    let Some(dir) = super::blobs::dir() else { return HashSet::new() };
+    let Some(dir) = super::blobs::dir() else {
+        return HashSet::new();
+    };
     let listed = std::fs::read_to_string(dir.join(QUADS_FILE)).unwrap_or_default();
-    listed.lines().filter(|l| !l.is_empty()).map(str::to_owned).collect()
+    listed
+        .lines()
+        .filter(|l| !l.is_empty())
+        .map(str::to_owned)
+        .collect()
 }
 
 /// The keys of the compute pipelines a dispatch of some run asked for
 /// ([`DISPATCHED_FILE`]).
 pub(crate) fn dispatched() -> HashSet<String> {
-    let Some(dir) = super::blobs::dir() else { return HashSet::new() };
+    let Some(dir) = super::blobs::dir() else {
+        return HashSet::new();
+    };
     let listed = std::fs::read_to_string(dir.join(DISPATCHED_FILE)).unwrap_or_default();
-    listed.lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_owned).collect()
+    listed
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .map(str::to_owned)
+        .collect()
 }
 
 /// The keys of the graphics pipelines a draw of an earlier run asked for
@@ -545,7 +638,12 @@ fn drawn_list(text: &str, cap: usize, age: u32) -> (Vec<(String, u32)>, u32) {
             Some((key, parts.next().and_then(|n| n.parse::<u32>().ok())))
         })
         .collect();
-    let session = lines.iter().filter_map(|&(_, n)| n).max().unwrap_or(0).saturating_add(1);
+    let session = lines
+        .iter()
+        .filter_map(|&(_, n)| n)
+        .max()
+        .unwrap_or(0)
+        .saturating_add(1);
     // Each key's last session and its last line.
     let mut last: HashMap<&str, (u32, usize)> = HashMap::new();
     for (at, &(key, n)) in lines.iter().enumerate() {
@@ -560,7 +658,12 @@ fn drawn_list(text: &str, cap: usize, age: u32) -> (Vec<(String, u32)>, u32) {
         .collect();
     kept.sort_unstable_by(|a, b| b.1.cmp(&a.1).then(b.2.cmp(&a.2)));
     kept.truncate(cap);
-    (kept.into_iter().map(|(key, n, _)| (key.to_owned(), n)).collect(), session)
+    (
+        kept.into_iter()
+            .map(|(key, n, _)| (key.to_owned(), n))
+            .collect(),
+        session,
+    )
 }
 
 /// One creation read back from the file.
@@ -577,16 +680,25 @@ impl Listed {
         let mut graphics = Box::new(GraphicsState::default());
         for (kind, data) in self.state.as_ref()? {
             if *kind == INPUT_LAYOUT {
-                let Some((names, elements)) = input_layout(data) else { continue };
-                let layout =
-                    D3D12_INPUT_LAYOUT_DESC { pInputElementDescs: elements.as_ptr(), NumElements: elements.len() as u32 };
+                let Some((names, elements)) = input_layout(data) else {
+                    continue;
+                };
+                let layout = D3D12_INPUT_LAYOUT_DESC {
+                    pInputElementDescs: elements.as_ptr(),
+                    NumElements: elements.len() as u32,
+                };
                 let mut subobject = [0u64; 3];
                 subobject[0] = u64::from(*kind);
                 // SAFETY: the layout fits at +8 of the 24 bytes; the state
                 // copies the elements and their names (`names` and
                 // `elements` live until after the call).
                 unsafe {
-                    subobject.as_mut_ptr().cast::<u8>().add(8).cast::<D3D12_INPUT_LAYOUT_DESC>().write_unaligned(layout);
+                    subobject
+                        .as_mut_ptr()
+                        .cast::<u8>()
+                        .add(8)
+                        .cast::<D3D12_INPUT_LAYOUT_DESC>()
+                        .write_unaligned(layout);
                     graphics.read(*kind, subobject.as_ptr().cast());
                 }
                 drop(names);
@@ -607,7 +719,12 @@ impl Listed {
 
     /// The key the title pipeline has across runs (`make::key_of`).
     pub(crate) fn key(&self) -> String {
-        super::make::key_of(self.shaders.iter().map(|(stage, hash)| (*stage, hash.as_str())), self.graphics().as_deref())
+        super::make::key_of(
+            self.shaders
+                .iter()
+                .map(|(stage, hash)| (*stage, hash.as_str())),
+            self.graphics().as_deref(),
+        )
     }
 }
 
@@ -620,7 +737,14 @@ fn input_layout(data: &[u8]) -> Option<(Vec<CString>, Vec<D3D12_INPUT_ELEMENT_DE
     for _ in 0..count {
         let len = at.u32()? as usize;
         names.push(CString::new(at.bytes(len)?).ok()?);
-        fields.push([at.u32()?, at.u32()?, at.u32()?, at.u32()?, at.u32()?, at.u32()?]);
+        fields.push([
+            at.u32()?,
+            at.u32()?,
+            at.u32()?,
+            at.u32()?,
+            at.u32()?,
+            at.u32()?,
+        ]);
     }
     let elements = names
         .iter()
@@ -652,11 +776,15 @@ impl<'a> Reader<'a> {
     }
 
     fn u32(&mut self) -> Option<u32> {
-        self.bytes(4).and_then(|b| b.try_into().ok()).map(u32::from_le_bytes)
+        self.bytes(4)
+            .and_then(|b| b.try_into().ok())
+            .map(u32::from_le_bytes)
     }
 
     fn u64(&mut self) -> Option<u64> {
-        self.bytes(8).and_then(|b| b.try_into().ok()).map(u64::from_le_bytes)
+        self.bytes(8)
+            .and_then(|b| b.try_into().ok())
+            .map(u64::from_le_bytes)
     }
 }
 
@@ -692,9 +820,11 @@ fn parse(bytes: &[u8]) -> (Vec<Listed>, u64) {
     }
     let mut at = Reader(&bytes[TAG.len()..]);
     let mut whole = TAG.len();
-    while let Some(record) = at.u32().and_then(|len| Some((len, at.bytes(len as usize)?))).and_then(|(len, body)| {
-        listed(body).map(|l| (len, l))
-    }) {
+    while let Some(record) = at
+        .u32()
+        .and_then(|len| Some((len, at.bytes(len as usize)?)))
+        .and_then(|(len, body)| listed(body).map(|l| (len, l)))
+    {
         whole += 4 + record.0 as usize;
         records.push(record.1);
     }
@@ -704,7 +834,9 @@ fn parse(bytes: &[u8]) -> (Vec<Listed>, u64) {
 /// Every creation the file holds; empty with no cache
 /// folder or no file.
 pub(crate) fn list() -> Vec<Listed> {
-    let Some(dir) = super::blobs::dir() else { return Vec::new() };
+    let Some(dir) = super::blobs::dir() else {
+        return Vec::new();
+    };
     parse(&std::fs::read(dir.join(FILE)).unwrap_or_default()).0
 }
 
@@ -725,7 +857,11 @@ mod tests {
         assert_eq!(kept.len(), 3);
         assert!(kept.iter().all(|&(_, n)| n == 1));
         // Mixed: unnumbered lines count as the session after the highest.
-        let (kept, session) = drawn_list("aaa 3\nbbb\nccc 2 \n  ddd   1\neee x\n", DRAWN_CAP, DRAWN_AGE);
+        let (kept, session) = drawn_list(
+            "aaa 3\nbbb\nccc 2 \n  ddd   1\neee x\n",
+            DRAWN_CAP,
+            DRAWN_AGE,
+        );
         assert_eq!(session, 4);
         let get = |k: &str| kept.iter().find(|(key, _)| key == k).map(|&(_, n)| n);
         assert_eq!(get("aaa"), Some(3));
@@ -768,7 +904,11 @@ mod tests {
         assert_eq!(session, 3);
         assert_eq!(kept.len(), 15);
         // All of session 2, then session 1's later lines.
-        assert!(kept[..10].iter().all(|(key, n)| key.starts_with("s2-") && *n == 2));
+        assert!(
+            kept[..10]
+                .iter()
+                .all(|(key, n)| key.starts_with("s2-") && *n == 2)
+        );
         assert_eq!(keys(&kept[10..]), ["s1-9", "s1-8", "s1-7", "s1-6", "s1-5"]);
         // The real cap, and a list written back reads the same.
         let mut many = String::new();
@@ -813,7 +953,12 @@ mod tests {
         let live = super::super::shader("pixel", data);
         let mut stored = ListedShaders::new(&file);
         assert!(stored.resolve("pixel", "not in the file").is_none());
-        for _ in 0..2 { assert!(Arc::ptr_eq(&live, &stored.resolve("pixel", &live.hash).unwrap())); }
+        for _ in 0..2 {
+            assert!(Arc::ptr_eq(
+                &live,
+                &stored.resolve("pixel", &live.hash).unwrap()
+            ));
+        }
     }
 
     /// Every listed pixel program with a kill whose killed lanes go on with their quad, in
@@ -824,18 +969,32 @@ mod tests {
     #[test]
     #[ignore = "offline: LARP_LIST_BENCH_DIR is a private, populated pipeline cache"]
     fn listed_pixel_programs_translate_without_live_quads() {
-        use larp_shader::emit::{live_quad_kills, live_quads_lowered, translate, translate_leaving_at_kills};
-        let Some(dir) = std::env::var_os("LARP_LIST_BENCH_DIR").map(std::path::PathBuf::from) else { return };
+        use larp_shader::emit::{
+            live_quad_kills, live_quads_lowered, translate, translate_leaving_at_kills,
+        };
+        let Some(dir) = std::env::var_os("LARP_LIST_BENCH_DIR").map(std::path::PathBuf::from)
+        else {
+            return;
+        };
         let bytes = std::fs::read(dir.join(SHADERS_FILE)).unwrap();
         let stored = ListedShaders::new(&bytes);
-        let [mut programs, mut kills, mut asked, mut went_on, mut changed, mut failed] = [0usize; 6];
+        let [
+            mut programs,
+            mut kills,
+            mut asked,
+            mut went_on,
+            mut changed,
+            mut failed,
+        ] = [0usize; 6];
         let mut named = Vec::new();
         for (short, (_, container, _)) in &stored.0 {
             let n = live_quad_kills(container);
             if n == 0 {
                 continue;
             }
-            let Ok(live) = translate(container) else { continue };
+            let Ok(live) = translate(container) else {
+                continue;
+            };
             let [quads, all] = live_quads_lowered();
             // (One that fell back by itself is in the other form already.)
             if quads + all == 0 {
@@ -847,15 +1006,25 @@ mod tests {
             went_on += all as usize;
             match translate_leaving_at_kills(container) {
                 Ok(left) => {
-                    assert_eq!(live_quads_lowered(), [0, 0], "{short}: a kill still asks its quad");
+                    assert_eq!(
+                        live_quads_lowered(),
+                        [0, 0],
+                        "{short}: a kill still asks its quad"
+                    );
                     changed += usize::from(left.dxil != live.dxil);
                     if ["c10e7d95d8266d2a", "43fc2af1f70920f1"].contains(&short.as_str()) {
-                        named.push(format!("{short}: {quads} kills ask their quad, {} -> {} bytes", live.dxil.len(), left.dxil.len()));
+                        named.push(format!(
+                            "{short}: {quads} kills ask their quad, {} -> {} bytes",
+                            live.dxil.len(),
+                            left.dxil.len()
+                        ));
                     }
                 }
                 Err(e) => {
                     failed += 1;
-                    println!("{short}: does not translate with its killed lanes leaving at the kill: {e}");
+                    println!(
+                        "{short}: does not translate with its killed lanes leaving at the kill: {e}"
+                    );
                 }
             }
         }
@@ -867,7 +1036,10 @@ mod tests {
         for line in &named {
             println!("{line}");
         }
-        assert!(programs > 0, "the list has no pixel program in the live-quads form");
+        assert!(
+            programs > 0,
+            "the list has no pixel program in the live-quads form"
+        );
         assert_eq!(failed, 0);
         assert_eq!(changed, programs, "a program is the same in both forms");
     }
@@ -880,22 +1052,35 @@ mod tests {
     #[ignore = "offline: LARP_LIST_BENCH_DIR is a private, populated pipeline cache"]
     fn dump_translations_for_an_amd_host() {
         use larp_shader::emit::{set_host_amd, set_host_max_wave, set_host_rdna2, translate};
-        let (Some(dir), Some(out)) = (std::env::var_os("LARP_LIST_BENCH_DIR"), std::env::var_os("LARP_DUMP_OUT")) else { return };
+        let (Some(dir), Some(out)) = (
+            std::env::var_os("LARP_LIST_BENCH_DIR"),
+            std::env::var_os("LARP_DUMP_OUT"),
+        ) else {
+            return;
+        };
         let (dir, out) = (std::path::PathBuf::from(dir), std::path::PathBuf::from(out));
         std::fs::create_dir_all(&out).unwrap();
         set_host_amd(true);
         set_host_rdna2(false);
         // LARP_DUMP_WAVE=32 translates as with `wave_lanes = 32` (the RX 9000 workaround).
-        let wave = std::env::var("LARP_DUMP_WAVE").ok().and_then(|w| w.trim().parse::<u32>().ok()).unwrap_or(64);
+        let wave = std::env::var("LARP_DUMP_WAVE")
+            .ok()
+            .and_then(|w| w.trim().parse::<u32>().ok())
+            .unwrap_or(64);
         set_host_max_wave(wave);
-        let wanted = std::env::var("LARP_DUMP_PROGRAMS").unwrap_or_default().to_ascii_lowercase();
+        let wanted = std::env::var("LARP_DUMP_PROGRAMS")
+            .unwrap_or_default()
+            .to_ascii_lowercase();
         let bytes = std::fs::read(dir.join(SHADERS_FILE)).unwrap();
         let stored = ListedShaders::new(&bytes);
         let (mut written, mut failed) = (0usize, 0usize);
         for (short, (_, container, _)) in &stored.0 {
             // `all`: every program of the cache; `all-compute`: its compute programs.
             let all_compute = wanted == "all-compute";
-            if wanted != "all" && !all_compute && !wanted.split(',').any(|w| w.trim() == short.as_str()) {
+            if wanted != "all"
+                && !all_compute
+                && !wanted.split(',').any(|w| w.trim() == short.as_str())
+            {
                 continue;
             }
             match translate(container) {
@@ -913,7 +1098,10 @@ mod tests {
                 }
             }
         }
-        println!("written {written}, not translated {failed}, programs in the cache {}", stored.0.len());
+        println!(
+            "written {written}, not translated {failed}, programs in the cache {}",
+            stored.0.len()
+        );
     }
 
     /// Which of the pixel programs named in device-removed reports are in the live-quads form,
@@ -921,11 +1109,21 @@ mod tests {
     #[test]
     #[ignore = "offline: LARP_LIST_BENCH_DIR is a private, populated pipeline cache"]
     fn crash_programs_in_the_live_quads_form() {
-        use larp_shader::emit::{live_quad_kills, live_quads_lowered, translate, translate_leaving_at_kills};
-        let Some(dir) = std::env::var_os("LARP_LIST_BENCH_DIR").map(std::path::PathBuf::from) else { return };
+        use larp_shader::emit::{
+            live_quad_kills, live_quads_lowered, translate, translate_leaving_at_kills,
+        };
+        let Some(dir) = std::env::var_os("LARP_LIST_BENCH_DIR").map(std::path::PathBuf::from)
+        else {
+            return;
+        };
         let bytes = std::fs::read(dir.join(SHADERS_FILE)).unwrap();
         let stored = ListedShaders::new(&bytes);
-        let named = ["c10e7d95d8266d2a", "43fc2af1f70920f1", "a686a374bbf863c1", "59b1ba494f18c894"];
+        let named = [
+            "c10e7d95d8266d2a",
+            "43fc2af1f70920f1",
+            "a686a374bbf863c1",
+            "59b1ba494f18c894",
+        ];
         let [mut form, mut bytes_live, mut bytes_left] = [0usize; 3];
         for (short, (_, container, _)) in &stored.0 {
             let watched = named.contains(&short.as_str());
@@ -936,7 +1134,9 @@ mod tests {
                 }
                 continue;
             }
-            let Ok(live) = translate(container) else { continue };
+            let Ok(live) = translate(container) else {
+                continue;
+            };
             let [quads, all] = live_quads_lowered();
             if quads + all == 0 {
                 if watched {
@@ -945,7 +1145,9 @@ mod tests {
                 continue;
             }
             form += 1;
-            let Ok(left) = translate_leaving_at_kills(container) else { continue };
+            let Ok(left) = translate_leaving_at_kills(container) else {
+                continue;
+            };
             bytes_live += live.dxil.len();
             bytes_left += left.dxil.len();
             if watched {
@@ -961,14 +1163,19 @@ mod tests {
                 println!("{short}: not in this cache");
             }
         }
-        println!("pixel programs in the live-quads form: {form}; dxil {bytes_live} -> {bytes_left} bytes in all");
+        println!(
+            "pixel programs in the live-quads form: {form}; dxil {bytes_live} -> {bytes_left} bytes in all"
+        );
     }
 
     #[test]
     #[ignore = "offline timing: LARP_LIST_BENCH_DIR is a private, populated pipeline cache"]
     fn compare_listed_shader_resolution() {
         use std::time::Instant;
-        let Some(dir) = std::env::var_os("LARP_LIST_BENCH_DIR").map(std::path::PathBuf::from) else { return };
+        let Some(dir) = std::env::var_os("LARP_LIST_BENCH_DIR").map(std::path::PathBuf::from)
+        else {
+            return;
+        };
         let recipes = parse(&std::fs::read(dir.join(FILE)).unwrap()).0;
         let bytes = std::fs::read(dir.join(SHADERS_FILE)).unwrap();
         let mut expected = None;
@@ -979,8 +1186,11 @@ mod tests {
             let mut fingerprint = blake3::Hasher::new();
             for r in &recipes {
                 for (stage, short) in &r.shaders {
-                    let s = if fast { stored.resolve(stage, short).unwrap() }
-                        else { super::super::shader(stage, stored.0.get(short).unwrap().1) };
+                    let s = if fast {
+                        stored.resolve(stage, short).unwrap()
+                    } else {
+                        super::super::shader(stage, stored.0.get(short).unwrap().1)
+                    };
                     fingerprint.update(s.stage.as_bytes());
                     fingerprint.update(s.hash.as_bytes());
                     used += 1;
@@ -988,7 +1198,12 @@ mod tests {
             }
             let digest = fingerprint.finalize();
             assert_eq!(expected.get_or_insert(digest), &digest);
-            println!("listed resolver cached={fast} records={} references={used} containers={} ms={:.2}", recipes.len(), stored.0.len(), began.elapsed().as_secs_f64() * 1000.0);
+            println!(
+                "listed resolver cached={fast} records={} references={used} containers={} ms={:.2}",
+                recipes.len(),
+                stored.0.len(),
+                began.elapsed().as_secs_f64() * 1000.0
+            );
         }
     }
 }

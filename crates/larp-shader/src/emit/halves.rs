@@ -145,8 +145,8 @@ impl<'a> Lower<'a> {
                 .blocks
                 .get(d.site.0)
                 .and_then(|b| b.insts.get(d.site.1));
-            let half =
-                matches!(d.source, Source::Loaded { .. }) && inst.is_some_and(|i| self.moves_halves(i));
+            let half = matches!(d.source, Source::Loaded { .. })
+                && inst.is_some_and(|i| self.moves_halves(i));
             for leaf in d.source.leaves() {
                 let Source::Loaded { load, .. } = leaf else {
                     continue;

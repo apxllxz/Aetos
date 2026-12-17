@@ -25,7 +25,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use larp_game::hooks::{PRESENCE_ACTIVITY, PRESENCE_CHAPTER, PRESENCE_CHARACTER, PRESENCE_GAME_TYPE, PRESENCE_REGION};
+use larp_game::hooks::{
+    PRESENCE_ACTIVITY, PRESENCE_CHAPTER, PRESENCE_CHARACTER, PRESENCE_GAME_TYPE, PRESENCE_REGION,
+};
 pub use payload::Line;
 
 /// The Discord application this layer shows as.
@@ -46,8 +48,13 @@ static START: OnceLock<i64> = OnceLock::new();
 /// The game's fields, by number: bit 32 set when reported, the hash below.
 static FIELDS: [AtomicU64; 5] = [const { AtomicU64::new(0) }; 5];
 /// The names of the fields as last resolved, for the menu's status.
-static SHOWN: Mutex<payload::Info> =
-    Mutex::new(payload::Info { district: None, mission: None, chapter: None, character: None, status: None });
+static SHOWN: Mutex<payload::Info> = Mutex::new(payload::Info {
+    district: None,
+    mission: None,
+    chapter: None,
+    character: None,
+    status: None,
+});
 /// The game's status as last seen (`payload::status`), for the menu.
 static GAME_STATUS: Mutex<Option<String>> = Mutex::new(None);
 
@@ -71,7 +78,13 @@ pub fn set_enabled(on: bool) {
 
 /// What the first line (`second` false) or the second shows.
 pub fn set_line(second: bool, line: Line) {
-    change(|c| if second { c.state = line } else { c.details = line });
+    change(|c| {
+        if second {
+            c.state = line
+        } else {
+            c.details = line
+        }
+    });
 }
 
 pub fn set_timer(on: bool) {
@@ -90,7 +103,11 @@ pub fn set_status_shown(on: bool) {
 
 /// The game's status as the layer sees it, a line for the menu.
 pub fn game_status() -> String {
-    match GAME_STATUS.lock().unwrap_or_else(|e| e.into_inner()).as_deref() {
+    match GAME_STATUS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_deref()
+    {
         Some(s) => format!("Now: {s}"),
         None => "Now: playing (nothing shown)".to_owned(),
     }
@@ -110,7 +127,9 @@ fn seen() -> payload::Seen {
 
 /// Whether the window in front is one of this process's.
 fn in_front() -> bool {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetForegroundWindow, GetWindowThreadProcessId,
+    };
     // SAFETY: plain queries; a null window gives process 0.
     unsafe {
         let window = GetForegroundWindow();
@@ -198,13 +217,23 @@ fn set_status(text: String) {
 /// How the presence stands, a line for the menu.
 pub fn status() -> String {
     let s = STATUS.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    if s.is_empty() { "Discord: not started".to_owned() } else { s }
+    if s.is_empty() {
+        "Discord: not started".to_owned()
+    } else {
+        s
+    }
 }
 
 /// What a line shows now, a line for the menu.
 pub fn line_status(second: bool) -> String {
-    let Some(c) = config().clone() else { return String::new() };
-    let (line, custom) = if second { (c.state, c.state_text) } else { (c.details, c.details_text) };
+    let Some(c) = config().clone() else {
+        return String::new();
+    };
+    let (line, custom) = if second {
+        (c.state, c.state_text)
+    } else {
+        (c.details, c.details_text)
+    };
     let info = SHOWN.lock().unwrap_or_else(|e| e.into_inner()).clone();
     match payload::line_text(line, &custom, &info) {
         Some(t) => format!("Shows now: {t}"),
@@ -214,13 +243,18 @@ pub fn line_status(second: bool) -> String {
                 "Empty: set discord_{}_text in settings.ini.",
                 if second { "state" } else { "details" }
             ),
-            l => format!("Nothing yet: no {} name known (discord-names.ini).", l.name()),
+            l => format!(
+                "Nothing yet: no {} name known (discord-names.ini).",
+                l.name()
+            ),
         },
     }
 }
 
 fn now_unix() -> i64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64)
 }
 
 /// Starts the presence's thread, once: `settings` is the settings file,
@@ -233,7 +267,9 @@ pub fn start(settings: PathBuf) {
     }
     let names = settings.with_file_name("discord-names.ini");
     learn::file(settings.with_file_name("discord-ui.log"));
-    let spawned = std::thread::Builder::new().name("larp discord".into()).spawn(move || run(settings, names));
+    let spawned = std::thread::Builder::new()
+        .name("larp discord".into())
+        .spawn(move || run(settings, names));
     if let Err(e) = spawned {
         tracing::warn!("discord: thread not started ({e}); no presence");
     }
@@ -292,7 +328,13 @@ fn resolve(w: &mut Worker) {
         println!("discord        the game's presence handler ran: the game reports its presence");
     }
     let mut info = payload::Info::default();
-    for field in [PRESENCE_GAME_TYPE, PRESENCE_ACTIVITY, PRESENCE_REGION, PRESENCE_CHARACTER, PRESENCE_CHAPTER] {
+    for field in [
+        PRESENCE_GAME_TYPE,
+        PRESENCE_ACTIVITY,
+        PRESENCE_REGION,
+        PRESENCE_CHARACTER,
+        PRESENCE_CHAPTER,
+    ] {
         let v = FIELDS[field as usize].load(Ordering::Acquire);
         if v >> 32 == 0 {
             continue;
@@ -362,7 +404,10 @@ impl Worker {
             }
             match ipc::Conn::connect(CLIENT_ID) {
                 Ok(conn) => {
-                    println!("discord        connected to the Discord app (pipe discord-ipc-{})", conn.index);
+                    println!(
+                        "discord        connected to the Discord app (pipe discord-ipc-{})",
+                        conn.index
+                    );
                     set_status(format!("Discord: connected (pipe {})", conn.index));
                     self.failure.clear();
                     self.conn = Some(conn);
@@ -372,11 +417,17 @@ impl Worker {
                     self.next_try = Instant::now() + RETRY;
                     let text = e.to_string();
                     if text != self.failure {
-                        println!("discord        not connected: {text}; trying again every {} s", RETRY.as_secs());
+                        println!(
+                            "discord        not connected: {text}; trying again every {} s",
+                            RETRY.as_secs()
+                        );
                         self.failure = text;
                     }
                     set_status(if e.kind() == std::io::ErrorKind::NotFound {
-                        format!("Discord is not running; trying again every {} s", RETRY.as_secs())
+                        format!(
+                            "Discord is not running; trying again every {} s",
+                            RETRY.as_secs()
+                        )
                     } else {
                         format!("Discord: not connected ({e})")
                     });
@@ -394,7 +445,10 @@ impl Worker {
                 if let Some(a) = &want {
                     println!("discord        presence: {a}");
                 }
-                set_status(format!("Discord: connected (pipe {}), presence shown", conn.index));
+                set_status(format!(
+                    "Discord: connected (pipe {}), presence shown",
+                    conn.index
+                ));
                 self.sent = Some(want);
             }
             Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
@@ -435,9 +489,24 @@ mod tests {
 
     #[test]
     fn the_field_block_gives_the_five_fields_set() {
-        let b = block(&[(PRESENCE_REGION, 0xDEAD_BEEF), (PRESENCE_CHAPTER, 7), (9, 1), (PRESENCE_ACTIVITY, 5)], 0b1011);
+        let b = block(
+            &[
+                (PRESENCE_REGION, 0xDEAD_BEEF),
+                (PRESENCE_CHAPTER, 7),
+                (9, 1),
+                (PRESENCE_ACTIVITY, 5),
+            ],
+            0b1011,
+        );
         let got: Vec<_> = fields(&b).collect();
-        assert_eq!(got, [(PRESENCE_REGION, 0xDEAD_BEEF), (PRESENCE_CHAPTER, 7), (PRESENCE_ACTIVITY, 5)]);
+        assert_eq!(
+            got,
+            [
+                (PRESENCE_REGION, 0xDEAD_BEEF),
+                (PRESENCE_CHAPTER, 7),
+                (PRESENCE_ACTIVITY, 5)
+            ]
+        );
         // A field whose bit is clear is unset.
         let b = block(&[(PRESENCE_REGION, 1)], 0);
         assert_eq!(fields(&b).count(), 0);

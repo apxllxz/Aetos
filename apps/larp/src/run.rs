@@ -14,9 +14,9 @@ pub fn run(
     card_budget: Option<u64>,
     title_args: &[String],
 ) -> Result<()> {
-    use std::sync::Arc;
     use larp_hle::{HleResolver, HostPolicy};
     use larp_loader::{BindReport, UnimplementedPolicy, WithTitleDlls};
+    use std::sync::Arc;
 
     // A title that relaunched itself: the old process must be gone first.
     larp_hle::modules::lifecycle::wait_for_previous();
@@ -39,7 +39,8 @@ pub fn run(
     let image = larp_loader::load(&prepared, &images)?;
     // The title's watchdog is fed while a draw or dispatch waits for its
     // pipeline (`larp_gpu::pipeline`, "wait for every pipeline").
-    if let Some(heartbeat) = larp_loader::watchdog_heartbeat(image.base(), &prepared.original_hash) {
+    if let Some(heartbeat) = larp_loader::watchdog_heartbeat(image.base(), &prepared.original_hash)
+    {
         larp_hle::modules::d3d12x::feed_watchdog_at(heartbeat);
     }
     quiet_title_watchdog(image.base(), &prepared.original_hash);
@@ -132,7 +133,9 @@ pub fn run(
     larp_hle::settings::load(larp_hle::runtime::title().settings_file());
     {
         let prompts_env = std::env::var("LARP_PROMPTS").ok();
-        let env_lc = prompts_env.as_deref().map(|s| s.trim().to_ascii_lowercase());
+        let env_lc = prompts_env
+            .as_deref()
+            .map(|s| s.trim().to_ascii_lowercase());
         if let Some(keys) = larp_hle::modules::gameinput::mnk::prompt_keys() {
             larp_game::prompts::use_bound_keys(keys);
         }
@@ -141,8 +144,12 @@ pub fn run(
         );
         let style = match env_lc.as_deref() {
             Some("xbox") => None,
-            Some("playstation" | "ps" | "dualsense") => Some(larp_game::prompts::Style::PlayStation),
-            Some("keys" | "keycaps" | "keyboard" | "kb") => Some(larp_game::prompts::Style::KeyCaps),
+            Some("playstation" | "ps" | "dualsense") => {
+                Some(larp_game::prompts::Style::PlayStation)
+            }
+            Some("keys" | "keycaps" | "keyboard" | "kb") => {
+                Some(larp_game::prompts::Style::KeyCaps)
+            }
             _ if larp_hle::modules::gameinput::playstation_pad_present() => {
                 Some(larp_game::prompts::Style::PlayStation)
             }
@@ -198,7 +205,8 @@ pub fn run(
     crate::hooks::capacities(&hash, image.base());
     crate::hooks::range_allocator(&hash, image.base());
     crate::pieces::install(&hash, image.base()).map_err(anyhow::Error::msg)?;
-    crate::hooks::stream_pager(&hash, image.base(), stream_budget.map(|mb| mb << 20)).map_err(anyhow::Error::msg)?;
+    crate::hooks::stream_pager(&hash, image.base(), stream_budget.map(|mb| mb << 20))
+        .map_err(anyhow::Error::msg)?;
     crate::mips::install(&hash, image.base()).map_err(anyhow::Error::msg)?;
     crate::hooks::streamed_final(&hash, image.base());
     crate::hooks::render_phases(&hash, image.base());
@@ -237,7 +245,8 @@ pub fn run(
         late.load(file, show).map_err(|e| format!("{e:#}"))
     }));
     // SAFETY: imports are bound; from here on we run title code.
-    let main = unsafe { Arc::new(image).spawn_main(dlls, larp_hle::modules::placement::title_thread)? };
+    let main =
+        unsafe { Arc::new(image).spawn_main(dlls, larp_hle::modules::placement::title_thread)? };
     let code = main
         .join()
         .map_err(|_| anyhow::anyhow!("title main thread panicked"))??;
@@ -258,19 +267,36 @@ fn bvh_builder(image: &larp_loader::LoadedImage, hash: &str) -> Result<()> {
     const PREBUILD: &str = "?GetRaytracingAccelerationStructurePrebuildInfo@XboxBvhBuilder@@";
     let imports = [
         (PREBUILD, bvh::prebuild as *const () as usize),
-        ("?BuildRaytracingAccelerationStructureBatched2X@XboxBvhBuilder@@", bvh::build as *const () as usize),
-        ("?RehydrateRaytracingAccelerationStructureBatched2X@XboxBvhBuilder@@", bvh::rehydrate as *const () as usize),
-        ("?CopyRaytracingAccelerationStructure@XboxBvhBuilder@@", bvh::copy as *const () as usize),
+        (
+            "?BuildRaytracingAccelerationStructureBatched2X@XboxBvhBuilder@@",
+            bvh::build as *const () as usize,
+        ),
+        (
+            "?RehydrateRaytracingAccelerationStructureBatched2X@XboxBvhBuilder@@",
+            bvh::rehydrate as *const () as usize,
+        ),
+        (
+            "?CopyRaytracingAccelerationStructure@XboxBvhBuilder@@",
+            bvh::copy as *const () as usize,
+        ),
     ];
     // All four first: one missing, or bound to nothing (the prebuild's is called without host
     // ray tracing), leaves every slot as it was.
-    let bound = |symbol: &str| image.bound_import(DLL, symbol).is_some_and(|(_, at)| at != 0);
+    let bound = |symbol: &str| {
+        image
+            .bound_import(DLL, symbol)
+            .is_some_and(|(_, at)| at != 0)
+    };
     if let Some((missing, _)) = imports.iter().find(|(symbol, _)| !bound(symbol)) {
-        tracing::warn!("hook: none for the ray-tracing structure builder: no bound import {missing}");
+        tracing::warn!(
+            "hook: none for the ray-tracing structure builder: no bound import {missing}"
+        );
         return Ok(());
     }
     if !crate::hooks::bvh_memory(hash, image.base()) {
-        tracing::warn!("hook: none for the ray-tracing structure builder: its structure memory's functions are not detoured");
+        tracing::warn!(
+            "hook: none for the ray-tracing structure builder: its structure memory's functions are not detoured"
+        );
         return Ok(());
     }
     let mut console_prebuild = 0;
@@ -306,18 +332,30 @@ fn dlss(hash: &str, image: &larp_loader::LoadedImage) -> Result<()> {
         return Ok(());
     };
     let imports = [
-        ("ffxCreateContext", dlss::create_context as *const () as usize),
-        ("ffxDestroyContext", dlss::destroy_context as *const () as usize),
+        (
+            "ffxCreateContext",
+            dlss::create_context as *const () as usize,
+        ),
+        (
+            "ffxDestroyContext",
+            dlss::destroy_context as *const () as usize,
+        ),
         ("ffxDispatch", dlss::dispatch as *const () as usize),
         ("ffxQuery", dlss::query as *const () as usize),
     ];
-    if let Some((missing, _)) = imports.iter().find(|(symbol, _)| image.bound_import(DLL, symbol).is_none()) {
+    if let Some((missing, _)) = imports
+        .iter()
+        .find(|(symbol, _)| image.bound_import(DLL, symbol).is_none())
+    {
         not_used(&format!("no import {missing}"));
         return Ok(());
     }
     // Each upscaler readied by itself: one missing leaves the other.
     let mut ready = false;
-    for (upscaler, name, prepared) in [(dlss::DLSS, "DLSS", dlss::prepare()), (dlss::FSR, "FSR", larp_hle::fsr::prepare())] {
+    for (upscaler, name, prepared) in [
+        (dlss::DLSS, "DLSS", dlss::prepare()),
+        (dlss::FSR, "FSR", larp_hle::fsr::prepare()),
+    ] {
         match prepared {
             Ok(line) => {
                 println!("dlss           {name}: {line}");
@@ -396,12 +434,8 @@ impl LateDlls {
             let new = {
                 let mut mapped = self.mapped.lock().unwrap_or_else(|e| e.into_inner());
                 let wanted = |dll: &str| title_dll(&self.host, dll) && image_named(dll).is_none();
-                let new = larp_loader::load_title_dll(
-                    file,
-                    &self.title_dir,
-                    &self.cache_dir,
-                    &wanted,
-                )?;
+                let new =
+                    larp_loader::load_title_dll(file, &self.title_dir, &self.cache_dir, &wanted)?;
                 let hle = larp_hle::HleResolver::new(self.host.clone());
                 let old = larp_loader::WithTitleDlls {
                     inner: &hle,
@@ -498,17 +532,23 @@ fn quiet_title_watchdog(base: usize, hash: &blake3::Hash) {
         return;
     }
     let Some(flag) = larp_loader::watchdog_quit_flag(base, hash) else {
-        eprintln!("LARP_TITLE_WATCHDOG=0: the title's watchdog is not where it is in 1.0.2.1; left alone");
+        eprintln!(
+            "LARP_TITLE_WATCHDOG=0: the title's watchdog is not where it is in 1.0.2.1; left alone"
+        );
         return;
     };
     eprintln!("LARP_TITLE_WATCHDOG=0: the title's 30 s watchdog is told to quit");
-    let started = std::thread::Builder::new().name("larp-watchdog-off".to_owned()).spawn(move || loop {
-        // SAFETY: a byte of the image's writable data (the flag the
-        // watchdog reads), found by `watchdog_quit_flag`.
-        let byte = unsafe { &*(flag as *const std::sync::atomic::AtomicU8) };
-        byte.fetch_or(1, std::sync::atomic::Ordering::SeqCst);
-        std::thread::sleep(std::time::Duration::from_millis(500));
-    });
+    let started = std::thread::Builder::new()
+        .name("larp-watchdog-off".to_owned())
+        .spawn(move || {
+            loop {
+                // SAFETY: a byte of the image's writable data (the flag the
+                // watchdog reads), found by `watchdog_quit_flag`.
+                let byte = unsafe { &*(flag as *const std::sync::atomic::AtomicU8) };
+                byte.fetch_or(1, std::sync::atomic::Ordering::SeqCst);
+                std::thread::sleep(std::time::Duration::from_millis(500));
+            }
+        });
     if let Err(error) = started {
         eprintln!("LARP_TITLE_WATCHDOG=0: the title's watchdog could not be told to quit: {error}");
     }

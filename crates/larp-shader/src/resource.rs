@@ -101,7 +101,9 @@ impl Source {
     pub fn leaves(&self) -> Vec<&Source> {
         fn collect<'a>(source: &'a Source, leaves: &mut Vec<&'a Source>) {
             match source {
-                Source::Phi { args, .. } | Source::Select { args, .. } | Source::Lanes { args, .. } => {
+                Source::Phi { args, .. }
+                | Source::Select { args, .. }
+                | Source::Lanes { args, .. } => {
                     for arg in args {
                         collect(arg, leaves);
                     }
@@ -353,12 +355,12 @@ pub fn track(
     for (block, (accesses, mut reads)) in first_lane_at {
         reads.sort_unstable();
         reads.dedup();
-        let proof = t
-            .waterfall(block, &accesses, &reads)
-            .map_err(|what| ShaderError::Unsupported {
-                offset: t.inst((block, accesses[0])).machine.offset,
-                what,
-            })?;
+        let proof =
+            t.waterfall(block, &accesses, &reads)
+                .map_err(|what| ShaderError::Unsupported {
+                    offset: t.inst((block, accesses[0])).machine.offset,
+                    what,
+                })?;
         out.waterfall.compares.extend(proof.compares);
         out.waterfall.reads.extend(proof.reads);
     }
@@ -761,9 +763,10 @@ impl<'a> Tracer<'a> {
     /// [`Self::code_high`], at most `depth` additions deep.
     fn code_high_in(&self, t: Term, depth: u32) -> bool {
         let Term::Value(x) = t else { return false };
-        if self.def(x).is_some_and(|i| {
-            i.name() == "s_getpc_b64" && i.writes.get(1).is_some_and(|w| w.1 == x)
-        }) {
+        if self
+            .def(x)
+            .is_some_and(|i| i.name() == "s_getpc_b64" && i.writes.get(1).is_some_and(|w| w.1 == x))
+        {
             return true;
         }
         depth > 0
@@ -972,7 +975,11 @@ impl<'a> Tracer<'a> {
             // A join of paths into tables in the code is the byte in the code
             // already: each path's `s_getpc_b64` counts as its own offset.
             let joined = s.dynamic.is_some_and(|d| self.code_join(d).is_some());
-            let first = if joined { 0 } else { pc.machine.offset as u32 + 4 };
+            let first = if joined {
+                0
+            } else {
+                pc.machine.offset as u32 + 4
+            };
             return Ok(Address {
                 param: CODE,
                 offset: first.wrapping_add(s.offset).wrapping_add(extra.offset),
@@ -1140,7 +1147,10 @@ impl<'a> Tracer<'a> {
         let (at, i) = site;
         let mut known = Vec::from_iter(self.lanes.map(|l| (l.reach[at], true)));
         // and of those only the lanes in EXEC there ([`Self::phi`]).
-        self.exec.set(self.lanes.and_then(|l| l.guards.get(at)?.get(i).copied().flatten()));
+        self.exec.set(
+            self.lanes
+                .and_then(|l| l.guards.get(at)?.get(i).copied().flatten()),
+        );
         let source = self.classify(&words, &mut Vec::new(), &mut known);
         self.exec.set(None);
         source
@@ -2071,7 +2081,8 @@ impl<'a> Tracer<'a> {
                 } else {
                     continue;
                 };
-                let Some(matched) = mask(inst.write(Reg::S(code)), inst.write(Reg::S(code + 1))) else {
+                let Some(matched) = mask(inst.write(Reg::S(code)), inst.write(Reg::S(code + 1)))
+                else {
                     continue;
                 };
                 if meet(&[reach, (selected, true), (matched, false)]) {

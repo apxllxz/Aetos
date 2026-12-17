@@ -54,7 +54,11 @@ pub enum Band {
     /// Double-height headline row (FPS readout in F9).
     Head,
     /// Thin segmented meter bar (VRAM breakdown in F9).
-    Meter { parts: Vec<(u16, [u8; 3])>, mark: Option<u16>, thick: u8 },
+    Meter {
+        parts: Vec<(u16, [u8; 3])>,
+        mark: Option<u16>,
+        thick: u8,
+    },
 }
 
 /// Text at a column of a grid panel.
@@ -180,7 +184,11 @@ pub enum MenuHit {
     Outside,
     Inside,
     Tab(usize),
-    Row { slot: usize, on_control: bool, control_left: bool },
+    Row {
+        slot: usize,
+        on_control: bool,
+        control_left: bool,
+    },
     DropdownItem(usize),
     DropdownOutside,
 }
@@ -245,7 +253,12 @@ struct Slot {
     content: Mutex<Option<(u64, Content)>>,
 }
 
-static SLOTS: [Slot; 3] = [const { Slot { shown: AtomicBool::new(false), content: Mutex::new(None) } }; 3];
+static SLOTS: [Slot; 3] = [const {
+    Slot {
+        shown: AtomicBool::new(false),
+        content: Mutex::new(None),
+    }
+}; 3];
 static SHOWN: AtomicBool = AtomicBool::new(false);
 static CHANGING: Mutex<()> = Mutex::new(());
 static NUMBER: AtomicU64 = AtomicU64::new(0);
@@ -262,7 +275,10 @@ fn put(place: Place, content: Content) {
 fn take_away(place: Place) {
     let _changing = CHANGING.lock().unwrap_or_else(|e| e.into_inner());
     SLOTS[place as usize].shown.store(false, Ordering::Release);
-    SHOWN.store(SLOTS.iter().any(|s| s.shown.load(Ordering::Acquire)), Ordering::Release);
+    SHOWN.store(
+        SLOTS.iter().any(|s| s.shown.load(Ordering::Acquire)),
+        Ordering::Release,
+    );
 }
 
 /// Shows a grid `panel` in the middle from the next present on.
@@ -433,7 +449,16 @@ impl Canvas {
     }
 
     /// Anti-aliased rounded rectangle with optional fill and 1px hairline border.
-    fn rounded_rect(&mut self, x: f32, y: f32, w: f32, h: f32, r: f32, fill: Option<[u8; 4]>, border: Option<[u8; 4]>) {
+    fn rounded_rect(
+        &mut self,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        r: f32,
+        fill: Option<[u8; 4]>,
+        border: Option<[u8; 4]>,
+    ) {
         if w <= 0.5 || h <= 0.5 {
             return;
         }
@@ -456,7 +481,8 @@ impl Canvas {
                     let cov = (0.5 - sd).clamp(0.0, 1.0);
                     if cov > 0.0 {
                         let a = (f32::from(fc[3]) * cov).round() as u8;
-                        self.px[row + px_x as usize] = blend_over(self.px[row + px_x as usize], [fc[0], fc[1], fc[2], a]);
+                        self.px[row + px_x as usize] =
+                            blend_over(self.px[row + px_x as usize], [fc[0], fc[1], fc[2], a]);
                     }
                 }
                 if let Some(bc) = border {
@@ -464,7 +490,8 @@ impl Canvas {
                     let stroke = (1.0 - (sd + 0.5).abs()).clamp(0.0, 1.0);
                     if stroke > 0.0 {
                         let a = (f32::from(bc[3]) * stroke).round() as u8;
-                        self.px[row + px_x as usize] = blend_over(self.px[row + px_x as usize], [bc[0], bc[1], bc[2], a]);
+                        self.px[row + px_x as usize] =
+                            blend_over(self.px[row + px_x as usize], [bc[0], bc[1], bc[2], a]);
                     }
                 }
             }
@@ -493,7 +520,8 @@ impl Canvas {
                 let cov = (0.5 - dist).clamp(0.0, 1.0);
                 if cov > 0.0 {
                     let a = (f32::from(col[3]) * cov).round() as u8;
-                    self.px[row + px_x as usize] = blend_over(self.px[row + px_x as usize], [col[0], col[1], col[2], a]);
+                    self.px[row + px_x as usize] =
+                        blend_over(self.px[row + px_x as usize], [col[0], col[1], col[2], a]);
                 }
             }
         }
@@ -562,11 +590,30 @@ impl Canvas {
     ) {
         let (tw, _) = font::measure_text(text, pixel_height, style, traditional_cjk);
         let x = (right_x - tw as i32).max(min_x);
-        self.draw_text(text, x, y, right_x.max(0) as u32, pixel_height, style, colour, alpha_mul, traditional_cjk);
+        self.draw_text(
+            text,
+            x,
+            y,
+            right_x.max(0) as u32,
+            pixel_height,
+            style,
+            colour,
+            alpha_mul,
+            traditional_cjk,
+        );
     }
 
     /// Bilinearly draws a straight-alpha RGBA bitmap onto the canvas at `(dx, dy, dw, dh)`.
-    fn draw_rgba_scaled(&mut self, src: &[u8], sw: u32, sh: u32, dx: f32, dy: f32, dw: f32, dh: f32) {
+    fn draw_rgba_scaled(
+        &mut self,
+        src: &[u8],
+        sw: u32,
+        sh: u32,
+        dx: f32,
+        dy: f32,
+        dw: f32,
+        dh: f32,
+    ) {
         if sw == 0 || sh == 0 || dw <= 0.5 || dh <= 0.5 {
             return;
         }
@@ -619,20 +666,50 @@ impl Canvas {
         match icon {
             MenuIcon::Picture => {
                 // Sleek display monitor frame + stand.
-                self.rounded_rect(cx - 7.5 * s, cy - 5.5 * s, 15.0 * s, 10.0 * s, 2.2 * s, None, Some(col));
-                self.line(cx - 3.5 * s, cy + 6.5 * s, cx + 3.5 * s, cy + 6.5 * s, t, col);
+                self.rounded_rect(
+                    cx - 7.5 * s,
+                    cy - 5.5 * s,
+                    15.0 * s,
+                    10.0 * s,
+                    2.2 * s,
+                    None,
+                    Some(col),
+                );
+                self.line(
+                    cx - 3.5 * s,
+                    cy + 6.5 * s,
+                    cx + 3.5 * s,
+                    cy + 6.5 * s,
+                    t,
+                    col,
+                );
                 self.line(cx, cy + 4.5 * s, cx, cy + 6.5 * s, t, col);
             }
             MenuIcon::Untested => {
                 // Sleek 3-bar equalizer / tuning sliders.
                 for (dy, kx) in [(-4.2 * s, -2.5 * s), (0.0, 2.8 * s), (4.2 * s, -1.0 * s)] {
-                    self.line(cx - 6.8 * s, cy + dy, cx + 6.8 * s, cy + dy, (1.2 * s).max(1.0), [col[0], col[1], col[2], (f32::from(col[3]) * 0.55) as u8]);
+                    self.line(
+                        cx - 6.8 * s,
+                        cy + dy,
+                        cx + 6.8 * s,
+                        cy + dy,
+                        (1.2 * s).max(1.0),
+                        [col[0], col[1], col[2], (f32::from(col[3]) * 0.55) as u8],
+                    );
                     self.circle(cx + kx, cy + dy, (2.1 * s).max(1.5), col);
                 }
             }
             MenuIcon::Discord => {
                 // Sleek rounded chat / signal pill with two eyes/nodes.
-                self.rounded_rect(cx - 7.5 * s, cy - 5.5 * s, 15.0 * s, 11.0 * s, 4.2 * s, None, Some(col));
+                self.rounded_rect(
+                    cx - 7.5 * s,
+                    cy - 5.5 * s,
+                    15.0 * s,
+                    11.0 * s,
+                    4.2 * s,
+                    None,
+                    Some(col),
+                );
                 self.circle(cx - 2.6 * s, cy, (1.5 * s).max(1.2), col);
                 self.circle(cx + 2.6 * s, cy, (1.5 * s).max(1.2), col);
             }
@@ -648,11 +725,40 @@ impl Canvas {
             }
             MenuIcon::Trophy => {
                 // Crisp minimalist trophy cup + stem + pedestal.
-                self.rounded_rect(cx - 5.2 * s, cy - 6.2 * s, 10.4 * s, 7.6 * s, 3.0 * s, None, Some(col));
-                self.line(cx - 7.4 * s, cy - 4.2 * s, cx - 5.2 * s, cy - 4.2 * s, t, col);
-                self.line(cx + 5.2 * s, cy - 4.2 * s, cx + 7.4 * s, cy - 4.2 * s, t, col);
+                self.rounded_rect(
+                    cx - 5.2 * s,
+                    cy - 6.2 * s,
+                    10.4 * s,
+                    7.6 * s,
+                    3.0 * s,
+                    None,
+                    Some(col),
+                );
+                self.line(
+                    cx - 7.4 * s,
+                    cy - 4.2 * s,
+                    cx - 5.2 * s,
+                    cy - 4.2 * s,
+                    t,
+                    col,
+                );
+                self.line(
+                    cx + 5.2 * s,
+                    cy - 4.2 * s,
+                    cx + 7.4 * s,
+                    cy - 4.2 * s,
+                    t,
+                    col,
+                );
                 self.line(cx, cy + 1.4 * s, cx, cy + 5.5 * s, t, col);
-                self.line(cx - 4.2 * s, cy + 5.8 * s, cx + 4.2 * s, cy + 5.8 * s, t, col);
+                self.line(
+                    cx - 4.2 * s,
+                    cy + 5.8 * s,
+                    cx + 4.2 * s,
+                    cy + 5.8 * s,
+                    t,
+                    col,
+                );
             }
         }
     }
@@ -661,24 +767,85 @@ impl Canvas {
     fn draw_toast_icon(&mut self, icon: ToastIcon, cx: f32, cy: f32, s: f32, col: [u8; 4]) {
         match icon {
             ToastIcon::Camera => {
-                self.rounded_rect(cx - 8.0 * s, cy - 4.5 * s, 16.0 * s, 11.0 * s, 2.5 * s, None, Some(col));
-                self.rounded_rect(cx - 3.2 * s, cy - 6.8 * s, 6.4 * s, 2.8 * s, 1.0 * s, Some(col), None);
-                self.rounded_rect(cx - 3.2 * s, cy - 2.0 * s, 6.4 * s, 6.4 * s, 3.2 * s, None, Some(col));
+                self.rounded_rect(
+                    cx - 8.0 * s,
+                    cy - 4.5 * s,
+                    16.0 * s,
+                    11.0 * s,
+                    2.5 * s,
+                    None,
+                    Some(col),
+                );
+                self.rounded_rect(
+                    cx - 3.2 * s,
+                    cy - 6.8 * s,
+                    6.4 * s,
+                    2.8 * s,
+                    1.0 * s,
+                    Some(col),
+                    None,
+                );
+                self.rounded_rect(
+                    cx - 3.2 * s,
+                    cy - 2.0 * s,
+                    6.4 * s,
+                    6.4 * s,
+                    3.2 * s,
+                    None,
+                    Some(col),
+                );
                 self.circle(cx, cy + 1.2 * s, (1.3 * s).max(1.0), col);
             }
             ToastIcon::Info => {
-                self.rounded_rect(cx - 7.0 * s, cy - 7.0 * s, 14.0 * s, 14.0 * s, 7.0 * s, None, Some(col));
+                self.rounded_rect(
+                    cx - 7.0 * s,
+                    cy - 7.0 * s,
+                    14.0 * s,
+                    14.0 * s,
+                    7.0 * s,
+                    None,
+                    Some(col),
+                );
                 self.circle(cx, cy - 3.2 * s, (1.2 * s).max(1.0), col);
                 self.line(cx, cy - 0.5 * s, cx, cy + 4.0 * s, (1.5 * s).max(1.2), col);
             }
             ToastIcon::Trophy => {
                 let gold = [250, 214, 112, 245];
                 let t = (1.6 * s).max(1.2);
-                self.rounded_rect(cx - 5.6 * s, cy - 6.6 * s, 11.2 * s, 8.2 * s, 3.2 * s, None, Some(gold));
-                self.line(cx - 8.0 * s, cy - 4.4 * s, cx - 5.6 * s, cy - 4.4 * s, t, gold);
-                self.line(cx + 5.6 * s, cy - 4.4 * s, cx + 8.0 * s, cy - 4.4 * s, t, gold);
+                self.rounded_rect(
+                    cx - 5.6 * s,
+                    cy - 6.6 * s,
+                    11.2 * s,
+                    8.2 * s,
+                    3.2 * s,
+                    None,
+                    Some(gold),
+                );
+                self.line(
+                    cx - 8.0 * s,
+                    cy - 4.4 * s,
+                    cx - 5.6 * s,
+                    cy - 4.4 * s,
+                    t,
+                    gold,
+                );
+                self.line(
+                    cx + 5.6 * s,
+                    cy - 4.4 * s,
+                    cx + 8.0 * s,
+                    cy - 4.4 * s,
+                    t,
+                    gold,
+                );
                 self.line(cx, cy + 1.6 * s, cx, cy + 5.8 * s, t, gold);
-                self.line(cx - 4.6 * s, cy + 6.2 * s, cx + 4.6 * s, cy + 6.2 * s, t, gold);
+                self.line(
+                    cx - 4.6 * s,
+                    cy + 6.2 * s,
+                    cx + 4.6 * s,
+                    cy + 6.2 * s,
+                    t,
+                    gold,
+                );
             }
         }
     }
@@ -732,7 +899,13 @@ fn dropdown_bounds(dd: &MenuDropdown) -> DropdownBounds {
     } else {
         (row_y - h + 1.0).max(14.0)
     };
-    DropdownBounds { x, y, w, h, visible: vis }
+    DropdownBounds {
+        x,
+        y,
+        w,
+        h,
+        visible: vis,
+    }
 }
 
 /// Hit-tests a Windows client-area mouse coordinate against the active F10 menu.
@@ -795,7 +968,11 @@ pub fn menu_hit(
             let slot = (rel_y / stride) as usize;
             let in_card_y = rel_y - (slot as f32 * stride);
             if slot < visible_rows && in_card_y <= ACH_CARD_H {
-                return MenuHit::Row { slot, on_control: false, control_left: false };
+                return MenuHit::Row {
+                    slot,
+                    on_control: false,
+                    control_left: false,
+                };
             }
         }
         return MenuHit::Inside;
@@ -811,7 +988,11 @@ pub fn menu_hit(
             let ctrl_x1 = ctrl_x0 + MENU_CTRL_W;
             let on_control = lx >= ctrl_x0 && lx <= ctrl_x1;
             let control_left = on_control && lx < (ctrl_x0 + MENU_CTRL_W * 0.35);
-            return MenuHit::Row { slot, on_control, control_left };
+            return MenuHit::Row {
+                slot,
+                on_control,
+                control_left,
+            };
         }
     }
     MenuHit::Inside
@@ -820,8 +1001,7 @@ pub fn menu_hit(
 fn menu_scale(back_w: u32, back_h: u32) -> Option<f32> {
     // Crisp native scaling (~62% height on 1080p/1440p/4K), snapped to clean 0.125 steps.
     let ideal = (back_h as f32 / 980.0).clamp(0.875, 2.5);
-    let max_fit = ((back_w as f32 * 0.88) / MENU_BASE_W)
-        .min((back_h as f32 * 0.88) / MENU_BASE_H);
+    let max_fit = ((back_w as f32 * 0.88) / MENU_BASE_W).min((back_h as f32 * 0.88) / MENU_BASE_H);
     let s = ((ideal.min(max_fit) * 8.0).floor() / 8.0).max(0.5);
     if (MENU_BASE_W * s) as u32 <= back_w && (MENU_BASE_H * s) as u32 <= back_h {
         Some(s)
@@ -831,7 +1011,14 @@ fn menu_scale(back_w: u32, back_h: u32) -> Option<f32> {
 }
 
 /// Word-wraps `text` by measured TrueType pixel width into at most `max_lines` lines.
-fn wrap_px(text: &str, max_width: u32, pixel_height: u32, style: TextStyle, traditional_cjk: bool, max_lines: usize) -> Vec<String> {
+fn wrap_px(
+    text: &str,
+    max_width: u32,
+    pixel_height: u32,
+    style: TextStyle,
+    traditional_cjk: bool,
+    max_lines: usize,
+) -> Vec<String> {
     if text.is_empty() || max_lines == 0 {
         return Vec::new();
     }
@@ -905,7 +1092,15 @@ fn raster_menu(view: &MenuView, s: f32) -> Picture {
     let (vw, _) = font::measure_text(short_ver, px(11.0).max(9), TextStyle::UiSemiBold, trad);
     let pill_w = ((vw as f32 / s) + 14.0).clamp(36.0, 68.0);
     let pill_x = 222.0 - pill_w;
-    c.rounded_rect(pill_x * s, 22.0 * s, pill_w * s, 20.0 * s, 6.0 * s, Some([255, 255, 255, 16]), Some([255, 255, 255, 28]));
+    c.rounded_rect(
+        pill_x * s,
+        22.0 * s,
+        pill_w * s,
+        20.0 * s,
+        6.0 * s,
+        Some([255, 255, 255, 16]),
+        Some([255, 255, 255, 28]),
+    );
     let vx = (pxi(pill_x + pill_w * 0.5) - (vw as i32 / 2)).max(pxi(pill_x + 4.0));
     c.draw_text(
         short_ver,
@@ -919,7 +1114,13 @@ fn raster_menu(view: &MenuView, s: f32) -> Picture {
         trad,
     );
     // Subtle brand bottom divider
-    c.fill_rect(px(14.0), brand_h, sidebar_w - px(14.0), brand_h + one, [255, 255, 255, 16]);
+    c.fill_rect(
+        px(14.0),
+        brand_h,
+        sidebar_w - px(14.0),
+        brand_h + one,
+        [255, 255, 255, 16],
+    );
 
     // Vertical Sidebar Tabs (Hydra Neo 3D depth, subtle lift on hover & glowing active pill)
     let mut tab_y = MENU_TAB_TOP;
@@ -950,9 +1151,23 @@ fn raster_menu(view: &MenuView, s: f32) -> Picture {
                 Some([132, 146, 255, 118]),
             );
             // Top 1px specular bevel highlight
-            c.fill_rect(px(22.0), px(ty + 1.0), px(214.0), px(ty + 1.0) + one, [255, 255, 255, 42]);
+            c.fill_rect(
+                px(22.0),
+                px(ty + 1.0),
+                px(214.0),
+                px(ty + 1.0) + one,
+                [255, 255, 255, 42],
+            );
             // Glowing indigo-cyan vertical accent bar
-            c.rounded_rect(15.5 * s, (ty + 12.0) * s, 3.2 * s, 34.0 * s, 1.6 * s, Some([124, 168, 255, 245]), None);
+            c.rounded_rect(
+                15.5 * s,
+                (ty + 12.0) * s,
+                3.2 * s,
+                34.0 * s,
+                1.6 * s,
+                Some([124, 168, 255, 245]),
+                None,
+            );
         } else if hovered {
             // 3D hover lift drop shadow + illuminated obsidian border
             c.rounded_rect(
@@ -973,10 +1188,20 @@ fn raster_menu(view: &MenuView, s: f32) -> Picture {
                 Some([22, 27, 42, 168]),
                 Some([132, 152, 232, 68]),
             );
-            c.fill_rect(px(22.0), px(ty + 1.0), px(214.0), px(ty + 1.0) + one, [255, 255, 255, 24]);
+            c.fill_rect(
+                px(22.0),
+                px(ty + 1.0),
+                px(214.0),
+                px(ty + 1.0) + one,
+                [255, 255, 255, 24],
+            );
         }
         let icon_col = if tab.active {
-            if tab.icon == MenuIcon::Trophy { [248, 206, 102, 248] } else { [152, 188, 255, 248] }
+            if tab.icon == MenuIcon::Trophy {
+                [248, 206, 102, 248]
+            } else {
+                [152, 188, 255, 248]
+            }
         } else if hovered {
             [236, 240, 248, 220]
         } else {
@@ -989,9 +1214,23 @@ fn raster_menu(view: &MenuView, s: f32) -> Picture {
             pxi(ty + 11.0),
             sidebar_w - px(18.0),
             px(13.8).max(11),
-            if tab.active { TextStyle::UiSemiBold } else { TextStyle::UiRegular },
-            if tab.active || hovered { [248, 250, 254] } else { [212, 218, 230] },
-            if tab.active { 0.99 } else if hovered { 0.94 } else { 0.78 },
+            if tab.active {
+                TextStyle::UiSemiBold
+            } else {
+                TextStyle::UiRegular
+            },
+            if tab.active || hovered {
+                [248, 250, 254]
+            } else {
+                [212, 218, 230]
+            },
+            if tab.active {
+                0.99
+            } else if hovered {
+                0.94
+            } else {
+                0.78
+            },
             trad,
         );
         c.draw_text(
@@ -1001,8 +1240,18 @@ fn raster_menu(view: &MenuView, s: f32) -> Picture {
             sidebar_w - px(18.0),
             px(11.0).max(9),
             TextStyle::UiRegular,
-            if tab.active { [176, 190, 218] } else { [152, 162, 182] },
-            if tab.active { 0.82 } else if hovered { 0.68 } else { 0.50 },
+            if tab.active {
+                [176, 190, 218]
+            } else {
+                [152, 162, 182]
+            },
+            if tab.active {
+                0.82
+            } else if hovered {
+                0.68
+            } else {
+                0.50
+            },
             trad,
         );
         tab_y += th + MENU_TAB_GAP;
@@ -1070,7 +1319,13 @@ fn raster_menu(view: &MenuView, s: f32) -> Picture {
             Some([18, 22, 36, 215]),
             Some([245, 200, 92, 74]),
         );
-        c.fill_rect(px(main_x + 14.0), px(card_y + 1.0), px(main_r - 14.0), px(card_y + 1.0) + one, [255, 224, 140, 62]);
+        c.fill_rect(
+            px(main_x + 14.0),
+            px(card_y + 1.0),
+            px(main_r - 14.0),
+            px(card_y + 1.0) + one,
+            [255, 224, 140, 62],
+        );
 
         // Golden trophy emblem tile
         c.rounded_rect(
@@ -1082,7 +1337,13 @@ fn raster_menu(view: &MenuView, s: f32) -> Picture {
             Some([245, 200, 92, 26]),
             Some([245, 200, 92, 92]),
         );
-        c.draw_menu_icon(MenuIcon::Trophy, (main_x + 31.0) * s, (card_y + 28.0) * s, s * 0.95, [252, 214, 114, 248]);
+        c.draw_menu_icon(
+            MenuIcon::Trophy,
+            (main_x + 31.0) * s,
+            (card_y + 28.0) * s,
+            s * 0.95,
+            [252, 214, 114, 248],
+        );
 
         c.draw_text(
             &format!("{} / {} Unlocked", ach.unlocked_count, ach.total_count),
@@ -1123,11 +1384,33 @@ fn raster_menu(view: &MenuView, s: f32) -> Picture {
         let bar_y = card_y + 54.0;
         let bar_w = main_w - 28.0;
         let bar_h = 7.0f32;
-        c.rounded_rect(bar_x * s, bar_y * s, bar_w * s, bar_h * s, 3.5 * s, Some([255, 255, 255, 22]), None);
+        c.rounded_rect(
+            bar_x * s,
+            bar_y * s,
+            bar_w * s,
+            bar_h * s,
+            3.5 * s,
+            Some([255, 255, 255, 22]),
+            None,
+        );
         let fill_w = (bar_w * frac_done).max(if ach.unlocked_count > 0 { 10.0 } else { 0.0 });
         if fill_w > 0.5 {
-            c.rounded_rect(bar_x * s, bar_y * s, fill_w * s, bar_h * s, 3.5 * s, Some([244, 198, 86, 240]), None);
-            c.fill_rect(px(bar_x + 2.0), px(bar_y + 1.0), px(bar_x + fill_w - 2.0), px(bar_y + 2.0).max(px(bar_y + 1.0) + one), [255, 240, 185, 130]);
+            c.rounded_rect(
+                bar_x * s,
+                bar_y * s,
+                fill_w * s,
+                bar_h * s,
+                3.5 * s,
+                Some([244, 198, 86, 240]),
+                None,
+            );
+            c.fill_rect(
+                px(bar_x + 2.0),
+                px(bar_y + 1.0),
+                px(bar_x + fill_w - 2.0),
+                px(bar_y + 2.0).max(px(bar_y + 1.0) + one),
+                [255, 240, 185, 130],
+            );
         }
 
         // Scrollable Rich Achievement Cards (6 visible cards with real 42x42 PNG icons)
@@ -1141,11 +1424,23 @@ fn raster_menu(view: &MenuView, s: f32) -> Picture {
                 break;
             }
             let hovered = view.hover_row == Some(idx) && !card.selected;
-            let lift = if hovered { -1.5f32 } else if card.selected { -1.0f32 } else { 0.0f32 };
+            let lift = if hovered {
+                -1.5f32
+            } else if card.selected {
+                -1.0f32
+            } else {
+                0.0f32
+            };
             let cy = cy_base + lift;
 
             // 3D card drop shadow
-            let sh_a = if card.selected { 104u8 } else if hovered { 88u8 } else { 58u8 };
+            let sh_a = if card.selected {
+                104u8
+            } else if hovered {
+                88u8
+            } else {
+                58u8
+            };
             c.rounded_rect(
                 main_x * s,
                 (cy + 3.0) * s,
@@ -1159,9 +1454,17 @@ fn raster_menu(view: &MenuView, s: f32) -> Picture {
             // Card fill & border (warm gold tint for unlocked selected, indigo-obsidian for others)
             let (fill, border, accent) = if card.selected {
                 if card.unlocked {
-                    ([26, 30, 46, 224], [246, 206, 102, 132], Some([248, 208, 104, 245]))
+                    (
+                        [26, 30, 46, 224],
+                        [246, 206, 102, 132],
+                        Some([248, 208, 104, 245]),
+                    )
                 } else {
-                    ([24, 30, 48, 222], [128, 162, 255, 128], Some([124, 168, 255, 245]))
+                    (
+                        [24, 30, 48, 222],
+                        [128, 162, 255, 128],
+                        Some([124, 168, 255, 245]),
+                    )
                 }
             } else if hovered {
                 ([22, 27, 42, 204], [134, 152, 224, 78], None)
@@ -1170,36 +1473,100 @@ fn raster_menu(view: &MenuView, s: f32) -> Picture {
             } else {
                 ([14, 17, 27, 178], [255, 255, 255, 22], None)
             };
-            c.rounded_rect(main_x * s, cy * s, card_w * s, ACH_CARD_H * s, 11.0 * s, Some(fill), Some(border));
+            c.rounded_rect(
+                main_x * s,
+                cy * s,
+                card_w * s,
+                ACH_CARD_H * s,
+                11.0 * s,
+                Some(fill),
+                Some(border),
+            );
             if card.selected || hovered {
-                c.fill_rect(px(main_x + 12.0), px(cy + 1.0), px(main_x + card_w - 12.0), px(cy + 1.0) + one, [255, 255, 255, if card.selected { 38 } else { 22 }]);
+                c.fill_rect(
+                    px(main_x + 12.0),
+                    px(cy + 1.0),
+                    px(main_x + card_w - 12.0),
+                    px(cy + 1.0) + one,
+                    [255, 255, 255, if card.selected { 38 } else { 22 }],
+                );
             }
             if let Some(acc) = accent {
-                c.rounded_rect((main_x + 3.0) * s, (cy + 11.0) * s, 3.0 * s, (ACH_CARD_H - 22.0) * s, 1.5 * s, Some(acc), None);
+                c.rounded_rect(
+                    (main_x + 3.0) * s,
+                    (cy + 11.0) * s,
+                    3.0 * s,
+                    (ACH_CARD_H - 22.0) * s,
+                    1.5 * s,
+                    Some(acc),
+                    None,
+                );
             }
 
             // Left: Actual 42x42 Achievement PNG Icon inside framed tile
             let ix = main_x + 13.0;
             let iy = cy + 10.0;
             let isize = 42.0f32;
-            let tile_border = if card.unlocked { [246, 204, 98, 125] } else { [255, 255, 255, 36] };
-            c.rounded_rect(ix * s, iy * s, isize * s, isize * s, 8.0 * s, Some([10, 12, 20, 230]), Some(tile_border));
+            let tile_border = if card.unlocked {
+                [246, 204, 98, 125]
+            } else {
+                [255, 255, 255, 36]
+            };
+            c.rounded_rect(
+                ix * s,
+                iy * s,
+                isize * s,
+                isize * s,
+                8.0 * s,
+                Some([10, 12, 20, 230]),
+                Some(tile_border),
+            );
             if let Some(bmp) = icons::achievement_icon(card.id) {
                 let pad = 2.0f32;
-                c.draw_rgba_scaled(&bmp.rgba, bmp.width, bmp.height, (ix + pad) * s, (iy + pad) * s, (isize - pad * 2.0) * s, (isize - pad * 2.0) * s);
+                c.draw_rgba_scaled(
+                    &bmp.rgba,
+                    bmp.width,
+                    bmp.height,
+                    (ix + pad) * s,
+                    (iy + pad) * s,
+                    (isize - pad * 2.0) * s,
+                    (isize - pad * 2.0) * s,
+                );
                 if !card.unlocked {
                     // Subtle obsidian veil on locked icons so unlocked trophies pop visually
-                    c.rounded_rect((ix + 1.0) * s, (iy + 1.0) * s, (isize - 2.0) * s, (isize - 2.0) * s, 7.0 * s, Some([10, 12, 20, 120]), None);
+                    c.rounded_rect(
+                        (ix + 1.0) * s,
+                        (iy + 1.0) * s,
+                        (isize - 2.0) * s,
+                        (isize - 2.0) * s,
+                        7.0 * s,
+                        Some([10, 12, 20, 120]),
+                        None,
+                    );
                 }
             } else {
-                let ic = if card.unlocked { [248, 208, 104, 240] } else { [156, 164, 182, 160] };
-                c.draw_menu_icon(MenuIcon::Trophy, (ix + isize * 0.5) * s, (iy + isize * 0.5) * s, s * 0.95, ic);
+                let ic = if card.unlocked {
+                    [248, 208, 104, 240]
+                } else {
+                    [156, 164, 182, 160]
+                };
+                c.draw_menu_icon(
+                    MenuIcon::Trophy,
+                    (ix + isize * 0.5) * s,
+                    (iy + isize * 0.5) * s,
+                    s * 0.95,
+                    ic,
+                );
             }
 
             // Middle: Title + Description + (Inline Progress Bar or Unlocked Date)
             let tx = main_x + 66.0;
             let text_right = main_x + card_w - 94.0;
-            let title_col = if card.unlocked || card.selected { [248, 250, 254] } else { [214, 220, 232] };
+            let title_col = if card.unlocked || card.selected {
+                [248, 250, 254]
+            } else {
+                [214, 220, 232]
+            };
             c.draw_text(
                 &card.name,
                 pxi(tx),
@@ -1208,7 +1575,11 @@ fn raster_menu(view: &MenuView, s: f32) -> Picture {
                 px(13.6).max(11),
                 TextStyle::UiSemiBold,
                 title_col,
-                if card.unlocked || card.selected { 0.98 } else { 0.86 },
+                if card.unlocked || card.selected {
+                    0.98
+                } else {
+                    0.86
+                },
                 trad,
             );
             c.draw_text(
@@ -1242,9 +1613,25 @@ fn raster_menu(view: &MenuView, s: f32) -> Picture {
             } else if card.pct > 0 {
                 let pb_y = cy + 46.0;
                 let pb_w = (text_right - tx - 42.0).max(60.0);
-                c.rounded_rect(tx * s, pb_y * s, pb_w * s, 5.0 * s, 2.5 * s, Some([255, 255, 255, 20]), None);
+                c.rounded_rect(
+                    tx * s,
+                    pb_y * s,
+                    pb_w * s,
+                    5.0 * s,
+                    2.5 * s,
+                    Some([255, 255, 255, 20]),
+                    None,
+                );
                 let pw = (pb_w * (f32::from(card.pct) / 100.0)).max(6.0);
-                c.rounded_rect(tx * s, pb_y * s, pw * s, 5.0 * s, 2.5 * s, Some([102, 174, 255, 238]), None);
+                c.rounded_rect(
+                    tx * s,
+                    pb_y * s,
+                    pw * s,
+                    5.0 * s,
+                    2.5 * s,
+                    Some([102, 174, 255, 238]),
+                    None,
+                );
                 c.draw_text(
                     &format!("{}%", card.pct),
                     pxi(tx + pb_w + 8.0),
@@ -1264,14 +1651,42 @@ fn raster_menu(view: &MenuView, s: f32) -> Picture {
             let pill_x = main_x + card_w - pill_w - 12.0;
             let pill_y = cy + (ACH_CARD_H - pill_h) * 0.5;
             let (pfill, pborder, pcol, ptxt) = if card.unlocked {
-                ([245, 200, 92, 34], [245, 200, 92, 118], [252, 216, 116], format!("✓ {} G", card.score))
+                (
+                    [245, 200, 92, 34],
+                    [245, 200, 92, 118],
+                    [252, 216, 116],
+                    format!("✓ {} G", card.score),
+                )
             } else {
-                ([255, 255, 255, 14], [255, 255, 255, 32], [178, 186, 204], format!("{} G", card.score))
+                (
+                    [255, 255, 255, 14],
+                    [255, 255, 255, 32],
+                    [178, 186, 204],
+                    format!("{} G", card.score),
+                )
             };
-            c.rounded_rect(pill_x * s, pill_y * s, pill_w * s, pill_h * s, 8.0 * s, Some(pfill), Some(pborder));
+            c.rounded_rect(
+                pill_x * s,
+                pill_y * s,
+                pill_w * s,
+                pill_h * s,
+                8.0 * s,
+                Some(pfill),
+                Some(pborder),
+            );
             let (pw, _) = font::measure_text(&ptxt, px(11.4).max(9), TextStyle::UiSemiBold, trad);
             let ptx = pxi(pill_x + pill_w * 0.5) - (pw as i32 / 2);
-            c.draw_text(&ptxt, ptx, pxi(pill_y + 5.5), px(pill_x + pill_w - 4.0), px(11.4).max(9), TextStyle::UiSemiBold, pcol, 0.96, trad);
+            c.draw_text(
+                &ptxt,
+                ptx,
+                pxi(pill_y + 5.5),
+                px(pill_x + pill_w - 4.0),
+                px(11.4).max(9),
+                TextStyle::UiSemiBold,
+                pcol,
+                0.96,
+                trad,
+            );
         }
 
         // Scrollbar on Achievements list
@@ -1279,13 +1694,29 @@ fn raster_menu(view: &MenuView, s: f32) -> Picture {
             let track_x = main_x + main_w - 6.0;
             let track_y = ACH_LIST_Y + 4.0;
             let track_h = ACH_VISIBLE as f32 * (ACH_CARD_H + ACH_CARD_GAP) - ACH_CARD_GAP - 8.0;
-            c.rounded_rect(track_x * s, track_y * s, 3.5 * s, track_h * s, 1.75 * s, Some([255, 255, 255, 18]), None);
+            c.rounded_rect(
+                track_x * s,
+                track_y * s,
+                3.5 * s,
+                track_h * s,
+                1.75 * s,
+                Some([255, 255, 255, 18]),
+                None,
+            );
             let frac = (view.scroll_visible as f32 / view.scroll_total as f32).clamp(0.10, 1.0);
             let thumb_h = (track_h * frac).max(24.0);
             let max_top = view.scroll_total.saturating_sub(view.scroll_visible).max(1) as f32;
             let pos = (view.scroll_top as f32 / max_top).clamp(0.0, 1.0);
             let thumb_y = track_y + (track_h - thumb_h) * pos;
-            c.rounded_rect(track_x * s, thumb_y * s, 3.5 * s, thumb_h * s, 1.75 * s, Some([246, 204, 98, 155]), None);
+            c.rounded_rect(
+                track_x * s,
+                thumb_y * s,
+                3.5 * s,
+                thumb_h * s,
+                1.75 * s,
+                Some([246, 204, 98, 155]),
+                None,
+            );
         }
 
         c.draw_text(
@@ -1323,7 +1754,13 @@ fn raster_menu(view: &MenuView, s: f32) -> Picture {
         Some([14, 18, 28, 185]),
         Some([255, 255, 255, 30]),
     );
-    c.fill_rect(px(main_x + 14.0), px(card_y + 1.0), px(main_r - 14.0), px(card_y + 1.0) + one, [255, 255, 255, 34]);
+    c.fill_rect(
+        px(main_x + 14.0),
+        px(card_y + 1.0),
+        px(main_r - 14.0),
+        px(card_y + 1.0) + one,
+        [255, 255, 255, 34],
+    );
 
     let row_h = MENU_ROW_H;
     let list_pad_x = MENU_LIST_PAD_X;
@@ -1360,8 +1797,22 @@ fn raster_menu(view: &MenuView, s: f32) -> Picture {
                 Some([28, 35, 56, 212]),
                 Some([128, 162, 255, 118]),
             );
-            c.fill_rect(px(rx + 10.0), px(ry + 2.0), px(rx + row_w - 10.0), px(ry + 2.0) + one, [255, 255, 255, 34]);
-            c.rounded_rect((rx + 3.0) * s, (ry + 7.5) * s, 2.8 * s, (row_h - 15.0) * s, 1.4 * s, Some([124, 174, 255, 245]), None);
+            c.fill_rect(
+                px(rx + 10.0),
+                px(ry + 2.0),
+                px(rx + row_w - 10.0),
+                px(ry + 2.0) + one,
+                [255, 255, 255, 34],
+            );
+            c.rounded_rect(
+                (rx + 3.0) * s,
+                (ry + 7.5) * s,
+                2.8 * s,
+                (row_h - 15.0) * s,
+                1.4 * s,
+                Some([124, 174, 255, 245]),
+                None,
+            );
         } else if hovered {
             c.rounded_rect(
                 rx * s,
@@ -1392,17 +1843,35 @@ fn raster_menu(view: &MenuView, s: f32) -> Picture {
         }
 
         // Left: Setting or Mod label
-        let label_col = if item.selected || hovered { [248, 250, 254] } else { [224, 228, 236] };
-        let label_max = if item.read_only { rx + row_w - 190.0 } else { rx + 290.0 };
+        let label_col = if item.selected || hovered {
+            [248, 250, 254]
+        } else {
+            [224, 228, 236]
+        };
+        let label_max = if item.read_only {
+            rx + row_w - 190.0
+        } else {
+            rx + 290.0
+        };
         c.draw_text(
             &item.label,
             pxi(rx + 14.0),
             pxi(ry + 8.0),
             px(label_max),
             px(13.2).max(10),
-            if item.selected { TextStyle::UiSemiBold } else { TextStyle::UiRegular },
+            if item.selected {
+                TextStyle::UiSemiBold
+            } else {
+                TextStyle::UiRegular
+            },
             label_col,
-            if item.selected { 0.98 } else if hovered { 0.92 } else { 0.86 },
+            if item.selected {
+                0.98
+            } else if hovered {
+                0.92
+            } else {
+                0.86
+            },
             trad,
         );
 
@@ -1416,7 +1885,11 @@ fn raster_menu(view: &MenuView, s: f32) -> Picture {
                 let badge_x = rx + row_w - badge_w - 12.0;
                 let badge_y = ry + (row_h - badge_h) * 0.5;
                 let vc = tone(item.value_tone);
-                let fill_a = if item.value_tone == Tone::Now { 28u8 } else { 14u8 };
+                let fill_a = if item.value_tone == Tone::Now {
+                    28u8
+                } else {
+                    14u8
+                };
                 c.rounded_rect(
                     badge_x * s,
                     badge_y * s,
@@ -1426,9 +1899,20 @@ fn raster_menu(view: &MenuView, s: f32) -> Picture {
                     Some([vc[0], vc[1], vc[2], fill_a]),
                     Some([vc[0], vc[1], vc[2], 64]),
                 );
-                let (tw, _) = font::measure_text(&item.value, px(11.4).max(9), TextStyle::UiSemiBold, trad);
+                let (tw, _) =
+                    font::measure_text(&item.value, px(11.4).max(9), TextStyle::UiSemiBold, trad);
                 let tx = pxi(badge_x + badge_w * 0.5) - (tw as i32 / 2);
-                c.draw_text(&item.value, tx, pxi(badge_y + 3.5), px(badge_x + badge_w - 6.0), px(11.4).max(9), TextStyle::UiSemiBold, vc, 0.95, trad);
+                c.draw_text(
+                    &item.value,
+                    tx,
+                    pxi(badge_y + 3.5),
+                    px(badge_x + badge_w - 6.0),
+                    px(11.4).max(9),
+                    TextStyle::UiSemiBold,
+                    vc,
+                    0.95,
+                    trad,
+                );
             }
             if !item.when.is_empty() {
                 c.draw_text_right(
@@ -1461,7 +1945,12 @@ fn raster_menu(view: &MenuView, s: f32) -> Picture {
                     Some([106, 152, 255, 228]),
                     Some([164, 198, 255, 235]),
                 );
-                c.circle((ctrl_x + sw_w - sw_h * 0.5) * s, (sw_y + sw_h * 0.5) * s, 6.8 * s, [248, 250, 255, 250]);
+                c.circle(
+                    (ctrl_x + sw_w - sw_h * 0.5) * s,
+                    (sw_y + sw_h * 0.5) * s,
+                    6.8 * s,
+                    [248, 250, 255, 250],
+                );
             } else {
                 c.rounded_rect(
                     ctrl_x * s,
@@ -1472,7 +1961,12 @@ fn raster_menu(view: &MenuView, s: f32) -> Picture {
                     Some([255, 255, 255, 20]),
                     Some([255, 255, 255, 44]),
                 );
-                c.circle((ctrl_x + sw_h * 0.5) * s, (sw_y + sw_h * 0.5) * s, 6.5 * s, [190, 196, 208, 175]);
+                c.circle(
+                    (ctrl_x + sw_h * 0.5) * s,
+                    (sw_y + sw_h * 0.5) * s,
+                    6.5 * s,
+                    [190, 196, 208, 175],
+                );
             }
             c.draw_text(
                 &item.value,
@@ -1480,8 +1974,16 @@ fn raster_menu(view: &MenuView, s: f32) -> Picture {
                 pxi(ry + 8.5),
                 px(ctrl_x + ctrl_w),
                 px(12.8).max(10),
-                if is_on { TextStyle::UiSemiBold } else { TextStyle::UiRegular },
-                if is_on { [244, 246, 250] } else { [164, 170, 182] },
+                if is_on {
+                    TextStyle::UiSemiBold
+                } else {
+                    TextStyle::UiRegular
+                },
+                if is_on {
+                    [244, 246, 250]
+                } else {
+                    [164, 170, 182]
+                },
                 0.92,
                 trad,
             );
@@ -1512,7 +2014,11 @@ fn raster_menu(view: &MenuView, s: f32) -> Picture {
                 pxi(pill_y + 3.5),
                 px(ctrl_x + ctrl_w - 22.0),
                 px(12.5).max(10),
-                if item.editing || item.selected { TextStyle::UiSemiBold } else { TextStyle::UiRegular },
+                if item.editing || item.selected {
+                    TextStyle::UiSemiBold
+                } else {
+                    TextStyle::UiRegular
+                },
                 vc,
                 0.95,
                 trad,
@@ -1520,13 +2026,50 @@ fn raster_menu(view: &MenuView, s: f32) -> Picture {
             // Tiny minimalist dropdown chevron on the right of the pill (flips up when expanded)
             let chx = (ctrl_x + ctrl_w - 13.0) * s;
             let chy = (pill_y + pill_h * 0.5) * s;
-            let chc = [228, 234, 244, if item.editing || item.selected { 210 } else { 110 }];
+            let chc = [
+                228,
+                234,
+                244,
+                if item.editing || item.selected {
+                    210
+                } else {
+                    110
+                },
+            ];
             if item.editing {
-                c.line(chx - 3.0 * s, chy + 1.5 * s, chx, chy - 1.8 * s, (1.25 * s).max(1.0), chc);
-                c.line(chx, chy - 1.8 * s, chx + 3.0 * s, chy + 1.5 * s, (1.25 * s).max(1.0), chc);
+                c.line(
+                    chx - 3.0 * s,
+                    chy + 1.5 * s,
+                    chx,
+                    chy - 1.8 * s,
+                    (1.25 * s).max(1.0),
+                    chc,
+                );
+                c.line(
+                    chx,
+                    chy - 1.8 * s,
+                    chx + 3.0 * s,
+                    chy + 1.5 * s,
+                    (1.25 * s).max(1.0),
+                    chc,
+                );
             } else {
-                c.line(chx - 3.0 * s, chy - 1.5 * s, chx, chy + 1.8 * s, (1.2 * s).max(1.0), chc);
-                c.line(chx, chy + 1.8 * s, chx + 3.0 * s, chy - 1.5 * s, (1.2 * s).max(1.0), chc);
+                c.line(
+                    chx - 3.0 * s,
+                    chy - 1.5 * s,
+                    chx,
+                    chy + 1.8 * s,
+                    (1.2 * s).max(1.0),
+                    chc,
+                );
+                c.line(
+                    chx,
+                    chy + 1.8 * s,
+                    chx + 3.0 * s,
+                    chy - 1.5 * s,
+                    (1.2 * s).max(1.0),
+                    chc,
+                );
             }
         }
 
@@ -1550,13 +2093,29 @@ fn raster_menu(view: &MenuView, s: f32) -> Picture {
         let track_x = main_x + main_w - 10.0;
         let track_y = card_y + 14.0;
         let track_h = card_h - 28.0;
-        c.rounded_rect(track_x * s, track_y * s, 3.0 * s, track_h * s, 1.5 * s, Some([255, 255, 255, 18]), None);
+        c.rounded_rect(
+            track_x * s,
+            track_y * s,
+            3.0 * s,
+            track_h * s,
+            1.5 * s,
+            Some([255, 255, 255, 18]),
+            None,
+        );
         let frac = (view.scroll_visible as f32 / view.scroll_total as f32).clamp(0.12, 1.0);
         let thumb_h = (track_h * frac).max(24.0);
         let max_top = view.scroll_total.saturating_sub(view.scroll_visible).max(1) as f32;
         let pos = (view.scroll_top as f32 / max_top).clamp(0.0, 1.0);
         let thumb_y = track_y + (track_h - thumb_h) * pos;
-        c.rounded_rect(track_x * s, thumb_y * s, 3.0 * s, thumb_h * s, 1.5 * s, Some([244, 246, 250, 118]), None);
+        c.rounded_rect(
+            track_x * s,
+            thumb_y * s,
+            3.0 * s,
+            thumb_h * s,
+            1.5 * s,
+            Some([244, 246, 250, 118]),
+            None,
+        );
     }
 
     // --- Bottom Inspector Hydra Neo Glass Card (Selected Setting Description & Effect) ---
@@ -1580,9 +2139,24 @@ fn raster_menu(view: &MenuView, s: f32) -> Picture {
         Some([14, 18, 28, 192]),
         Some([255, 255, 255, 26]),
     );
-    c.rounded_rect((main_x + 4.0) * s, (desc_y + 12.0) * s, 2.5 * s, (desc_h - 24.0) * s, 1.25 * s, Some([124, 168, 255, 160]), None);
+    c.rounded_rect(
+        (main_x + 4.0) * s,
+        (desc_y + 12.0) * s,
+        2.5 * s,
+        (desc_h - 24.0) * s,
+        1.25 * s,
+        Some([124, 168, 255, 160]),
+        None,
+    );
     let desc_px = px(12.6).max(10);
-    let about_lines = wrap_px(&view.about, px(main_w - 28.0), desc_px, TextStyle::UiRegular, trad, 2);
+    let about_lines = wrap_px(
+        &view.about,
+        px(main_w - 28.0),
+        desc_px,
+        TextStyle::UiRegular,
+        trad,
+        2,
+    );
     for (i, line) in about_lines.iter().enumerate() {
         c.draw_text(
             line,
@@ -1663,7 +2237,9 @@ fn raster_menu(view: &MenuView, s: f32) -> Picture {
         let item_w = db.w - 10.0 - if has_dd_scroll { 8.0 } else { 0.0 };
         for slot in 0..db.visible {
             let opt_idx = dd.scroll_top + slot;
-            let Some(opt_text) = dd.options.get(opt_idx) else { break };
+            let Some(opt_text) = dd.options.get(opt_idx) else {
+                break;
+            };
             let iy = db.y + MENU_DD_PAD_Y + slot as f32 * MENU_DD_ITEM_H;
             let is_hi = opt_idx == dd.highlighted;
             let is_cur = opt_idx == dd.current;
@@ -1684,26 +2260,61 @@ fn raster_menu(view: &MenuView, s: f32) -> Picture {
                 pxi(iy + 5.5),
                 px(db.x + 5.0 + item_w - 18.0),
                 px(12.2).max(10),
-                if is_hi || is_cur { TextStyle::UiSemiBold } else { TextStyle::UiRegular },
-                if is_hi || is_cur { [248, 250, 254] } else { [204, 210, 222] },
-                if is_hi { 0.99 } else if is_cur { 0.94 } else { 0.84 },
+                if is_hi || is_cur {
+                    TextStyle::UiSemiBold
+                } else {
+                    TextStyle::UiRegular
+                },
+                if is_hi || is_cur {
+                    [248, 250, 254]
+                } else {
+                    [204, 210, 222]
+                },
+                if is_hi {
+                    0.99
+                } else if is_cur {
+                    0.94
+                } else {
+                    0.84
+                },
                 trad,
             );
             if is_cur {
-                c.circle((db.x + 5.0 + item_w - 10.0) * s, (iy + MENU_DD_ITEM_H * 0.5) * s, 2.6 * s, [246, 248, 252, 235]);
+                c.circle(
+                    (db.x + 5.0 + item_w - 10.0) * s,
+                    (iy + MENU_DD_ITEM_H * 0.5) * s,
+                    2.6 * s,
+                    [246, 248, 252, 235],
+                );
             }
         }
         if has_dd_scroll {
             let tx = db.x + db.w - 7.0;
             let ty = db.y + 8.0;
             let th = db.h - 16.0;
-            c.rounded_rect(tx * s, ty * s, 3.0 * s, th * s, 1.5 * s, Some([255, 255, 255, 22]), None);
+            c.rounded_rect(
+                tx * s,
+                ty * s,
+                3.0 * s,
+                th * s,
+                1.5 * s,
+                Some([255, 255, 255, 22]),
+                None,
+            );
             let frac = (db.visible as f32 / dd.options.len() as f32).clamp(0.18, 1.0);
             let thumb_h = (th * frac).max(16.0);
             let max_top = dd.options.len().saturating_sub(db.visible).max(1) as f32;
             let pos = (dd.scroll_top as f32 / max_top).clamp(0.0, 1.0);
             let thumb_y = ty + (th - thumb_h) * pos;
-            c.rounded_rect(tx * s, thumb_y * s, 3.0 * s, thumb_h * s, 1.5 * s, Some([244, 246, 250, 140]), None);
+            c.rounded_rect(
+                tx * s,
+                thumb_y * s,
+                3.0 * s,
+                thumb_h * s,
+                1.5 * s,
+                Some([244, 246, 250, 140]),
+                None,
+            );
         }
     }
 
@@ -1735,8 +2346,20 @@ fn raster_toast(view: &ToastView, s: f32) -> Picture {
         let mut c = Canvas::new(w, h);
 
         // Warm gold top specular line + golden bottom accent bar
-        c.fill_rect(px(14.0), 0, w.saturating_sub(px(14.0)), one, [252, 214, 112, 130]);
-        c.fill_rect(px(12.0), h.saturating_sub(px(3.0).max(2)), w.saturating_sub(px(12.0)), h, [246, 200, 86, 228]);
+        c.fill_rect(
+            px(14.0),
+            0,
+            w.saturating_sub(px(14.0)),
+            one,
+            [252, 214, 112, 130],
+        );
+        c.fill_rect(
+            px(12.0),
+            h.saturating_sub(px(3.0).max(2)),
+            w.saturating_sub(px(12.0)),
+            h,
+            [246, 200, 86, 228],
+        );
 
         // Framed 46x46 Achievement PNG Icon tile with golden rim
         let badge = 46.0f32;
@@ -1762,16 +2385,60 @@ fn raster_toast(view: &ToastView, s: f32) -> Picture {
         );
         if let Some(bmp) = view.icon_id.and_then(icons::achievement_icon) {
             let pad = 2.0f32;
-            c.draw_rgba_scaled(&bmp.rgba, bmp.width, bmp.height, (bx + pad) * s, (by + pad) * s, (badge - pad * 2.0) * s, (badge - pad * 2.0) * s);
+            c.draw_rgba_scaled(
+                &bmp.rgba,
+                bmp.width,
+                bmp.height,
+                (bx + pad) * s,
+                (by + pad) * s,
+                (badge - pad * 2.0) * s,
+                (badge - pad * 2.0) * s,
+            );
         } else {
-            c.draw_toast_icon(ToastIcon::Trophy, (bx + badge * 0.5) * s, (by + badge * 0.5) * s, s * 1.15, [252, 214, 112, 248]);
+            c.draw_toast_icon(
+                ToastIcon::Trophy,
+                (bx + badge * 0.5) * s,
+                (by + badge * 0.5) * s,
+                s * 1.15,
+                [252, 214, 112, 248],
+            );
         }
 
         let tx = pxi(72.0);
-        c.draw_text(kicker, tx, pxi(9.5), w - px(16.0), kick_h, TextStyle::UiSemiBold, [250, 212, 108], 0.96, trad);
-        c.draw_text(&view.title, tx, pxi(25.0), w - px(16.0), title_h, TextStyle::UiSemiBold, [248, 250, 254], 0.99, trad);
+        c.draw_text(
+            kicker,
+            tx,
+            pxi(9.5),
+            w - px(16.0),
+            kick_h,
+            TextStyle::UiSemiBold,
+            [250, 212, 108],
+            0.96,
+            trad,
+        );
+        c.draw_text(
+            &view.title,
+            tx,
+            pxi(25.0),
+            w - px(16.0),
+            title_h,
+            TextStyle::UiSemiBold,
+            [248, 250, 254],
+            0.99,
+            trad,
+        );
         if !view.subtitle.is_empty() {
-            c.draw_text(&view.subtitle, tx, pxi(45.5), w - px(16.0), sub_h, TextStyle::UiRegular, [182, 194, 214], 0.80, trad);
+            c.draw_text(
+                &view.subtitle,
+                tx,
+                pxi(45.5),
+                w - px(16.0),
+                sub_h,
+                TextStyle::UiRegular,
+                [182, 194, 214],
+                0.80,
+                trad,
+            );
         }
         return c.into_picture();
     }
@@ -1787,22 +2454,78 @@ fn raster_toast(view: &ToastView, s: f32) -> Picture {
 
     let mut c = Canvas::new(w, h);
     // Subtle Hydra Neo cyan-indigo top specular accent + bottom hairline
-    c.fill_rect(px(14.0), 0, w.saturating_sub(px(14.0)), one, [132, 180, 255, 95]);
-    c.fill_rect(px(14.0), h.saturating_sub(px(2.0).max(1)), w.saturating_sub(px(14.0)), h, [112, 162, 255, 165]);
+    c.fill_rect(
+        px(14.0),
+        0,
+        w.saturating_sub(px(14.0)),
+        one,
+        [132, 180, 255, 95],
+    );
+    c.fill_rect(
+        px(14.0),
+        h.saturating_sub(px(2.0).max(1)),
+        w.saturating_sub(px(14.0)),
+        h,
+        [112, 162, 255, 165],
+    );
 
     // 3D obsidian icon badge on the left
     let badge = 34.0 * s;
     let bx = 14.0 * s;
     let by = (h as f32 - badge) * 0.5;
-    c.rounded_rect(bx, by, badge, badge, 9.0 * s, Some([24, 30, 48, 220]), Some([132, 174, 255, 108]));
-    c.draw_toast_icon(view.icon, bx + badge * 0.5, by + badge * 0.5, s * 0.92, [196, 220, 255, 245]);
+    c.rounded_rect(
+        bx,
+        by,
+        badge,
+        badge,
+        9.0 * s,
+        Some([24, 30, 48, 220]),
+        Some([132, 174, 255, 108]),
+    );
+    c.draw_toast_icon(
+        view.icon,
+        bx + badge * 0.5,
+        by + badge * 0.5,
+        s * 0.92,
+        [196, 220, 255, 245],
+    );
 
     let tx = pxi(60.0);
     if has_sub {
-        c.draw_text(&view.title, tx, pxi(11.0), w - px(16.0), title_h, TextStyle::UiSemiBold, [246, 248, 252], 0.98, trad);
-        c.draw_text(&view.subtitle, tx, pxi(31.5), w - px(16.0), sub_h, TextStyle::UiRegular, [178, 190, 212], 0.78, trad);
+        c.draw_text(
+            &view.title,
+            tx,
+            pxi(11.0),
+            w - px(16.0),
+            title_h,
+            TextStyle::UiSemiBold,
+            [246, 248, 252],
+            0.98,
+            trad,
+        );
+        c.draw_text(
+            &view.subtitle,
+            tx,
+            pxi(31.5),
+            w - px(16.0),
+            sub_h,
+            TextStyle::UiRegular,
+            [178, 190, 212],
+            0.78,
+            trad,
+        );
     } else {
-        c.draw_text(&view.title, tx, pxi(14.0), w - px(16.0), title_h, TextStyle::UiSemiBold, [246, 248, 252], 0.98, trad);
+        c.draw_text(
+            &view.title,
+            tx,
+            pxi(14.0),
+            w - px(16.0),
+            title_h,
+            TextStyle::UiSemiBold,
+            [246, 248, 252],
+            0.98,
+            trad,
+        );
     }
     c.into_picture()
 }
@@ -1827,11 +2550,21 @@ struct Look {
 
 impl Look {
     fn menu(scale: u32) -> Look {
-        Look { scale: scale as f32, margin: 20, row: 25, border: false }
+        Look {
+            scale: scale as f32,
+            margin: 20,
+            row: 25,
+            border: false,
+        }
     }
 
     fn corner(scale: f32) -> Look {
-        Look { scale, margin: MARGIN, row: ROW_H, border: false }
+        Look {
+            scale,
+            margin: MARGIN,
+            row: ROW_H,
+            border: false,
+        }
     }
 
     fn px(&self, v: u32) -> u32 {
@@ -1850,12 +2583,22 @@ fn row_height(band: &Band, look: &Look) -> u32 {
 }
 
 fn top(panel: &Panel, look: &Look) -> u32 {
-    if panel.rows.first().is_some_and(|r| r.band == Band::Title) { 0 } else { look.margin }
+    if panel.rows.first().is_some_and(|r| r.band == Band::Title) {
+        0
+    } else {
+        look.margin
+    }
 }
 
 fn size(panel: &Panel, look: &Look) -> (u32, u32) {
     let width = 2 * look.margin + u32::from(panel.columns) * CELL_W;
-    let height = top(panel, look) + look.margin + panel.rows.iter().map(|r| row_height(&r.band, look)).sum::<u32>();
+    let height = top(panel, look)
+        + look.margin
+        + panel
+            .rows
+            .iter()
+            .map(|r| row_height(&r.band, look))
+            .sum::<u32>();
     (width, height)
 }
 
@@ -1878,7 +2621,12 @@ fn raster_grid(panel: &Panel, look: Look) -> Picture {
     let s = look.scale;
 
     if look.border {
-        let b = [BORDER_FALLBACK[0], BORDER_FALLBACK[1], BORDER_FALLBACK[2], 210];
+        let b = [
+            BORDER_FALLBACK[0],
+            BORDER_FALLBACK[1],
+            BORDER_FALLBACK[2],
+            210,
+        ];
         c.fill_rect(0, 0, width, one, b);
         c.fill_rect(0, height - one, width, height, b);
         c.fill_rect(0, 0, one, height, b);
@@ -1911,7 +2659,13 @@ fn raster_grid(panel: &Panel, look: Look) -> Picture {
             Band::Rule => {
                 let line = px(y + rh / 2);
                 let left = px(look.margin);
-                c.fill_rect(left, line, width.saturating_sub(left), line + one, [255, 255, 255, 22]);
+                c.fill_rect(
+                    left,
+                    line,
+                    width.saturating_sub(left),
+                    line + one,
+                    [255, 255, 255, 22],
+                );
             }
             Band::Bars(bars) => {
                 let (left, right) = (look.margin, w - look.margin);
@@ -1938,11 +2692,18 @@ fn raster_grid(panel: &Panel, look: Look) -> Picture {
                 let (mtop, bottom) = (px(y + 1), px(y + 1 + u32::from(*thick)));
                 let bottom = bottom.max(mtop + 1);
                 c.fill_rect(left, mtop, right, bottom, [255, 255, 255, 24]);
-                let along = |at: u64| left + (at * u64::from(right - left) / u64::from(u16::MAX)) as u32;
+                let along =
+                    |at: u64| left + (at * u64::from(right - left) / u64::from(u16::MAX)) as u32;
                 let mut at = 0u64;
                 for &(len, colour) in parts {
                     let next = (at + u64::from(len)).min(u64::from(u16::MAX));
-                    c.fill_rect(along(at), mtop, along(next), bottom, [colour[0], colour[1], colour[2], 224]);
+                    c.fill_rect(
+                        along(at),
+                        mtop,
+                        along(next),
+                        bottom,
+                        [colour[0], colour[1], colour[2], 224],
+                    );
                     at = next;
                 }
                 if let Some(mark) = mark {
@@ -1968,7 +2729,14 @@ fn raster_grid(panel: &Panel, look: Look) -> Picture {
             } else {
                 y + rh.saturating_sub(16) / 2
             };
-            texts.push((u32::from(span.column), text_y, big, is_title || (is_head && n == 0), span.text.as_str(), tone(span.tone)));
+            texts.push((
+                u32::from(span.column),
+                text_y,
+                big,
+                is_title || (is_head && n == 0),
+                span.text.as_str(),
+                tone(span.tone),
+            ));
         }
         y += rh;
     }
@@ -1996,9 +2764,21 @@ fn raster_grid(panel: &Panel, look: Look) -> Picture {
         // align cleanly to the panel's right margin so tabular figures line up perfectly.
         let end_col = column + larp_core::i18n::display_width(text) as u32;
         if column > 4 && end_col >= u32::from(panel.columns).saturating_sub(1) {
-            c.draw_text_right(text, right_edge as i32, y_px, px(look.margin) as i32, font_h, style, colour, 0.96, trad);
+            c.draw_text_right(
+                text,
+                right_edge as i32,
+                y_px,
+                px(look.margin) as i32,
+                font_h,
+                style,
+                colour,
+                0.96,
+                trad,
+            );
         } else {
-            c.draw_text(text, x_px, y_px, right_edge, font_h, style, colour, 0.96, trad);
+            c.draw_text(
+                text, x_px, y_px, right_edge, font_h, style, colour, 0.96, trad,
+            );
         }
     }
 
@@ -2049,7 +2829,11 @@ unsafe fn encode_rgba8(picture: &Picture, to: *mut u8, pitch: usize) {
 pub(crate) unsafe fn encode(picture: &Picture, texel: Texel, to: *mut u8, pitch: usize) {
     let linear = |v: u8| {
         let c = f32::from(v) / 255.0;
-        if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+        if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
     };
     let bg = [FALLBACK_BG[0], FALLBACK_BG[1], FALLBACK_BG[2], 255];
     for y in 0..picture.height as usize {
@@ -2059,8 +2843,14 @@ pub(crate) unsafe fn encode(picture: &Picture, texel: Texel, to: *mut u8, pitch:
             let [r, g, b, _] = blend_over(bg, rgba);
             unsafe {
                 match texel {
-                    Texel::Rgba8 => out.add(4 * x).cast::<[u8; 4]>().write_unaligned([r, g, b, 255]),
-                    Texel::Bgra8 => out.add(4 * x).cast::<[u8; 4]>().write_unaligned([b, g, r, 255]),
+                    Texel::Rgba8 => out
+                        .add(4 * x)
+                        .cast::<[u8; 4]>()
+                        .write_unaligned([r, g, b, 255]),
+                    Texel::Bgra8 => out
+                        .add(4 * x)
+                        .cast::<[u8; 4]>()
+                        .write_unaligned([b, g, r, 255]),
                     Texel::Rgb10a2 => {
                         let ten = |v: u8| u32::from(v) * 1023 / 255;
                         let v = ten(r) | ten(g) << 10 | ten(b) << 20 | 3 << 30;
@@ -2077,7 +2867,10 @@ pub(crate) unsafe fn encode(picture: &Picture, texel: Texel, to: *mut u8, pitch:
 }
 
 fn fetch_content(place: Place, drawn: u64) -> Option<(u64, Content)> {
-    let slot = SLOTS[place as usize].content.lock().unwrap_or_else(|e| e.into_inner());
+    let slot = SLOTS[place as usize]
+        .content
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let (number, content) = slot.as_ref()?;
     if *number == drawn {
         return None;
@@ -2334,7 +3127,8 @@ float4 texel(Corner c) : SV_Target {
     pub(super) fn enabled() -> bool {
         static ON: OnceLock<bool> = OnceLock::new();
         *ON.get_or_init(|| {
-            let off = |k: &str| std::env::var(k).is_ok_and(|v| matches!(v.trim(), "0" | "off" | "false"));
+            let off =
+                |k: &str| std::env::var(k).is_ok_and(|v| matches!(v.trim(), "0" | "off" | "false"));
             !(off("AETOS_OVERLAY_GLASS") || off("LARP_OVERLAY_GLASS"))
         })
     }
@@ -2354,7 +3148,12 @@ float4 texel(Corner c) : SV_Target {
         .as_ref()
     }
 
-    fn create_tex2d(device: &ID3D12Device, format: DXGI_FORMAT, w: u32, h: u32) -> windows::core::Result<ID3D12Resource> {
+    fn create_tex2d(
+        device: &ID3D12Device,
+        format: DXGI_FORMAT,
+        w: u32,
+        h: u32,
+    ) -> windows::core::Result<ID3D12Resource> {
         let heap = D3D12_HEAP_PROPERTIES {
             Type: D3D12_HEAP_TYPE_DEFAULT,
             ..Default::default()
@@ -2366,7 +3165,10 @@ float4 texel(Corner c) : SV_Target {
             DepthOrArraySize: 1,
             MipLevels: 1,
             Format: format,
-            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            SampleDesc: DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
             Layout: D3D12_TEXTURE_LAYOUT_UNKNOWN,
             Flags: D3D12_RESOURCE_FLAG_NONE,
             ..Default::default()
@@ -2440,28 +3242,35 @@ float4 texel(Corner c) : SV_Target {
                 let mut blob: Option<windows::Win32::Graphics::Direct3D::ID3DBlob> = None;
                 D3D12SerializeRootSignature(&desc, D3D_ROOT_SIGNATURE_VERSION_1, &mut blob, None)?;
                 let blob = blob.ok_or_else(windows::core::Error::empty)?;
-                let bytes = std::slice::from_raw_parts(blob.GetBufferPointer().cast::<u8>(), blob.GetBufferSize());
+                let bytes = std::slice::from_raw_parts(
+                    blob.GetBufferPointer().cast::<u8>(),
+                    blob.GetBufferSize(),
+                );
                 let root: ID3D12RootSignature = device.CreateRootSignature(0, bytes)?;
-                let srvs: ID3D12DescriptorHeap = device.CreateDescriptorHeap(&D3D12_DESCRIPTOR_HEAP_DESC {
-                    Type: D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
-                    NumDescriptors: SRV_PAIRS * 2,
-                    Flags: D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE,
-                    NodeMask: 0,
-                })?;
-                let rtvs: ID3D12DescriptorHeap = device.CreateDescriptorHeap(&D3D12_DESCRIPTOR_HEAP_DESC {
-                    Type: D3D12_DESCRIPTOR_HEAP_TYPE_RTV,
-                    NumDescriptors: RTV_SLOTS,
-                    Flags: D3D12_DESCRIPTOR_HEAP_FLAG_NONE,
-                    NodeMask: 0,
-                })?;
+                let srvs: ID3D12DescriptorHeap =
+                    device.CreateDescriptorHeap(&D3D12_DESCRIPTOR_HEAP_DESC {
+                        Type: D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
+                        NumDescriptors: SRV_PAIRS * 2,
+                        Flags: D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE,
+                        NodeMask: 0,
+                    })?;
+                let rtvs: ID3D12DescriptorHeap =
+                    device.CreateDescriptorHeap(&D3D12_DESCRIPTOR_HEAP_DESC {
+                        Type: D3D12_DESCRIPTOR_HEAP_TYPE_RTV,
+                        NumDescriptors: RTV_SLOTS,
+                        Flags: D3D12_DESCRIPTOR_HEAP_FLAG_NONE,
+                        NodeMask: 0,
+                    })?;
                 Ok(Self {
                     srv_cpu: srvs.GetCPUDescriptorHandleForHeapStart().ptr,
                     srv_gpu: srvs.GetGPUDescriptorHandleForHeapStart().ptr,
-                    srv_step: device.GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV),
+                    srv_step: device
+                        .GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV),
                     srvs,
                     srv_next: AtomicU32::new(0),
                     rtv_cpu: rtvs.GetCPUDescriptorHandleForHeapStart().ptr,
-                    rtv_step: device.GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV),
+                    rtv_step: device
+                        .GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV),
                     _rtvs: rtvs,
                     rtv_next: AtomicU32::new(0),
                     root,
@@ -2472,7 +3281,11 @@ float4 texel(Corner c) : SV_Target {
             }
         }
 
-        fn pipeline(&self, device: &ID3D12Device, format: DXGI_FORMAT) -> Option<ID3D12PipelineState> {
+        fn pipeline(
+            &self,
+            device: &ID3D12Device,
+            format: DXGI_FORMAT,
+        ) -> Option<ID3D12PipelineState> {
             let mut made = self.made.lock().unwrap_or_else(|e| e.into_inner());
             if let Some((_, pso)) = made.iter().find(|m| m.0 == format.0) {
                 return pso.clone();
@@ -2488,7 +3301,11 @@ float4 texel(Corner c) : SV_Target {
             pso
         }
 
-        fn make(&self, device: &ID3D12Device, format: DXGI_FORMAT) -> windows::core::Result<ID3D12PipelineState> {
+        fn make(
+            &self,
+            device: &ID3D12Device,
+            format: DXGI_FORMAT,
+        ) -> windows::core::Result<ID3D12PipelineState> {
             use windows::core::s;
             let vs = crate::host::compile(SOURCE, s!("corner"), s!("vs_5_1"))?;
             let ps = crate::host::compile(SOURCE, s!("texel"), s!("ps_5_1"))?;
@@ -2521,7 +3338,10 @@ float4 texel(Corner c) : SV_Target {
                     PrimitiveTopologyType: D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE,
                     NumRenderTargets: 1,
                     RTVFormats: targets,
-                    SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                    SampleDesc: DXGI_SAMPLE_DESC {
+                        Count: 1,
+                        Quality: 0,
+                    },
                     ..Default::default()
                 };
                 device.CreateGraphicsPipelineState(&desc)
@@ -2542,7 +3362,9 @@ float4 texel(Corner c) : SV_Target {
             scale: f32,
             compact: bool,
         ) -> bool {
-            let Some(pso) = self.pipeline(device, back_format) else { return false };
+            let Some(pso) = self.pipeline(device, back_format) else {
+                return false;
+            };
             let pw = panel_footprint.Footprint.Width;
             let ph = panel_footprint.Footprint.Height;
             let [px, py] = offset;
@@ -2560,8 +3382,11 @@ float4 texel(Corner c) : SV_Target {
                 return false;
             }
 
-            let slot_idx = self.scratch_next.fetch_add(1, Ordering::Relaxed) as usize % SCRATCH_SLOTS;
-            let mut slot = self.scratch[slot_idx].lock().unwrap_or_else(|e| e.into_inner());
+            let slot_idx =
+                self.scratch_next.fetch_add(1, Ordering::Relaxed) as usize % SCRATCH_SLOTS;
+            let mut slot = self.scratch[slot_idx]
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
 
             let need_bg = !matches!(
                 &slot.backdrop,
@@ -2570,8 +3395,12 @@ float4 texel(Corner c) : SV_Target {
             if need_bg {
                 let alloc_w = rw.max(512).next_multiple_of(64);
                 let alloc_h = rh.max(512).next_multiple_of(64);
-                let Ok(tex) = create_tex2d(device, back_format, alloc_w, alloc_h) else { return false };
-                if let Some((_, _, _, old)) = slot.backdrop.replace((back_format, alloc_w, alloc_h, tex)) {
+                let Ok(tex) = create_tex2d(device, back_format, alloc_w, alloc_h) else {
+                    return false;
+                };
+                if let Some((_, _, _, old)) =
+                    slot.backdrop.replace((back_format, alloc_w, alloc_h, tex))
+                {
                     slot.retired.push(old);
                 }
             }
@@ -2582,7 +3411,8 @@ float4 texel(Corner c) : SV_Target {
             if need_panel {
                 let alloc_w = pw.max(512).next_multiple_of(64);
                 let alloc_h = ph.max(512).next_multiple_of(64);
-                let Ok(tex) = create_tex2d(device, DXGI_FORMAT_R8G8B8A8_UNORM, alloc_w, alloc_h) else {
+                let Ok(tex) = create_tex2d(device, DXGI_FORMAT_R8G8B8A8_UNORM, alloc_w, alloc_h)
+                else {
                     return false;
                 };
                 if let Some((_, _, old)) = slot.panel_tex.replace((alloc_w, alloc_h, tex)) {
@@ -2594,12 +3424,20 @@ float4 texel(Corner c) : SV_Target {
             let (_, _, ref panel_tex) = *slot.panel_tex.as_ref().unwrap();
 
             let srv_pair = self.srv_next.fetch_add(1, Ordering::Relaxed) % SRV_PAIRS;
-            let srv0_cpu = D3D12_CPU_DESCRIPTOR_HANDLE { ptr: self.srv_cpu + (srv_pair * 2 * self.srv_step) as usize };
-            let srv1_cpu = D3D12_CPU_DESCRIPTOR_HANDLE { ptr: srv0_cpu.ptr + self.srv_step as usize };
-            let srv_gpu = D3D12_GPU_DESCRIPTOR_HANDLE { ptr: self.srv_gpu + u64::from(srv_pair * 2 * self.srv_step) };
+            let srv0_cpu = D3D12_CPU_DESCRIPTOR_HANDLE {
+                ptr: self.srv_cpu + (srv_pair * 2 * self.srv_step) as usize,
+            };
+            let srv1_cpu = D3D12_CPU_DESCRIPTOR_HANDLE {
+                ptr: srv0_cpu.ptr + self.srv_step as usize,
+            };
+            let srv_gpu = D3D12_GPU_DESCRIPTOR_HANDLE {
+                ptr: self.srv_gpu + u64::from(srv_pair * 2 * self.srv_step),
+            };
 
             let rtv_slot = self.rtv_next.fetch_add(1, Ordering::Relaxed) % RTV_SLOTS;
-            let rtv_cpu = D3D12_CPU_DESCRIPTOR_HANDLE { ptr: self.rtv_cpu + (rtv_slot * self.rtv_step) as usize };
+            let rtv_cpu = D3D12_CPU_DESCRIPTOR_HANDLE {
+                ptr: self.rtv_cpu + (rtv_slot * self.rtv_step) as usize,
+            };
 
             let srv_desc = |format: DXGI_FORMAT| D3D12_SHADER_RESOURCE_VIEW_DESC {
                 Format: format,
@@ -2644,20 +3482,36 @@ float4 texel(Corner c) : SV_Target {
 
             unsafe {
                 list.ResourceBarrier(&[
-                    crate::host::transition(back, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COPY_SOURCE),
-                    crate::host::transition(backdrop, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST),
-                    crate::host::transition(panel_tex, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST),
+                    crate::host::transition(
+                        back,
+                        D3D12_RESOURCE_STATE_COPY_DEST,
+                        D3D12_RESOURCE_STATE_COPY_SOURCE,
+                    ),
+                    crate::host::transition(
+                        backdrop,
+                        D3D12_RESOURCE_STATE_COMMON,
+                        D3D12_RESOURCE_STATE_COPY_DEST,
+                    ),
+                    crate::host::transition(
+                        panel_tex,
+                        D3D12_RESOURCE_STATE_COMMON,
+                        D3D12_RESOURCE_STATE_COPY_DEST,
+                    ),
                 ]);
 
                 let dst_bg = D3D12_TEXTURE_COPY_LOCATION {
                     pResource: std::mem::transmute_copy(backdrop),
                     Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
-                    Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: 0 },
+                    Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
+                        SubresourceIndex: 0,
+                    },
                 };
                 let src_back = D3D12_TEXTURE_COPY_LOCATION {
                     pResource: std::mem::transmute_copy(back),
                     Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
-                    Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: 0 },
+                    Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
+                        SubresourceIndex: 0,
+                    },
                 };
                 let src_box = D3D12_BOX {
                     left: rx,
@@ -2672,12 +3526,16 @@ float4 texel(Corner c) : SV_Target {
                 let dst_panel = D3D12_TEXTURE_COPY_LOCATION {
                     pResource: std::mem::transmute_copy(panel_tex),
                     Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
-                    Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: 0 },
+                    Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
+                        SubresourceIndex: 0,
+                    },
                 };
                 let src_panel = D3D12_TEXTURE_COPY_LOCATION {
                     pResource: std::mem::transmute_copy(panel_upload),
                     Type: D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
-                    Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { PlacedFootprint: panel_footprint },
+                    Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
+                        PlacedFootprint: panel_footprint,
+                    },
                 };
                 list.CopyTextureRegion(&dst_panel, 0, 0, 0, &src_panel, None);
 
@@ -2692,18 +3550,31 @@ float4 texel(Corner c) : SV_Target {
                         D3D12_RESOURCE_STATE_COPY_DEST,
                         D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
                     ),
-                    crate::host::transition(back, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET),
+                    crate::host::transition(
+                        back,
+                        D3D12_RESOURCE_STATE_COPY_SOURCE,
+                        D3D12_RESOURCE_STATE_RENDER_TARGET,
+                    ),
                 ]);
 
                 device.CreateShaderResourceView(backdrop, Some(&srv_desc(back_format)), srv0_cpu);
-                device.CreateShaderResourceView(panel_tex, Some(&srv_desc(DXGI_FORMAT_R8G8B8A8_UNORM)), srv1_cpu);
+                device.CreateShaderResourceView(
+                    panel_tex,
+                    Some(&srv_desc(DXGI_FORMAT_R8G8B8A8_UNORM)),
+                    srv1_cpu,
+                );
                 device.CreateRenderTargetView(back, None, rtv_cpu);
 
                 list.SetDescriptorHeaps(&[Some(self.srvs.clone())]);
                 list.SetGraphicsRootSignature(&self.root);
                 list.SetPipelineState(&pso);
                 list.SetGraphicsRootDescriptorTable(0, srv_gpu);
-                list.SetGraphicsRoot32BitConstants(1, constants.len() as u32, constants.as_ptr().cast(), 0);
+                list.SetGraphicsRoot32BitConstants(
+                    1,
+                    constants.len() as u32,
+                    constants.as_ptr().cast(),
+                    0,
+                );
                 list.OMSetRenderTargets(1, Some(&rtv_cpu), false, None);
                 list.RSSetViewports(&[D3D12_VIEWPORT {
                     TopLeftX: rx as f32,
@@ -2719,7 +3590,9 @@ float4 texel(Corner c) : SV_Target {
                     right: (rx + rw) as i32,
                     bottom: (ry + rh) as i32,
                 }]);
-                list.IASetPrimitiveTopology(windows::Win32::Graphics::Direct3D::D3D_PRIMITIVE_TOPOLOGY(4));
+                list.IASetPrimitiveTopology(
+                    windows::Win32::Graphics::Direct3D::D3D_PRIMITIVE_TOPOLOGY(4),
+                );
                 list.DrawInstanced(3, 1, 0, 0);
 
                 list.ResourceBarrier(&[
@@ -2733,7 +3606,11 @@ float4 texel(Corner c) : SV_Target {
                         D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
                         D3D12_RESOURCE_STATE_COMMON,
                     ),
-                    crate::host::transition(back, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_DEST),
+                    crate::host::transition(
+                        back,
+                        D3D12_RESOURCE_STATE_RENDER_TARGET,
+                        D3D12_RESOURCE_STATE_COPY_DEST,
+                    ),
                 ]);
             }
             true
@@ -2752,8 +3629,8 @@ mod copy {
     use windows::Win32::Graphics::Dxgi::Common::*;
 
     use super::{
-        Content, Look, PLACES, Place, SLOTS, Texel, encode, encode_rgba8, fetch_content, glass, menu_scale,
-        raster_grid, raster_menu, raster_toast, scale_grid, size,
+        Content, Look, PLACES, Place, SLOTS, Texel, encode, encode_rgba8, fetch_content, glass,
+        menu_scale, raster_grid, raster_menu, raster_toast, scale_grid, size,
     };
 
     struct Drawn {
@@ -2771,7 +3648,11 @@ mod copy {
     fn corner_scale(back_height: u32) -> f32 {
         const AT_96_DPI: f32 = 0.875;
         let (dpi, client_height) = crate::host::shown_dpi().unwrap_or((96, back_height));
-        let stretch = if client_height > 0 { back_height as f32 / client_height as f32 } else { 1.0 };
+        let stretch = if client_height > 0 {
+            back_height as f32 / client_height as f32
+        } else {
+            1.0
+        };
         ((dpi as f32 / 96.0 * AT_96_DPI * stretch * 8.0).round() / 8.0).clamp(0.625, 4.0)
     }
 
@@ -2799,21 +3680,26 @@ mod copy {
             self.format == other.format
                 && self.size == other.size
                 && self.panels.len() == other.panels.len()
-                && self
-                    .panels
-                    .iter()
-                    .zip(&other.panels)
-                    .all(|(a, b)| a.buffer == b.buffer && a.offset == b.offset && a.glass_mode == b.glass_mode)
+                && self.panels.iter().zip(&other.panels).all(|(a, b)| {
+                    a.buffer == b.buffer && a.offset == b.offset && a.glass_mode == b.glass_mode
+                })
         }
     }
 
     impl PreparedPanels {
-        pub(crate) fn record(&self, host: &crate::host::Host, list: &ID3D12GraphicsCommandList, back: &ID3D12Resource) {
+        pub(crate) fn record(
+            &self,
+            host: &crate::host::Host,
+            list: &ID3D12GraphicsCommandList,
+            back: &ID3D12Resource,
+        ) {
             let gp = glass::pass(&host.device);
             let to = D3D12_TEXTURE_COPY_LOCATION {
                 pResource: unsafe { std::mem::transmute_copy(back) },
                 Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
-                Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: 0 },
+                Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
+                    SubresourceIndex: 0,
+                },
             };
             for panel in &self.panels {
                 if panel.glass_mode
@@ -2837,7 +3723,9 @@ mod copy {
                     let from = D3D12_TEXTURE_COPY_LOCATION {
                         pResource: unsafe { std::mem::transmute_copy(&panel.buffer) },
                         Type: D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
-                        Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { PlacedFootprint: panel.footprint },
+                        Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
+                            PlacedFootprint: panel.footprint,
+                        },
                     };
                     let [x, y] = panel.offset;
                     unsafe { list.CopyTextureRegion(&to, x, y, 0, &from, None) };
@@ -2879,7 +3767,11 @@ mod copy {
         let use_glass = glass::pass(&host.device).is_some();
         let panels: Vec<_> = PLACES
             .iter()
-            .filter(|&&place| SLOTS[place as usize].shown.load(std::sync::atomic::Ordering::Acquire))
+            .filter(|&&place| {
+                SLOTS[place as usize]
+                    .shown
+                    .load(std::sync::atomic::Ordering::Acquire)
+            })
             .filter_map(|&place| prepare_one(host, format, texel, width, height, place, use_glass))
             .collect();
         (!panels.is_empty()).then_some(PreparedPanels {
@@ -2898,7 +3790,9 @@ mod copy {
         place: Place,
         use_glass: bool,
     ) -> Option<PanelCopy> {
-        let mut drawn = DRAWN[place as usize].lock().unwrap_or_else(|e| e.into_inner());
+        let mut drawn = DRAWN[place as usize]
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let output = (width, height, format.0, use_glass);
         if drawn.as_ref().is_some_and(|d| d.output != output) {
             *drawn = None;
@@ -2942,13 +3836,19 @@ mod copy {
                         Place::Corner | Place::Top => {
                             let l = Look::corner(corner_scale(height));
                             let (w, h) = size(&panel, &l);
-                            if l.px(w + 2 * CORNER_INSET) > width || l.px(h + 2 * CORNER_INSET) > height {
+                            if l.px(w + 2 * CORNER_INSET) > width
+                                || l.px(h + 2 * CORNER_INSET) > height
+                            {
                                 return None;
                             }
                             l
                         }
                     };
-                    let inset = if place == Place::Middle { 0 } else { look.px(CORNER_INSET) };
+                    let inset = if place == Place::Middle {
+                        0
+                    } else {
+                        look.px(CORNER_INSET)
+                    };
                     (raster_grid(&panel, look), look.scale, inset, None, false)
                 }
             };
@@ -2959,8 +3859,10 @@ mod copy {
             };
             let pitch = (u64::from(picture.width) * bpp)
                 .next_multiple_of(u64::from(D3D12_TEXTURE_DATA_PITCH_ALIGNMENT));
-            let (resource, data) =
-                host.upload_buffer(crate::hostmem::Pool::Upload, pitch * u64::from(picture.height))?;
+            let (resource, data) = host.upload_buffer(
+                crate::hostmem::Pool::Upload,
+                pitch * u64::from(picture.height),
+            )?;
             let footprint = D3D12_PLACED_SUBRESOURCE_FOOTPRINT {
                 Offset: 0,
                 Footprint: D3D12_SUBRESOURCE_FOOTPRINT {
@@ -2994,13 +3896,14 @@ mod copy {
         let offset = match place {
             Place::Middle => {
                 let off = [(width - f.Width) / 2, (height - f.Height) / 2];
-                *super::MENU_BOUNDS.lock().unwrap_or_else(|e| e.into_inner()) = Some(super::MenuBounds {
-                    offset: off,
-                    back: [width, height],
-                    scale: d.scale,
-                    dropdown: d.dropdown,
-                    is_achievements: d.is_achievements,
-                });
+                *super::MENU_BOUNDS.lock().unwrap_or_else(|e| e.into_inner()) =
+                    Some(super::MenuBounds {
+                        offset: off,
+                        back: [width, height],
+                        scale: d.scale,
+                        dropdown: d.dropdown,
+                        is_achievements: d.is_achievements,
+                    });
                 off
             }
             Place::Corner => [inset, inset],
@@ -3024,8 +3927,10 @@ mod tests {
     #[test]
     fn glassmorphism_hlsl_compiles_cleanly() {
         use windows::core::s;
-        let vs = crate::host::compile(glass::SOURCE, s!("corner"), s!("vs_5_1")).expect("glass VS compile");
-        let ps = crate::host::compile(glass::SOURCE, s!("texel"), s!("ps_5_1")).expect("glass PS compile");
+        let vs = crate::host::compile(glass::SOURCE, s!("corner"), s!("vs_5_1"))
+            .expect("glass VS compile");
+        let ps = crate::host::compile(glass::SOURCE, s!("texel"), s!("ps_5_1"))
+            .expect("glass PS compile");
         assert!(!vs.is_empty());
         assert!(!ps.is_empty());
     }
@@ -3036,10 +3941,30 @@ mod tests {
             brand: "AETOS".into(),
             version: "aetos-1.5-2-g2cbb3c1-dirty".into(),
             tabs: vec![
-                MenuTab { name: "Picture".into(), subtitle: "Display & upscaler".into(), icon: MenuIcon::Picture, active: true },
-                MenuTab { name: "Untested".into(), subtitle: "Engine flags".into(), icon: MenuIcon::Untested, active: false },
-                MenuTab { name: "Discord".into(), subtitle: "Rich Presence".into(), icon: MenuIcon::Discord, active: false },
-                MenuTab { name: "Mods".into(), subtitle: "Load order & status".into(), icon: MenuIcon::Mods, active: false },
+                MenuTab {
+                    name: "Picture".into(),
+                    subtitle: "Display & upscaler".into(),
+                    icon: MenuIcon::Picture,
+                    active: true,
+                },
+                MenuTab {
+                    name: "Untested".into(),
+                    subtitle: "Engine flags".into(),
+                    icon: MenuIcon::Untested,
+                    active: false,
+                },
+                MenuTab {
+                    name: "Discord".into(),
+                    subtitle: "Rich Presence".into(),
+                    icon: MenuIcon::Discord,
+                    active: false,
+                },
+                MenuTab {
+                    name: "Mods".into(),
+                    subtitle: "Load order & status".into(),
+                    icon: MenuIcon::Mods,
+                    active: false,
+                },
             ],
             page_title: "Picture".into(),
             page_about: "Read in the title's code.".into(),
@@ -3080,7 +4005,13 @@ mod tests {
             hover_row: Some(1),
             dropdown: Some(MenuDropdown {
                 row_slot: 1,
-                options: vec!["default".into(), "native".into(), "quality".into(), "balanced".into(), "performance".into()],
+                options: vec![
+                    "default".into(),
+                    "native".into(),
+                    "quality".into(),
+                    "balanced".into(),
+                    "performance".into(),
+                ],
                 current: 3,
                 highlighted: 2,
                 scroll_top: 0,
@@ -3097,11 +4028,21 @@ mod tests {
             dropdown: None,
             is_achievements: false,
         });
-        assert_eq!(menu_hit(500 + 80, 200 + 95, 1920, 1080, 4, 2), MenuHit::Tab(0));
-        assert_eq!(menu_hit(500 + 80, 200 + 290, 1920, 1080, 4, 2), MenuHit::Tab(3));
+        assert_eq!(
+            menu_hit(500 + 80, 200 + 95, 1920, 1080, 4, 2),
+            MenuHit::Tab(0)
+        );
+        assert_eq!(
+            menu_hit(500 + 80, 200 + 290, 1920, 1080, 4, 2),
+            MenuHit::Tab(3)
+        );
         assert!(matches!(
             menu_hit(500 + 620, 200 + 82, 1920, 1080, 4, 2),
-            MenuHit::Row { slot: 0, on_control: true, .. }
+            MenuHit::Row {
+                slot: 0,
+                on_control: true,
+                ..
+            }
         ));
         // Expanded dropdown hit-test
         let dd_b = dropdown_bounds(menu.dropdown.as_ref().unwrap());
@@ -3113,10 +4054,20 @@ mod tests {
             is_achievements: false,
         });
         assert_eq!(
-            menu_hit(500 + dd_b.x as i32 + 40, 200 + dd_b.y as i32 + 12, 1920, 1080, 4, 2),
+            menu_hit(
+                500 + dd_b.x as i32 + 40,
+                200 + dd_b.y as i32 + 12,
+                1920,
+                1080,
+                4,
+                2
+            ),
             MenuHit::DropdownItem(0)
         );
-        assert_eq!(menu_hit(500 + 80, 200 + 95, 1920, 1080, 4, 2), MenuHit::DropdownOutside);
+        assert_eq!(
+            menu_hit(500 + 80, 200 + 95, 1920, 1080, 4, 2),
+            MenuHit::DropdownOutside
+        );
         *MENU_BOUNDS.lock().unwrap() = None;
 
         let toast = ToastView {
@@ -3142,8 +4093,22 @@ mod tests {
         let panel = Panel {
             columns: 36,
             rows: vec![
-                Row { band: Band::Title, spans: vec![Span { column: 0, text: "AETOS".into(), tone: Tone::Heading }] },
-                Row { band: Band::Plain, spans: vec![Span { column: 0, text: "60 fps".into(), tone: Tone::Value }] },
+                Row {
+                    band: Band::Title,
+                    spans: vec![Span {
+                        column: 0,
+                        text: "AETOS".into(),
+                        tone: Tone::Heading,
+                    }],
+                },
+                Row {
+                    band: Band::Plain,
+                    spans: vec![Span {
+                        column: 0,
+                        text: "60 fps".into(),
+                        tone: Tone::Value,
+                    }],
+                },
             ],
         };
         let gpic = raster_grid(&panel, Look::corner(1.0));

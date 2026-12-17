@@ -98,7 +98,10 @@ static ASKED: AtomicU64 = AtomicU64::new(0);
 pub fn ask(budget: Option<u64>) {
     ASKED.store(budget.unwrap_or(0), Relaxed);
     if let Some(b) = budget {
-        tracing::info!("card memory: budget {} MB (--card-budget); the lower of it and the system's holds", b >> 20);
+        tracing::info!(
+            "card memory: budget {} MB (--card-budget); the lower of it and the system's holds",
+            b >> 20
+        );
     }
 }
 
@@ -117,7 +120,8 @@ impl Figures {
     /// What the layer aims to stay under: the budget less a sixteenth of
     /// it, at least [`MARGIN_LEAST`].
     pub(crate) fn target(&self) -> u64 {
-        self.budget.saturating_sub((self.budget / 16).max(MARGIN_LEAST))
+        self.budget
+            .saturating_sub((self.budget / 16).max(MARGIN_LEAST))
     }
 
     /// The free space the streamed textures' heaps are held at while the
@@ -147,21 +151,34 @@ struct Look {
     heaps: u64,
 }
 
-static LOOK: Mutex<Look> = Mutex::new(Look { frame: 0, at: None, figures: None, heaps: 0 });
+static LOOK: Mutex<Look> = Mutex::new(Look {
+    frame: 0,
+    at: None,
+    figures: None,
+    heaps: 0,
+});
 
 /// The figures of this frame and the streamed textures' heaps' bytes at the
 /// look that gave them; the system is asked at the first call of a frame
 /// (and after [`HELD`] where none begins). `None`: the system reports none.
 fn look() -> (Option<Figures>, u64) {
     let frame = crate::frame::current();
-    let mut l = LOOK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    if l.at.is_some_and(|at| l.frame == frame && at.elapsed() < HELD) {
+    let mut l = LOOK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if l.at
+        .is_some_and(|at| l.frame == frame && at.elapsed() < HELD)
+    {
         return (l.figures, l.heaps);
     }
     let asked = ASKED.load(Relaxed);
     let vm = crate::host::host().and_then(|h| h.video_memory());
     l.figures = vm.map(|[system, used, ..]| Figures {
-        budget: if asked == 0 { system } else { system.min(asked) },
+        budget: if asked == 0 {
+            system
+        } else {
+            system.min(asked)
+        },
         system,
         used,
     });
@@ -178,7 +195,9 @@ fn look() -> (Option<Figures>, u64) {
         static LAST_LOG: Mutex<Option<(Instant, bool)>> = Mutex::new(None);
         let over_budget = f.used > f.budget;
         let should_log = {
-            let mut g = LAST_LOG.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut g = LAST_LOG
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             let now = Instant::now();
             let due = match *g {
                 None => true,
@@ -234,7 +253,8 @@ pub(crate) fn figures() -> Option<Figures> {
 static TEXTURE_DROP: AtomicU64 = AtomicU64::new(0);
 
 /// Whether the title's band choice is the layer's (`stream_band` placed).
-static TEXTURE_DROP_PLACED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static TEXTURE_DROP_PLACED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
 
 /// The player's texture detail: `levels` below the title's choice.
 pub fn ask_texture_drop(levels: u32) {
@@ -312,7 +332,10 @@ impl VramGuard {
 
 fn vram_guard_enabled() -> bool {
     static ENABLED: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
-        !matches!(std::env::var("AETOS_VRAM_GUARD").as_deref(), Ok("0" | "false" | "off"))
+        !matches!(
+            std::env::var("AETOS_VRAM_GUARD").as_deref(),
+            Ok("0" | "false" | "off")
+        )
     });
     *ENABLED
 }
@@ -327,7 +350,9 @@ fn vram_guard_tick(now: Instant, f: Figures, shared_used: u64) {
         low_since: None,
     });
     let (changed, active) = {
-        let mut g = GUARD.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut g = GUARD
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         g.update(now, f, shared_used)
     };
     if changed {
@@ -393,7 +418,9 @@ pub fn texture_drop_status() -> String {
 /// what those heaps grew by since the frame's look, stays at or under the
 /// target. With no figures, they may.
 pub(crate) fn may_grow(bytes: u64) -> bool {
-    let (Some(f), at_look) = look() else { return true };
+    let (Some(f), at_look) = look() else {
+        return true;
+    };
     let grown = crate::texheap::bytes().map_or(0, |[heaps, _]| heaps.saturating_sub(at_look));
     f.used + grown + bytes <= f.target()
 }
@@ -410,10 +437,12 @@ pub(crate) fn may_place(bytes: u64) -> bool {
 }
 
 fn reserve_placement(placed: &AtomicU64, used: u64, limit: u64, bytes: u64) -> bool {
-    placed.fetch_update(Relaxed, Relaxed, |current| {
-        let next = current.checked_add(bytes)?;
-        (next <= limit.checked_sub(used)?).then_some(next)
-    }).is_ok()
+    placed
+        .fetch_update(Relaxed, Relaxed, |current| {
+            let next = current.checked_add(bytes)?;
+            (next <= limit.checked_sub(used)?).then_some(next)
+        })
+        .is_ok()
 }
 
 /// Whether the host copies of the title's alias pool share memory as the
@@ -478,7 +507,8 @@ pub(crate) fn line(a: &crate::hostmem::Account, kept: u64) -> String {
     let c: [u64; COUNTS] = std::array::from_fn(|i| COUNT[i].swap(0, Relaxed));
     let mb = |b: u64| b >> 20;
     let Some(f) = figures() else {
-        return "; the card's budget: the system reports no figures, so nothing is bounded".to_owned();
+        return "; the card's budget: the system reports no figures, so nothing is bounded"
+            .to_owned();
     };
     let mut by = [0u64; CLASSES.len()];
     for (pool, bytes) in a.largest(crate::hostmem::Place::Card) {
@@ -491,7 +521,11 @@ pub(crate) fn line(a: &crate::hostmem::Account, kept: u64) -> String {
     by[Class::Cache as usize] += kept + a.free[crate::hostmem::Place::Card as usize];
     let named: u64 = by.iter().sum();
     by[Class::Required as usize] += f.used.saturating_sub(named);
-    let classes = CLASSES.iter().map(|&(class, name)| format!("{name} {}", mb(by[class as usize]))).collect::<Vec<_>>().join(", ");
+    let classes = CLASSES
+        .iter()
+        .map(|&(class, name)| format!("{name} {}", mb(by[class as usize])))
+        .collect::<Vec<_>>()
+        .join(", ");
     let heaps = crate::texheap::blocks().map_or(String::new(), |[blocks, pooled, all]| {
         format!(
             "; the streamed textures' heaps: {blocks} of {} MB, {} MB in heaps of one texture",
@@ -506,7 +540,11 @@ pub(crate) fn line(a: &crate::hostmem::Account, kept: u64) -> String {
          placed {} on 4 KiB, {} MB less than at 64 KiB",
         mb(f.target()),
         mb(f.budget),
-        if f.budget < f.system { " (--card-budget)" } else { "" },
+        if f.budget < f.system {
+            " (--card-budget)"
+        } else {
+            ""
+        },
         if f.used > f.target() { "over" } else { "under" },
         mb(f.used.abs_diff(f.target())),
         c[LOOKS_OVER],
@@ -530,11 +568,18 @@ mod placement_budget_tests {
         let placed = AtomicU64::new(0);
         let barrier = std::sync::Barrier::new(8);
         let winners = std::thread::scope(|s| {
-            let workers: Vec<_> = (0..8).map(|_| s.spawn(|| {
-                barrier.wait();
-                reserve_placement(&placed, 16, 24, 8)
-            })).collect();
-            workers.into_iter().map(|w| usize::from(w.join().unwrap())).sum::<usize>()
+            let workers: Vec<_> = (0..8)
+                .map(|_| {
+                    s.spawn(|| {
+                        barrier.wait();
+                        reserve_placement(&placed, 16, 24, 8)
+                    })
+                })
+                .collect();
+            workers
+                .into_iter()
+                .map(|w| usize::from(w.join().unwrap()))
+                .sum::<usize>()
         });
         assert_eq!(winners, 1);
         assert_eq!(placed.load(Relaxed), 8);
@@ -550,23 +595,53 @@ mod placement_budget_tests {
         let mut g = VramGuard::default();
 
         // Normal usage: stays inactive
-        let ok = Figures { budget, system: budget, used: 10 << 30 };
+        let ok = Figures {
+            budget,
+            system: budget,
+            used: 10 << 30,
+        };
         assert_eq!(g.update(t0, ok, 256 << 20), (false, false));
 
         // Spike near budget (< 3s): does not engage prematurely
-        let high = Figures { budget, system: budget, used: budget - (128 << 20) };
-        assert_eq!(g.update(t0 + Duration::from_secs(1), high, 512 << 20), (false, false));
-        assert_eq!(g.update(t0 + Duration::from_secs(3), high, 512 << 20), (false, false));
+        let high = Figures {
+            budget,
+            system: budget,
+            used: budget - (128 << 20),
+        };
+        assert_eq!(
+            g.update(t0 + Duration::from_secs(1), high, 512 << 20),
+            (false, false)
+        );
+        assert_eq!(
+            g.update(t0 + Duration::from_secs(3), high, 512 << 20),
+            (false, false)
+        );
 
         // Sustained >= 3s: engages
-        assert_eq!(g.update(t0 + Duration::from_secs(4), high, 512 << 20), (true, true));
+        assert_eq!(
+            g.update(t0 + Duration::from_secs(4), high, 512 << 20),
+            (true, true)
+        );
 
         // Brief dip below target (< 15s): stays active (no flicker)
-        let low = Figures { budget, system: budget, used: 10 << 30 };
-        assert_eq!(g.update(t0 + Duration::from_secs(5), low, 512 << 20), (false, true));
-        assert_eq!(g.update(t0 + Duration::from_secs(19), low, 512 << 20), (false, true));
+        let low = Figures {
+            budget,
+            system: budget,
+            used: 10 << 30,
+        };
+        assert_eq!(
+            g.update(t0 + Duration::from_secs(5), low, 512 << 20),
+            (false, true)
+        );
+        assert_eq!(
+            g.update(t0 + Duration::from_secs(19), low, 512 << 20),
+            (false, true)
+        );
 
         // Sustained low >= 15s: recovers cleanly
-        assert_eq!(g.update(t0 + Duration::from_secs(20), low, 512 << 20), (true, false));
+        assert_eq!(
+            g.update(t0 + Duration::from_secs(20), low, 512 << 20),
+            (true, false)
+        );
     }
 }

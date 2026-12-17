@@ -41,7 +41,8 @@ pub(crate) fn note(now: std::time::Instant, interval: std::time::Duration) {
     let Some(log) = log() else { return };
     let mut log = log.lock().unwrap_or_else(|e| e.into_inner());
     let started = *log.started.get_or_insert(now - interval);
-    log.rows.push(((now - started).as_secs_f64(), interval.as_secs_f64() * 1e3));
+    log.rows
+        .push(((now - started).as_secs_f64(), interval.as_secs_f64() * 1e3));
 }
 
 /// Writes the rows noted since the last call.

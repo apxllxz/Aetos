@@ -260,7 +260,11 @@ pub fn set_activity(pid: u32, activity: Option<&str>, nonce: u64) -> String {
 pub fn string_field<'a>(json: &'a str, key: &str) -> Option<&'a str> {
     let pat = format!("\"{key}\"");
     let rest = &json[json.find(&pat)? + pat.len()..];
-    let rest = rest.trim_start().strip_prefix(':')?.trim_start().strip_prefix('"')?;
+    let rest = rest
+        .trim_start()
+        .strip_prefix(':')?
+        .trim_start()
+        .strip_prefix('"')?;
     let mut escaped = false;
     for (i, b) in rest.bytes().enumerate() {
         match b {
@@ -288,14 +292,61 @@ mod tests {
 
     #[test]
     fn the_status_follows_what_the_layer_sees() {
-        let playing = Seen { shaders: None, since_present: Some(16), since_world: Some(16), in_front: true };
+        let playing = Seen {
+            shaders: None,
+            since_present: Some(16),
+            since_world: Some(16),
+            in_front: true,
+        };
         assert_eq!(status(&playing), None);
-        assert_eq!(status(&Seen { shaders: Some((45, 100)), ..playing }).as_deref(), Some("Compiling shaders 45%"));
-        assert_eq!(status(&Seen { shaders: Some((0, 0)), ..playing }).as_deref(), Some("Compiling shaders 0%"));
-        assert_eq!(status(&Seen { in_front: false, ..playing }).as_deref(), Some("Away"));
-        assert_eq!(status(&Seen { since_world: None, ..playing }).as_deref(), Some("Loading"));
-        assert_eq!(status(&Seen { since_present: Some(5_000), ..playing }).as_deref(), Some("Loading"));
-        assert_eq!(status(&Seen { since_world: Some(10_000), ..playing }).as_deref(), Some("In menus"));
+        assert_eq!(
+            status(&Seen {
+                shaders: Some((45, 100)),
+                ..playing
+            })
+            .as_deref(),
+            Some("Compiling shaders 45%")
+        );
+        assert_eq!(
+            status(&Seen {
+                shaders: Some((0, 0)),
+                ..playing
+            })
+            .as_deref(),
+            Some("Compiling shaders 0%")
+        );
+        assert_eq!(
+            status(&Seen {
+                in_front: false,
+                ..playing
+            })
+            .as_deref(),
+            Some("Away")
+        );
+        assert_eq!(
+            status(&Seen {
+                since_world: None,
+                ..playing
+            })
+            .as_deref(),
+            Some("Loading")
+        );
+        assert_eq!(
+            status(&Seen {
+                since_present: Some(5_000),
+                ..playing
+            })
+            .as_deref(),
+            Some("Loading")
+        );
+        assert_eq!(
+            status(&Seen {
+                since_world: Some(10_000),
+                ..playing
+            })
+            .as_deref(),
+            Some("In menus")
+        );
     }
 
     #[test]
@@ -305,16 +356,36 @@ mod tests {
         assert!(a.contains(r#""buttons":[{"label":"Aetos on GitHub","url":"https://github.com/apxllxz/Aetos"}]"#), "{a}");
         assert!(BUTTON_LABEL.chars().count() <= 32);
         c.buttons = false;
-        assert!(!activity(&c, &Info::default(), 0).unwrap().contains("buttons"));
+        assert!(
+            !activity(&c, &Info::default(), 0)
+                .unwrap()
+                .contains("buttons")
+        );
     }
 
     #[test]
     fn the_status_goes_after_the_second_line_when_on() {
-        let mut c = Config { details: Line::Off, state: Line::StoryMode, timer: false, ..Config::default() };
-        let mut i = Info { status: Some("Loading".into()), ..Info::default() };
-        assert!(activity(&c, &i, 0).unwrap().contains("\"state\":\"Story Mode \u{2022} Loading\""));
+        let mut c = Config {
+            details: Line::Off,
+            state: Line::StoryMode,
+            timer: false,
+            ..Config::default()
+        };
+        let mut i = Info {
+            status: Some("Loading".into()),
+            ..Info::default()
+        };
+        assert!(
+            activity(&c, &i, 0)
+                .unwrap()
+                .contains("\"state\":\"Story Mode \u{2022} Loading\"")
+        );
         c.state = Line::Off;
-        assert!(activity(&c, &i, 0).unwrap().contains("\"state\":\"Loading\""));
+        assert!(
+            activity(&c, &i, 0)
+                .unwrap()
+                .contains("\"state\":\"Loading\"")
+        );
         c.status = false;
         assert!(!activity(&c, &i, 0).unwrap().contains("\"state\""));
         c.status = true;
@@ -325,11 +396,23 @@ mod tests {
     #[test]
     fn lines_show_the_reported_field_or_nothing() {
         let i = info();
-        assert_eq!(line_text(Line::District, "", &i).as_deref(), Some("Vice Beach"));
-        assert_eq!(line_text(Line::Mission, "", &i).as_deref(), Some("Hit and Run"));
+        assert_eq!(
+            line_text(Line::District, "", &i).as_deref(),
+            Some("Vice Beach")
+        );
+        assert_eq!(
+            line_text(Line::Mission, "", &i).as_deref(),
+            Some("Hit and Run")
+        );
         assert_eq!(line_text(Line::Chapter, "", &i), None);
-        assert_eq!(line_text(Line::StoryMode, "", &i).as_deref(), Some("Story Mode"));
-        assert_eq!(line_text(Line::Custom, "  Cruising  ", &i).as_deref(), Some("Cruising"));
+        assert_eq!(
+            line_text(Line::StoryMode, "", &i).as_deref(),
+            Some("Story Mode")
+        );
+        assert_eq!(
+            line_text(Line::Custom, "  Cruising  ", &i).as_deref(),
+            Some("Cruising")
+        );
         assert_eq!(line_text(Line::Custom, "   ", &i), None);
         assert_eq!(line_text(Line::Off, "x", &i), None);
     }
@@ -357,10 +440,18 @@ mod tests {
 
     #[test]
     fn an_unreported_district_leaves_its_line_out_and_off_is_none() {
-        let c = Config { timer: false, image: String::new(), buttons: false, ..Config::default() };
+        let c = Config {
+            timer: false,
+            image: String::new(),
+            buttons: false,
+            ..Config::default()
+        };
         let a = activity(&c, &Info::default(), 0).unwrap();
         assert_eq!(a, "{\"state\":\"Story Mode\",\"instance\":false}");
-        let off = Config { enabled: false, ..Config::default() };
+        let off = Config {
+            enabled: false,
+            ..Config::default()
+        };
         assert_eq!(activity(&off, &info(), 0), None);
     }
 
@@ -376,12 +467,18 @@ mod tests {
             ..Config::default()
         };
         let a = activity(&c, &Info::default(), 0).unwrap();
-        assert_eq!(a, "{\"details\":\"say \\\"hi\\\" \\\\ now\",\"instance\":false}");
+        assert_eq!(
+            a,
+            "{\"details\":\"say \\\"hi\\\" \\\\ now\",\"instance\":false}"
+        );
     }
 
     #[test]
     fn commands_are_framed_as_discord_expects() {
-        assert_eq!(handshake("1579875792903606335"), "{\"v\":1,\"client_id\":\"1579875792903606335\"}");
+        assert_eq!(
+            handshake("1579875792903606335"),
+            "{\"v\":1,\"client_id\":\"1579875792903606335\"}"
+        );
         assert_eq!(
             set_activity(42, Some("{\"state\":\"x\"}"), 7),
             "{\"cmd\":\"SET_ACTIVITY\",\"args\":{\"pid\":42,\"activity\":{\"state\":\"x\"}},\"nonce\":\"7\"}"
@@ -410,7 +507,10 @@ mod tests {
         assert_eq!(string_field(r, "evt"), Some("READY"));
         assert_eq!(string_field(r, "cmd"), Some("DISPATCH"));
         let e = r#"{"cmd":"SET_ACTIVITY","data":{"code":4000,"message":"child \"activity\" fails"},"evt":"ERROR"}"#;
-        assert_eq!(string_field(e, "message"), Some(r#"child \"activity\" fails"#));
+        assert_eq!(
+            string_field(e, "message"),
+            Some(r#"child \"activity\" fails"#)
+        );
         assert_eq!(string_field(e, "nonce"), None);
     }
 }

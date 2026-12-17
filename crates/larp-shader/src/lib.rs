@@ -64,7 +64,9 @@ pub const SWITCHES: &[&str] = &[
     "LARP_LOOP_REPORT",
     "LARP_MESH_COUNTS",
     "LARP_MESH_EDGE_FLAGS",
+    "LARP_NATIVE_BIT_OPS",
     "LARP_NATIVE_HALF_OPS",
+    "LARP_QUAD_SWIZZLE",
     "LARP_SHADER_LOOP_LIMIT",
     "LARP_SHADER_OPT",
 ];
@@ -80,7 +82,10 @@ mod src_hash_tests {
     /// The files build.rs keys on, in its order: sorted in each folder,
     /// folders where they sort, without the rules' data files.
     fn keyed(root: &std::path::Path, dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
-        let mut entries: Vec<_> = std::fs::read_dir(root.join(dir)).unwrap().map(|e| e.unwrap().path()).collect();
+        let mut entries: Vec<_> = std::fs::read_dir(root.join(dir))
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .collect();
         entries.sort();
         for path in entries {
             let rel = path.strip_prefix(root).unwrap().to_path_buf();
@@ -101,7 +106,11 @@ mod src_hash_tests {
         let mut files = Vec::new();
         keyed(root, std::path::Path::new("src"), &mut files);
         assert!(files.iter().any(|f| f.ends_with("emit/lower.rs")));
-        assert!(!files.iter().any(|f| f.to_string_lossy().replace('\\', "/").contains("emit/by_hash/")));
+        assert!(!files.iter().any(|f| {
+            f.to_string_lossy()
+                .replace('\\', "/")
+                .contains("emit/by_hash/")
+        }));
         assert_eq!(digest(root, &files).unwrap(), super::SOURCES);
     }
 
@@ -126,21 +135,48 @@ mod src_hash_tests {
     #[test]
     fn code_counts() {
         let base = canonical(CODE).unwrap();
-        assert_ne!(canonical("pub fn f(a: u32) -> u32 {\n    a + 2\n}\n").unwrap(), base);
-        assert_ne!(canonical("pub fn f(a: u32) -> u32 {\n    a - 1\n}\n").unwrap(), base);
-        assert_ne!(canonical("pub fn g(a: u32) -> u32 {\n    a + 1\n}\n").unwrap(), base);
-        assert_ne!(canonical("fn h(a: &mut u32) { *a += 1; }").unwrap(), canonical("fn h(a: &mut u32) { *a -= 1; }").unwrap());
+        assert_ne!(
+            canonical("pub fn f(a: u32) -> u32 {\n    a + 2\n}\n").unwrap(),
+            base
+        );
+        assert_ne!(
+            canonical("pub fn f(a: u32) -> u32 {\n    a - 1\n}\n").unwrap(),
+            base
+        );
+        assert_ne!(
+            canonical("pub fn g(a: u32) -> u32 {\n    a + 1\n}\n").unwrap(),
+            base
+        );
+        assert_ne!(
+            canonical("fn h(a: &mut u32) { *a += 1; }").unwrap(),
+            canonical("fn h(a: &mut u32) { *a -= 1; }").unwrap()
+        );
         // A string's contents count, a doc comment's do not.
-        assert_ne!(canonical("const S: &str = \"a\";").unwrap(), canonical("const S: &str = \"b\";").unwrap());
-        assert_eq!(canonical("/// a\nconst S: u8 = 1;").unwrap(), canonical("/// b\nconst S: u8 = 1;").unwrap());
+        assert_ne!(
+            canonical("const S: &str = \"a\";").unwrap(),
+            canonical("const S: &str = \"b\";").unwrap()
+        );
+        assert_eq!(
+            canonical("/// a\nconst S: u8 = 1;").unwrap(),
+            canonical("/// b\nconst S: u8 = 1;").unwrap()
+        );
     }
 
     #[test]
     fn other_conditions_than_test_count() {
         let plain = canonical("fn f() {}\n").unwrap();
-        assert_ne!(canonical("fn f() {}\n#[cfg(not(test))]\nfn g() {}\n").unwrap(), plain);
-        assert_ne!(canonical("fn f() {}\n#[cfg(all(test, windows))]\nfn g() {}\n").unwrap(), plain);
-        assert_ne!(canonical("fn f() {}\n#[cfg_attr(test, allow(dead_code))]\nfn g() {}\n").unwrap(), plain);
+        assert_ne!(
+            canonical("fn f() {}\n#[cfg(not(test))]\nfn g() {}\n").unwrap(),
+            plain
+        );
+        assert_ne!(
+            canonical("fn f() {}\n#[cfg(all(test, windows))]\nfn g() {}\n").unwrap(),
+            plain
+        );
+        assert_ne!(
+            canonical("fn f() {}\n#[cfg_attr(test, allow(dead_code))]\nfn g() {}\n").unwrap(),
+            plain
+        );
     }
 
     /// Every file the key is made of parses (one that did not would go in
@@ -153,11 +189,14 @@ mod src_hash_tests {
         keyed(root, std::path::Path::new("src"), &mut files);
         for file in &files {
             let text = std::fs::read_to_string(root.join(file)).unwrap();
-            assert!(canonical(&text).is_ok(), "{} does not parse", file.display());
+            assert!(
+                canonical(&text).is_ok(),
+                "{} does not parse",
+                file.display()
+            );
         }
         assert!(files.len() > 30, "{} files", files.len());
         assert_eq!(super::SOURCES.len(), 64);
         assert_eq!(super::SOURCE_FILES.parse::<usize>().unwrap(), files.len());
     }
 }
-

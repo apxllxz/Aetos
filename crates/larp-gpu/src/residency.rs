@@ -43,7 +43,12 @@ const LOW: D3D12_RESIDENCY_PRIORITY = D3D12_RESIDENCY_PRIORITY_LOW;
 /// (normal, no call).
 pub(crate) fn of(pool: Pool) -> Option<D3D12_RESIDENCY_PRIORITY> {
     match pool {
-        Pool::AliasPool | Pool::Textures | Pool::FedHeap | Pool::Bind | Pool::FrameGen | Pool::Sharpen => Some(HIGH),
+        Pool::AliasPool
+        | Pool::Textures
+        | Pool::FedHeap
+        | Pool::Bind
+        | Pool::FrameGen
+        | Pool::Sharpen => Some(HIGH),
         Pool::Diagnostics => Some(LOW),
         Pool::Streamed
         | Pool::Copies
@@ -57,7 +62,11 @@ pub(crate) fn of(pool: Pool) -> Option<D3D12_RESIDENCY_PRIORITY> {
 /// Whether priorities are set (`LARP_RESIDENCY_PRIORITY`).
 fn on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    crate::perf_flags::env_bool(&ON, "LARP_RESIDENCY_PRIORITY", "residency priorities of the card memory the frame uses")
+    crate::perf_flags::env_bool(
+        &ON,
+        "LARP_RESIDENCY_PRIORITY",
+        "residency priorities of the card memory the frame uses",
+    )
 }
 
 /// Objects given a priority, and calls that failed.
@@ -74,8 +83,13 @@ pub(crate) fn set(object: &ID3D12Object, pool: Pool, place: Place) {
     if !on() {
         return;
     }
-    let Some(host) = crate::host::host() else { return };
-    let (Ok(device), Ok(pageable)) = (host.device.cast::<ID3D12Device1>(), object.cast::<ID3D12Pageable>()) else {
+    let Some(host) = crate::host::host() else {
+        return;
+    };
+    let (Ok(device), Ok(pageable)) = (
+        host.device.cast::<ID3D12Device1>(),
+        object.cast::<ID3D12Pageable>(),
+    ) else {
         failed(pool, "no ID3D12Device1 or not a pageable object");
         return;
     };
@@ -99,7 +113,11 @@ fn failed(pool: Pool, why: &str) {
     static SAID: AtomicBool = AtomicBool::new(false);
     FAILED.fetch_add(1, Relaxed);
     if !SAID.swap(true, Relaxed) {
-        tracing::warn!(pool = pool.name(), why, "residency priority: not set (said once; counted)");
+        tracing::warn!(
+            pool = pool.name(),
+            why,
+            "residency priority: not set (said once; counted)"
+        );
     }
 }
 
@@ -116,9 +134,12 @@ mod tests {
     fn every_frame_pools_are_high_and_the_rest_default() {
         for pool in crate::hostmem::POOLS {
             let want = match pool {
-                Pool::AliasPool | Pool::Textures | Pool::FedHeap | Pool::Bind | Pool::FrameGen | Pool::Sharpen => {
-                    Some(D3D12_RESIDENCY_PRIORITY_HIGH)
-                }
+                Pool::AliasPool
+                | Pool::Textures
+                | Pool::FedHeap
+                | Pool::Bind
+                | Pool::FrameGen
+                | Pool::Sharpen => Some(D3D12_RESIDENCY_PRIORITY_HIGH),
                 Pool::Diagnostics => Some(D3D12_RESIDENCY_PRIORITY_LOW),
                 _ => None,
             };

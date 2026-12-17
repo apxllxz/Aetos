@@ -19,9 +19,9 @@ const CATALOG_EN: &str = include_str!("../../../assets/achievements/catalog_en.t
 const CATALOG_PT_BR: &str = include_str!("../../../assets/achievements/catalog_pt-BR.tsv");
 
 const GAMERSCORE: [u32; COUNT] = [
-    5, 20, 20, 20, 20, 50, 10, 25, 15, 15, 25, 25, 100, 40, 20, 40, 15, 20, 10, 10, 15, 15, 15,
-    30, 20, 15, 10, 15, 30, 30, 5, 20, 20, 20, 10, 10, 10, 10, 40, 10, 20, 20, 5, 5, 5, 5, 5, 5,
-    5, 5, 20, 15, 15, 15,
+    5, 20, 20, 20, 20, 50, 10, 25, 15, 15, 25, 25, 100, 40, 20, 40, 15, 20, 10, 10, 15, 15, 15, 30,
+    20, 15, 10, 15, 30, 30, 5, 20, 20, 20, 10, 10, 10, 10, 40, 10, 20, 20, 5, 5, 5, 5, 5, 5, 5, 5,
+    20, 15, 15, 15,
 ];
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -47,16 +47,26 @@ struct CatalogRow {
 }
 
 fn parse_catalog(tsv: &'static str) -> Vec<CatalogRow> {
-    let mut rows = vec![CatalogRow { name: "Achievement", description: "" }; COUNT];
+    let mut rows = vec![
+        CatalogRow {
+            name: "Achievement",
+            description: ""
+        };
+        COUNT
+    ];
     for line in tsv.lines() {
         let mut parts = line.split('\t');
-        let (Some(id_s), Some(name), Some(desc)) = (parts.next(), parts.next(), parts.next()) else {
+        let (Some(id_s), Some(name), Some(desc)) = (parts.next(), parts.next(), parts.next())
+        else {
             continue;
         };
         if let Ok(id) = id_s.trim().parse::<usize>()
             && (1..=COUNT).contains(&id)
         {
-            rows[id - 1] = CatalogRow { name: name.trim(), description: desc.trim() };
+            rows[id - 1] = CatalogRow {
+                name: name.trim(),
+                description: desc.trim(),
+            };
         }
     }
     rows
@@ -79,17 +89,25 @@ pub struct Progress {
 
 impl Default for Progress {
     fn default() -> Self {
-        Self { items: [Entry::default(); COUNT] }
+        Self {
+            items: [Entry::default(); COUNT],
+        }
     }
 }
 
 fn idx(id: u64) -> Option<usize> {
-    if (1..=COUNT as u64).contains(&id) { Some((id - 1) as usize) } else { None }
+    if (1..=COUNT as u64).contains(&id) {
+        Some((id - 1) as usize)
+    } else {
+        None
+    }
 }
 
 impl Progress {
     pub fn apply(&mut self, id: u32, pct: u32, now: u64) -> bool {
-        let Some(pos) = idx(u64::from(id)) else { return false };
+        let Some(pos) = idx(u64::from(id)) else {
+            return false;
+        };
         if pct > 100 {
             return false;
         }
@@ -97,7 +115,11 @@ impl Progress {
         let first_unlock = pct == 100 && prev.unlocked_at == 0;
         self.items[pos] = Entry {
             pct: prev.pct.max(pct as u8),
-            unlocked_at: if first_unlock { now.max(1) } else { prev.unlocked_at },
+            unlocked_at: if first_unlock {
+                now.max(1)
+            } else {
+                prev.unlocked_at
+            },
         };
         first_unlock
     }
@@ -137,17 +159,25 @@ impl Progress {
         let mut p = Self::default();
         for line in text.lines() {
             let mut cols = line.split_ascii_whitespace();
-            let (Some(id), Some(pct), Some(at), None) = (cols.next(), cols.next(), cols.next(), cols.next()) else {
+            let (Some(id), Some(pct), Some(at), None) =
+                (cols.next(), cols.next(), cols.next(), cols.next())
+            else {
                 continue;
             };
-            let (Ok(id), Ok(pct), Ok(at)) = (id.parse::<u64>(), pct.parse::<u64>(), at.parse::<u64>()) else {
+            let (Ok(id), Ok(pct), Ok(at)) =
+                (id.parse::<u64>(), pct.parse::<u64>(), at.parse::<u64>())
+            else {
                 continue;
             };
             if let Some(pos) = idx(id) {
                 let e = &mut p.items[pos];
                 e.pct = e.pct.max(pct.min(100) as u8);
                 if at != 0 {
-                    e.unlocked_at = if e.unlocked_at == 0 { at } else { e.unlocked_at.min(at) };
+                    e.unlocked_at = if e.unlocked_at == 0 {
+                        at
+                    } else {
+                        e.unlocked_at.min(at)
+                    };
                 }
             }
         }
@@ -156,7 +186,10 @@ impl Progress {
 }
 
 fn now_unix() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
 }
 
 fn data_dir() -> PathBuf {
@@ -177,7 +210,12 @@ fn legacy_meritline_path() -> Option<PathBuf> {
     if root.is_empty() {
         return None;
     }
-    Some(PathBuf::from(root).join("victory").join("Achievements").join("progress.txt"))
+    Some(
+        PathBuf::from(root)
+            .join("victory")
+            .join("Achievements")
+            .join("progress.txt"),
+    )
 }
 
 fn write_atomic(path: &Path, text: &str) {
@@ -237,33 +275,45 @@ pub fn init() {
         let _ = TOAST_TX.set(Mutex::new(tx));
 
         // Toast worker: plays sound cue and shows Aetos D3D12 glassmorphism toast sequentially.
-        let _ = std::thread::Builder::new().name("aetos-achievements-toast".into()).spawn(move || {
-            while let Ok(ev) = rx.recv() {
-                play_unlock_sound(ev.score >= 30);
-                larp_gpu::overlay::show_toast(larp_gpu::overlay::ToastView {
-                    icon: larp_gpu::overlay::ToastIcon::Trophy,
-                    icon_id: Some(ev.id),
-                    kicker: Some(format!("ACHIEVEMENT UNLOCKED  ·  +{} G", ev.score)),
-                    title: ev.name,
-                    subtitle: ev.description,
-                });
-                std::thread::sleep(Duration::from_secs(5));
-                larp_gpu::overlay::hide_top();
-                std::thread::sleep(Duration::from_millis(350));
-            }
-        });
+        let _ = std::thread::Builder::new()
+            .name("aetos-achievements-toast".into())
+            .spawn(move || {
+                while let Ok(ev) = rx.recv() {
+                    play_unlock_sound(ev.score >= 30);
+                    larp_gpu::overlay::show_toast(larp_gpu::overlay::ToastView {
+                        icon: larp_gpu::overlay::ToastIcon::Trophy,
+                        icon_id: Some(ev.id),
+                        kicker: Some(format!("ACHIEVEMENT UNLOCKED  ·  +{} G", ev.score)),
+                        title: ev.name,
+                        subtitle: ev.description,
+                    });
+                    std::thread::sleep(Duration::from_secs(5));
+                    larp_gpu::overlay::hide_top();
+                    std::thread::sleep(Duration::from_millis(350));
+                }
+            });
 
         // Playtime tracker: records active session seconds per UTC day to `data/playtime.txt`.
-        let _ = std::thread::Builder::new().name("aetos-playtime".into()).spawn(|| {
-            let path = data_dir().join("playtime.txt");
-            loop {
-                std::thread::sleep(Duration::from_secs(60));
-                record_playtime_seconds(&path, 60);
-            }
-        });
+        let _ = std::thread::Builder::new()
+            .name("aetos-playtime".into())
+            .spawn(|| {
+                let path = data_dir().join("playtime.txt");
+                loop {
+                    std::thread::sleep(Duration::from_secs(60));
+                    record_playtime_seconds(&path, 60);
+                }
+            });
 
-        let (unlocked, score) = state_lock().lock().map(|g| g.unlocked_stats()).unwrap_or((0, 0));
-        tracing::info!(unlocked, total = COUNT, gamerscore = score, "achievements: native engine ready");
+        let (unlocked, score) = state_lock()
+            .lock()
+            .map(|g| g.unlocked_stats())
+            .unwrap_or((0, 0));
+        tracing::info!(
+            unlocked,
+            total = COUNT,
+            gamerscore = score,
+            "achievements: native engine ready"
+        );
     });
 }
 
@@ -291,7 +341,10 @@ pub fn list() -> Vec<AchievementView> {
 
 /// Returns `(unlocked_count, total_count, unlocked_score, total_score)`.
 pub fn summary() -> (usize, usize, u32, u32) {
-    let (n, g) = state_lock().lock().map(|s| s.unlocked_stats()).unwrap_or((0, 0));
+    let (n, g) = state_lock()
+        .lock()
+        .map(|s| s.unlocked_stats())
+        .unwrap_or((0, 0));
     (n, COUNT, g, TOTAL_SCORE)
 }
 
@@ -301,7 +354,9 @@ pub fn on_http_body(body: &[u8]) {
     if body.len() > 64 * 1024 || !body.windows(14).any(|w| w == b"progressUpdate") {
         return;
     }
-    let Ok(text) = std::str::from_utf8(body) else { return };
+    let Ok(text) = std::str::from_utf8(body) else {
+        return;
+    };
     let updates = parse_update(text);
     if updates.is_empty() {
         return;
@@ -311,7 +366,9 @@ pub fn on_http_body(body: &[u8]) {
     let mut changed = false;
     if let Ok(mut guard) = state_lock().lock() {
         for (id, pct) in updates {
-            let Some(pos) = idx(u64::from(id)) else { continue };
+            let Some(pos) = idx(u64::from(id)) else {
+                continue;
+            };
             let prev = guard.items[pos];
             let first = guard.apply(id, pct, now);
             if guard.items[pos] != prev {
@@ -336,7 +393,12 @@ pub fn on_http_body(body: &[u8]) {
             if let Some(tx) = TOAST_TX.get()
                 && let Ok(sender) = tx.lock()
             {
-                let _ = sender.send(ToastEvent { id, name, description: desc, score });
+                let _ = sender.send(ToastEvent {
+                    id,
+                    name,
+                    description: desc,
+                    score,
+                });
             }
         }
     }
@@ -358,7 +420,11 @@ fn play_unlock_sound(rare: bool) {
             return None;
         }
         let p = GetProcAddress(h, b"PlaySoundW\0".as_ptr());
-        if p.is_null() { None } else { Some(std::mem::transmute(p)) }
+        if p.is_null() {
+            None
+        } else {
+            Some(std::mem::transmute(p))
+        }
     }) else {
         return;
     };
@@ -367,16 +433,31 @@ fn play_unlock_sound(rare: bool) {
     const SND_NODEFAULT: u32 = 0x0002;
     const SND_FILENAME: u32 = 0x0002_0000;
 
-    let Ok(exe) = std::env::current_exe() else { return };
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
     let Some(bin) = exe.parent() else { return };
-    let file = bin.join("achievements").join(if rare { "unlock-rare.wav" } else { "unlock.wav" });
+    let file = bin.join("achievements").join(if rare {
+        "unlock-rare.wav"
+    } else {
+        "unlock.wav"
+    });
     if !file.is_file() {
         return;
     }
-    let wide: Vec<u16> = file.as_os_str().to_string_lossy().encode_utf16().chain(std::iter::once(0)).collect();
+    let wide: Vec<u16> = file
+        .as_os_str()
+        .to_string_lossy()
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
     // SAFETY: valid NUL-terminated UTF-16 path; asynchronous playback.
     unsafe {
-        let _ = play_sound(wide.as_ptr(), std::ptr::null_mut(), SND_FILENAME | SND_ASYNC | SND_NODEFAULT);
+        let _ = play_sound(
+            wide.as_ptr(),
+            std::ptr::null_mut(),
+            SND_FILENAME | SND_ASYNC | SND_NODEFAULT,
+        );
     }
 }
 
@@ -432,7 +513,12 @@ impl<'a> Cursor<'a> {
     }
 
     fn peek(&mut self) -> Option<u8> {
-        while self.text.as_bytes().get(self.pos).is_some_and(|&c| matches!(c, b' ' | b'\t' | b'\r' | b'\n')) {
+        while self
+            .text
+            .as_bytes()
+            .get(self.pos)
+            .is_some_and(|&c| matches!(c, b' ' | b'\t' | b'\r' | b'\n'))
+        {
             self.pos += 1;
         }
         self.text.as_bytes().get(self.pos).copied()
@@ -466,7 +552,8 @@ impl<'a> Cursor<'a> {
                             }
                             self.pos += 1;
                         }
-                    } else if !matches!(esc, b'"' | b'\\' | b'/' | b'b' | b'f' | b'n' | b'r' | b't') {
+                    } else if !matches!(esc, b'"' | b'\\' | b'/' | b'b' | b'f' | b'n' | b'r' | b't')
+                    {
                         return None;
                     }
                 }
@@ -539,7 +626,12 @@ impl<'a> Cursor<'a> {
             self.string()?.parse::<u32>().ok()
         } else {
             let start = self.pos;
-            while self.text.as_bytes().get(self.pos).is_some_and(|c| c.is_ascii_digit()) {
+            while self
+                .text
+                .as_bytes()
+                .get(self.pos)
+                .is_some_and(|c| c.is_ascii_digit())
+            {
                 self.pos += 1;
             }
             self.text.get(start..self.pos)?.parse::<u32>().ok()
@@ -659,8 +751,20 @@ mod tests {
         assert!(!a.apply(13, 46, 5000));
         let text = a.to_text();
         let b = Progress::from_text(&text);
-        assert_eq!(b.items[0], Entry { pct: 100, unlocked_at: 5000 });
-        assert_eq!(b.items[12], Entry { pct: 46, unlocked_at: 0 });
+        assert_eq!(
+            b.items[0],
+            Entry {
+                pct: 100,
+                unlocked_at: 5000
+            }
+        );
+        assert_eq!(
+            b.items[12],
+            Entry {
+                pct: 46,
+                unlocked_at: 0
+            }
+        );
         assert_eq!(b.unlocked_stats(), (1, 5));
     }
 }

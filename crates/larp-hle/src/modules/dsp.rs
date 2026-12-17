@@ -205,8 +205,13 @@ struct ConvolutionState {
 impl ConvolutionState {
     /// Parses a partitioned frequency-domain IR for mono 1024-sample convolution.
     fn from_desc(desc: &StreamDesc) -> Option<Self> {
-        let (kind, frames, channels, ir_floats, ir) =
-            (desc.kind, desc.frames, desc.channels, desc.ir_floats, desc.ir);
+        let (kind, frames, channels, ir_floats, ir) = (
+            desc.kind,
+            desc.frames,
+            desc.channels,
+            desc.ir_floats,
+            desc.ir,
+        );
         if kind != CONVOLUTION || channels != 1 || frames != BLOCK_SIZE as u32 || ir.is_null() {
             return None;
         }
@@ -252,8 +257,10 @@ impl ConvolutionState {
 
         let head = self.ring_head;
         let head_offset = head * HALF_BINS;
-        self.ring_re[head_offset..head_offset + HALF_BINS].copy_from_slice(&self.fft_re[..HALF_BINS]);
-        self.ring_im[head_offset..head_offset + HALF_BINS].copy_from_slice(&self.fft_im[..HALF_BINS]);
+        self.ring_re[head_offset..head_offset + HALF_BINS]
+            .copy_from_slice(&self.fft_re[..HALF_BINS]);
+        self.ring_im[head_offset..head_offset + HALF_BINS]
+            .copy_from_slice(&self.fft_im[..HALF_BINS]);
 
         let split = head_offset + HALF_BINS;
         let (ring_re_first, ring_re_second) = self.ring_re.split_at(split);
@@ -577,10 +584,10 @@ mod tests {
         for (i, &sample) in output.iter().enumerate() {
             let n = (BLOCK_SIZE + i) as f32;
             let gain = 0.25 + 0.5 * (i as f32 / BLOCK_SIZE as f32);
-            let expected =
-                2.0 * (2.0 * std::f32::consts::PI * 4.0 * n / FFT_SIZE as f32).cos()
-                    * IFFT_SCALE
-                    * gain;
+            let expected = 2.0
+                * (2.0 * std::f32::consts::PI * 4.0 * n / FFT_SIZE as f32).cos()
+                * IFFT_SCALE
+                * gain;
             assert!(
                 (sample - expected).abs() < 1e-5,
                 "sample {i}: got {sample}, expected {expected}"
@@ -665,10 +672,7 @@ mod tests {
             let desc = make_desc(kind, BLOCK_SIZE as u32, channels, &[]);
             let mut status_ptr = std::ptr::null();
             let mut stream = std::ptr::null_mut();
-            assert_eq!(
-                XDspActivate(dsp, &desc, &mut status_ptr, &mut stream),
-                S_OK
-            );
+            assert_eq!(XDspActivate(dsp, &desc, &mut status_ptr, &mut stream), S_OK);
             assert!(!status_ptr.is_null());
             assert!(!stream.is_null());
 
@@ -703,7 +707,8 @@ mod tests {
         let mut re = [0.0f32; FFT_SIZE];
         let mut im = [0.0f32; FFT_SIZE];
         let orig_re: [f32; FFT_SIZE] = std::array::from_fn(|i| ((i * 17) as f32 * 0.031).sin());
-        let orig_im: [f32; FFT_SIZE] = std::array::from_fn(|i| ((i * 11) as f32 * 0.019).cos() * 0.5);
+        let orig_im: [f32; FFT_SIZE] =
+            std::array::from_fn(|i| ((i * 11) as f32 * 0.019).cos() * 0.5);
         re.copy_from_slice(&orig_re);
         im.copy_from_slice(&orig_im);
 
@@ -713,7 +718,10 @@ mod tests {
         for i in 0..FFT_SIZE {
             let err_re = (re[i] * inv_n - orig_re[i]).abs();
             let err_im = (im[i] * inv_n - orig_im[i]).abs();
-            assert!(err_re < 1e-4 && err_im < 1e-4, "roundtrip mismatch at {i}: {err_re}, {err_im}");
+            assert!(
+                err_re < 1e-4 && err_im < 1e-4,
+                "roundtrip mismatch at {i}: {err_re}, {err_im}"
+            );
         }
 
         // 3 partitions: process 5 blocks so ring_head wraps completely twice and exercises split_at.
@@ -738,8 +746,10 @@ mod tests {
             x_re[..BLOCK_SIZE].copy_from_slice(&input);
             fft(&mut x_re, &mut x_im, false);
             let head = step % partitions;
-            ref_ring_re[head * HALF_BINS..(head + 1) * HALF_BINS].copy_from_slice(&x_re[..HALF_BINS]);
-            ref_ring_im[head * HALF_BINS..(head + 1) * HALF_BINS].copy_from_slice(&x_im[..HALF_BINS]);
+            ref_ring_re[head * HALF_BINS..(head + 1) * HALF_BINS]
+                .copy_from_slice(&x_re[..HALF_BINS]);
+            ref_ring_im[head * HALF_BINS..(head + 1) * HALF_BINS]
+                .copy_from_slice(&x_im[..HALF_BINS]);
 
             x_re.fill(0.0);
             x_im.fill(0.0);

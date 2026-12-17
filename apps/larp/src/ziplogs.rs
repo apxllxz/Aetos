@@ -145,7 +145,11 @@ pub fn run() -> Result<()> {
     // one (the same version the `--version` line prints).
     entries.push((
         "version.txt".to_owned(),
-        format!("Aetos {}\n", option_env!("LARP_VERSION").unwrap_or("aetos-1.8")).into_bytes(),
+        format!(
+            "Aetos {}\n",
+            option_env!("LARP_VERSION").unwrap_or("aetos-1.8")
+        )
+        .into_bytes(),
     ));
     let mut add_file = |zip_name: String, path: &Path| add_text_file(&mut entries, zip_name, path);
 
@@ -207,8 +211,13 @@ pub fn run() -> Result<()> {
     if entries.is_empty() {
         println!("No log files found yet.");
     }
-    let kb = fs::metadata(&zip_path).map_or(0, |m| m.len()).div_ceil(1024);
-    println!("Logs zipped ({kb} KB, Windows username stripped): {}", zip_path.display());
+    let kb = fs::metadata(&zip_path)
+        .map_or(0, |m| m.len())
+        .div_ceil(1024);
+    println!(
+        "Logs zipped ({kb} KB, Windows username stripped): {}",
+        zip_path.display()
+    );
     Ok(())
 }
 

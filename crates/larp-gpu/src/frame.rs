@@ -169,10 +169,10 @@ pub(crate) extern "system" fn wait(
         // 33 ms cap), which frame generation shows as a judder.
         let begun = *LAST_BEGIN.lock().unwrap_or_else(|e| e.into_inner());
         let now = Instant::now();
-        wait = begun.map_or(Duration::ZERO, |b| (b + clock_interval()).saturating_duration_since(now));
-    } else if limit >= wait
-        && tick > last(kind).load(Ordering::Relaxed) + 1
-    {
+        wait = begun.map_or(Duration::ZERO, |b| {
+            (b + clock_interval()).saturating_duration_since(now)
+        });
+    } else if limit >= wait && tick > last(kind).load(Ordering::Relaxed) + 1 {
         tick -= 1;
         wait = Duration::ZERO;
     }
@@ -189,7 +189,13 @@ pub(crate) extern "system" fn wait(
             let now = Instant::now();
             let mut begun = LAST_BEGIN.lock().unwrap_or_else(|e| e.into_inner());
             let target = begun.map_or(now, |b| b + clock_interval());
-            *begun = Some(if now.saturating_duration_since(target) < Duration::from_millis(2) { target } else { now });
+            *begun = Some(
+                if now.saturating_duration_since(target) < Duration::from_millis(2) {
+                    target
+                } else {
+                    now
+                },
+            );
         }
         S_OK
     };

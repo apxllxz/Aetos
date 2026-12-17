@@ -38,7 +38,12 @@ pub(crate) fn frame(draws: u64) {
 
 /// The pipelines' progress as shown (`None`: not shown).
 pub(crate) fn shaders(progress: Option<(u64, u64)>) {
-    SHADERS.store(progress.map_or(0, |(made, of)| (of.min(u32::MAX as u64) << 32) | made.min(u32::MAX as u64)), Relaxed);
+    SHADERS.store(
+        progress.map_or(0, |(made, of)| {
+            (of.min(u32::MAX as u64) << 32) | made.min(u32::MAX as u64)
+        }),
+        Relaxed,
+    );
 }
 
 /// The state as it stands.

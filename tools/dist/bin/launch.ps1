@@ -19,7 +19,7 @@ if (-not (Test-Path $title)) { throw "no game at ${title}: run configure.cmd aga
 
 # options.ini: `key = value` lines, `;` starts a comment. A key left out keeps the value below.
 $ini = Join-Path $here 'options.ini'
-$opt = @{ frame_rate = 'default'; stream_budget = 'default'; wave_lanes = 'default'; darner_mouse = 'default'; fsr_fg_version = 'default'; gpu_debug = 'on'; mesh_counts = 'default'; heap_first_lane = 'default'; audio_gain = 'default'; audio_reverb = 'on'; byte_views = 'default'; shader_replace = 'on' ; pipeline_wait = 'full'; cpu_cores = 'fast'; compile_threads = 'max'; leave_out = 'none'; fg_hudless = 'on'; heap_nonuniform = 'default'; no_live_quads = 'default'; amd_leave_out = 'default'; defer_discards = 'off'; pipeline_hold = 'all'; fg_proxy = 'off'; antilag2 = 'menu'; xess_fg = 'off'; game_taa = 'auto'; prompts = 'auto'; bindings_only = 'off' }
+$opt = @{ frame_rate = 'default'; stream_budget = 'default'; wave_lanes = 'default'; darner_mouse = 'default'; fsr_fg_version = 'default'; gpu_debug = 'on'; mesh_counts = 'default'; heap_first_lane = 'default'; audio_gain = 'default'; audio_reverb = 'on'; byte_views = 'default'; shader_replace = 'pr1029' ; pipeline_wait = 'full'; cpu_cores = 'fast'; compile_threads = 'max'; leave_out = 'none'; fg_hudless = 'on'; heap_nonuniform = 'default'; no_live_quads = 'default'; amd_leave_out = 'default'; defer_discards = 'off'; pipeline_hold = 'all'; fg_proxy = 'off'; antilag2 = 'menu'; xess_fg = 'off'; game_taa = 'auto'; prompts = 'auto'; bindings_only = 'off' }
 if (Test-Path $ini) {
     foreach ($line in Get-Content $ini) {
         $t = ($line -replace '[;#].*$', '').Trim()
@@ -110,8 +110,8 @@ if ($opt['audio_reverb'] -notin 'on', 'off') {
 if ($opt['byte_views'] -notin 'default', 'off') {
     throw "${ini}: byte_views is default or off, not $($opt['byte_views'])"
 }
-if ($opt['shader_replace'] -notin 'on', 'off') {
-    throw "${ini}: shader_replace is on or off, not $($opt['shader_replace'])"
+if ($opt['shader_replace'] -notin 'on', 'off', 'pr1029') {
+    throw "${ini}: shader_replace is on, off or pr1029, not $($opt['shader_replace'])"
 }
 
 # Intel XeSS frame generation: Intel's own SDK release, fetched once into bin\xess when xess_fg asks for it
@@ -143,6 +143,14 @@ $xess = $opt['xess_fg'] -ne 'off' -and (Get-Xess)
 
 # Only these switches: none taken over from the shell this is started in.
 Get-ChildItem env:LARP_* | ForEach-Object { Remove-Item "env:$($_.Name)" }
+# Use the previously stable eight recording threads.
+$env:LARP_SUBRENDER_WORKERS = '8'
+# Experimental test: native DXIL integer operations and queue tracing.
+$env:LARP_NATIVE_BIT_OPS = '1'
+$env:AETOS_QUEUE_TRACE = '1'
+# All vendor-neutral shader optimizer passes, including WIDE masked loads.
+$env:LARP_SHADER_OPT = '0x3FF'
+$env:LARP_QUAD_SWIZZLE = '1'
 $env:LARP_CACHE_DIR = Join-Path $here 'cache'
 $env:LARP_DATA_DIR = Join-Path $here 'data'
 if ($opt['frame_rate'] -ne 'default') { $env:LARP_FRAME_RATE = $opt['frame_rate'] }
@@ -187,6 +195,7 @@ if ($opt['audio_reverb'] -eq 'off') { $env:LARP_DSP_CONVOLVE = '0' }
 if ($opt['byte_views'] -eq 'off') { $env:LARP_BYTE_VIEWS = '0' }
 # No replacement shaders: an empty folder of them (LARP_SHADER_REPLACE names a folder; '0' was read as one and larp quit).
 if ($opt['shader_replace'] -eq 'off') { $none = Join-Path $bin 'shader-replace-none'; New-Item -ItemType Directory -Force $none | Out-Null; $env:LARP_SHADER_REPLACE = $none }
+elseif ($opt['shader_replace'] -eq 'pr1029') { $env:LARP_SHADER_REPLACE = Join-Path $bin 'shader-replace-pr1029' }
 
 $logs = Join-Path $here 'logs'
 New-Item -ItemType Directory -Force $env:LARP_CACHE_DIR, $env:LARP_DATA_DIR, $logs | Out-Null

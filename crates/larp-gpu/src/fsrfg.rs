@@ -35,10 +35,12 @@
 //! before it and shows both, paced by its own thread, as on Windows.
 
 use std::ffi::c_void;
-use std::sync::{Arc, Mutex, OnceLock};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
+use std::sync::{Arc, Mutex, OnceLock};
 
-use windows::Win32::Graphics::Direct3D12::{D3D12_VIEWPORT, ID3D12GraphicsCommandList, ID3D12Resource};
+use windows::Win32::Graphics::Direct3D12::{
+    D3D12_VIEWPORT, ID3D12GraphicsCommandList, ID3D12Resource,
+};
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT, DXGI_FORMAT_R16G16B16A16_FLOAT};
 use windows::core::Interface;
 
@@ -200,7 +202,12 @@ const _: () = {
 
 /// The context's creation flags for these inputs and pictures; a context
 /// is made again when they change.
-pub(crate) fn flags(depth_inverted: bool, vectors_jittered: bool, vectors_at_output: bool, picture: DXGI_FORMAT) -> u32 {
+pub(crate) fn flags(
+    depth_inverted: bool,
+    vectors_jittered: bool,
+    vectors_at_output: bool,
+    picture: DXGI_FORMAT,
+) -> u32 {
     let mut flags = 0;
     for (on, flag) in [
         (depth_inverted, DEPTH_INVERTED),
@@ -231,7 +238,9 @@ pub(crate) fn frame_geometry(
 ) -> ([u32; 2], [i32; 4]) {
     let display = proxy_display.unwrap_or(picture);
     let [width, height] = display.map(|extent| extent as i32);
-    let (Some(_), Some(vp)) = (proxy_display, viewport) else { return (display, [0, 0, width, height]) };
+    let (Some(_), Some(vp)) = (proxy_display, viewport) else {
+        return (display, [0, 0, width, height]);
+    };
     let x = (vp.TopLeftX.round() as i32).clamp(0, width);
     let y = (vp.TopLeftY.round() as i32).clamp(0, height);
     let right = ((vp.TopLeftX + vp.Width).round() as i32).clamp(x, width);
@@ -247,8 +256,14 @@ mod tests {
     fn proxy_uses_composited_4k_buffer_for_1440p_scene() {
         let picture = [2560, 1440];
         let back_buffer = [3840, 2160];
-        assert_eq!(frame_geometry(picture, Some(back_buffer), None), (back_buffer, [0, 0, 3840, 2160]));
-        assert_eq!(frame_geometry(picture, None, None), (picture, [0, 0, 2560, 1440]));
+        assert_eq!(
+            frame_geometry(picture, Some(back_buffer), None),
+            (back_buffer, [0, 0, 3840, 2160])
+        );
+        assert_eq!(
+            frame_geometry(picture, None, None),
+            (picture, [0, 0, 2560, 1440])
+        );
     }
 
     #[test]
@@ -318,19 +333,28 @@ pub(crate) fn proxy() -> bool {
 pub(crate) fn wrap(
     swap_chain: windows::Win32::Graphics::Dxgi::IDXGISwapChain3,
     queue: &windows::Win32::Graphics::Direct3D12::ID3D12CommandQueue,
-) -> Result<windows::Win32::Graphics::Dxgi::IDXGISwapChain3, Option<windows::Win32::Graphics::Dxgi::IDXGISwapChain3>> {
+) -> Result<
+    windows::Win32::Graphics::Dxgi::IDXGISwapChain3,
+    Option<windows::Win32::Graphics::Dxgi::IDXGISwapChain3>,
+> {
     use windows::Win32::Graphics::Dxgi::{IDXGISwapChain3, IDXGISwapChain4};
     if !proxy_asked() || proxy() {
         return Err(Some(swap_chain));
     }
     let Some(api) = ffx::api() else {
-        tracing::warn!("FSR frame generation: AMD's swap chain was asked for, but there is no FidelityFX runtime");
+        tracing::warn!(
+            "FSR frame generation: AMD's swap chain was asked for, but there is no FidelityFX runtime"
+        );
         return Err(Some(swap_chain));
     };
-    let Ok(four) = swap_chain.cast::<IDXGISwapChain4>() else { return Err(Some(swap_chain)) };
+    let Ok(four) = swap_chain.cast::<IDXGISwapChain4>() else {
+        return Err(Some(swap_chain));
+    };
     drop(swap_chain);
     let offered = ffx::versions(ffx::CREATE_FGSWAPCHAIN_WRAP_DX12);
-    let wanted = std::env::var("LARP_FSR_SWAPCHAIN_VERSION").ok().filter(|v| !v.trim().is_empty());
+    let wanted = std::env::var("LARP_FSR_SWAPCHAIN_VERSION")
+        .ok()
+        .filter(|v| !v.trim().is_empty());
     let pick = match &wanted {
         Some(w) => offered.iter().find(|(_, name)| name.contains(w.trim())),
         // 3.1 unless asked: on an RX 9070 XT the 4.0 swap chain took the card down as its frame
@@ -350,35 +374,56 @@ pub(crate) fn wrap(
         version: SWAP_CHAIN_VERSION,
     };
     let mut override_version = OverrideVersion {
-        header: Header { kind: ffx::OVERRIDE_VERSION, next: &mut version.header },
+        header: Header {
+            kind: ffx::OVERRIDE_VERSION,
+            next: &mut version.header,
+        },
         id: pick.map_or(0, |(id, _)| *id),
     };
-    let chained: *mut Header = if pick.is_some() { &mut override_version.header } else { &mut version.header };
+    let chained: *mut Header = if pick.is_some() {
+        &mut override_version.header
+    } else {
+        &mut version.header
+    };
     let mut desc = WrapDx12 {
-        header: Header { kind: ffx::CREATE_FGSWAPCHAIN_WRAP_DX12, next: chained },
+        header: Header {
+            kind: ffx::CREATE_FGSWAPCHAIN_WRAP_DX12,
+            next: chained,
+        },
         swap_chain: &mut raw,
         queue: queue.as_raw(),
     };
     let mut handle: ffx::Context = std::ptr::null_mut();
     // SAFETY: descriptions that live until the call returns; a live swap chain and queue.
-    let result = { let _vt = crate::vramtrace::scope(crate::vramtrace::Site::Ffx); unsafe { (api.create)(&mut handle, &mut desc.header, std::ptr::null()) } };
+    let result = {
+        let _vt = crate::vramtrace::scope(crate::vramtrace::Site::Ffx);
+        unsafe { (api.create)(&mut handle, &mut desc.header, std::ptr::null()) }
+    };
     if result != OK || handle.is_null() || raw.is_null() {
         // What `raw` holds now is not ours: the runtime released the layer's swap chain.
-        tracing::warn!(result, "FSR frame generation: AMD's swap chain could not be made; the layer makes its own again");
+        tracing::warn!(
+            result,
+            "FSR frame generation: AMD's swap chain could not be made; the layer makes its own again"
+        );
         return Err(None);
     }
     // SAFETY: the one reference of ours, to the swap chain the call left there.
     let back = unsafe { IDXGISwapChain4::from_raw(raw) };
     SWAP_CONTEXT.store(handle as usize, Relaxed);
     let provider = ffx::provider(&mut handle).unwrap_or_else(|| "?".to_owned());
-    tracing::info!(provider, "FSR frame generation: AMD's swap chain presents and paces the frames");
+    tracing::info!(
+        provider,
+        "FSR frame generation: AMD's swap chain presents and paces the frames"
+    );
     back.cast::<IDXGISwapChain3>().map_err(|_| None)
 }
 
 /// AMD's swap chain calls this during Present to record frame generation
 /// (`FfxApiFrameGenerationDispatchFunc`). The handle is the user context.
 unsafe extern "C" fn generation_callback(params: *mut Header, context: *mut c_void) -> u32 {
-    let Some(api) = ffx::api() else { return ffx::ERROR };
+    let Some(api) = ffx::api() else {
+        return ffx::ERROR;
+    };
     let mut handle: ffx::Context = context;
     // SAFETY: the runtime's description and a live context of ours (the
     // swap chain is told to stop calling before it is destroyed).
@@ -405,8 +450,12 @@ pub(crate) fn set_interface(interface: Option<PresentUi>) {
 
 fn wait_for_presents() -> Result<(), u32> {
     let mut swap = SWAP_CONTEXT.load(Relaxed) as ffx::Context;
-    let Some(api) = ffx::api() else { return Err(ffx::ERROR) };
-    let wait = WaitForPresents { header: Header::new(ffx::DISPATCH_FGSWAPCHAIN_WAIT_FOR_PRESENTS_DX12) };
+    let Some(api) = ffx::api() else {
+        return Err(ffx::ERROR);
+    };
+    let wait = WaitForPresents {
+        header: Header::new(ffx::DISPATCH_FGSWAPCHAIN_WAIT_FOR_PRESENTS_DX12),
+    };
     // SAFETY: the swap chain context is kept for the run.
     let result = unsafe { (api.dispatch)(&mut swap, &wait.header) };
     if result == OK { Ok(()) } else { Err(result) }
@@ -485,11 +534,20 @@ fn views(host: &crate::host::Host) -> Option<&'static Views> {
                 NodeMask: 0,
             };
             // SAFETY: plain object creation on the host device.
-            let heap: ID3D12DescriptorHeap = unsafe { host.device.CreateDescriptorHeap(&desc) }.ok()?;
+            let heap: ID3D12DescriptorHeap =
+                unsafe { host.device.CreateDescriptorHeap(&desc) }.ok()?;
             // SAFETY: as above.
             let start = unsafe { heap.GetCPUDescriptorHandleForHeapStart() }.ptr;
-            let step = unsafe { host.device.GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV) } as usize;
-            Some(Views { heap, start, step, next: AtomicUsize::new(0) })
+            let step = unsafe {
+                host.device
+                    .GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV)
+            } as usize;
+            Some(Views {
+                heap,
+                start,
+                step,
+                next: AtomicUsize::new(0),
+            })
         })
         .as_ref()
 }
@@ -520,7 +578,9 @@ fn count_shown() {
 unsafe extern "C" fn present_callback(params: *mut PresentParams, _context: *mut c_void) -> u32 {
     use windows::Win32::Graphics::Direct3D12::*;
     count_shown();
-    let Some(host) = crate::host::host() else { return ffx::ERROR };
+    let Some(host) = crate::host::host() else {
+        return ffx::ERROR;
+    };
     // SAFETY: the runtime's description, live through the call.
     let p = unsafe { &*params };
     // SAFETY: borrowed pointers the runtime gives for the call.
@@ -555,12 +615,24 @@ unsafe extern "C" fn present_callback(params: *mut PresentParams, _context: *mut
         to(output, last, D3D12_RESOURCE_STATE_RENDER_TARGET);
         last = D3D12_RESOURCE_STATE_RENDER_TARGET;
         let slot = views.next.fetch_add(1, Relaxed) % VIEW_RING;
-        let target = D3D12_CPU_DESCRIPTOR_HANDLE { ptr: views.start + slot * views.step };
+        let target = D3D12_CPU_DESCRIPTOR_HANDLE {
+            ptr: views.start + slot * views.step,
+        };
         // SAFETY: a slot of our own heap and the runtime's live buffer.
         unsafe { host.device.CreateRenderTargetView(output, None, target) };
         let _ = &views.heap;
         for (plane, viewed) in &interface.planes {
-            crate::planes::record_to(host, list, target, interface.size, interface.format, plane, *viewed, true, interface.viewport);
+            crate::planes::record_to(
+                host,
+                list,
+                target,
+                interface.size,
+                interface.format,
+                plane,
+                *viewed,
+                true,
+                interface.viewport,
+            );
         }
     }
     if let Some(panels) = interface.as_deref().and_then(|ui| ui.panels.as_ref()) {
@@ -621,11 +693,17 @@ impl Context {
         if result == OK {
             self.configured_onto.store(0, Relaxed);
         } else {
-            tracing::warn!(result, "FSR frame generation: AMD's swap chain could not be disabled");
+            tracing::warn!(
+                result,
+                "FSR frame generation: AMD's swap chain could not be disabled"
+            );
         }
         match wait_for_presents() {
             Ok(()) => set_interface(None),
-            Err(result) => tracing::warn!(result, "FSR frame generation: AMD's presents could not be drained"),
+            Err(result) => tracing::warn!(
+                result,
+                "FSR frame generation: AMD's presents could not be drained"
+            ),
         }
     }
 }
@@ -637,9 +715,15 @@ impl Drop for Context {
         // Every list of ours that named the context has run.
         // SAFETY: a context the runtime made.
         // Traced as its making is, so the tracer's sum for the contexts is what they hold now.
-        let result = { let _vt = crate::vramtrace::scope(crate::vramtrace::Site::Ffx); unsafe { (api.destroy)(&mut self.handle, std::ptr::null()) } };
+        let result = {
+            let _vt = crate::vramtrace::scope(crate::vramtrace::Site::Ffx);
+            unsafe { (api.destroy)(&mut self.handle, std::ptr::null()) }
+        };
         if result != OK {
-            tracing::warn!(result, "FSR frame generation: the context could not be destroyed");
+            tracing::warn!(
+                result,
+                "FSR frame generation: the context could not be destroyed"
+            );
         }
     }
 }
@@ -683,17 +767,41 @@ pub(crate) struct Frame<'a> {
 impl Context {
     /// A context for pictures of `size` and `format`, from inputs of
     /// `render` at most, with creation `flags` ([`flags`]).
-    pub(crate) fn make(size: [u32; 2], format: DXGI_FORMAT, render: [u32; 2], flags: u32) -> Result<Context, String> {
+    pub(crate) fn make(
+        size: [u32; 2],
+        format: DXGI_FORMAT,
+        render: [u32; 2],
+        flags: u32,
+    ) -> Result<Context, String> {
         let api = ffx::api().ok_or("no FidelityFX runtime")?;
         // One creation, with the chain made anew for it: the version of the headers, the
         // pinned version if any (`LARP_FSR_FG_VERSION`), the backend.
         let create = |pin: Option<u64>| -> Result<(u32, ffx::Context), String> {
             let mut backend = ffx::backend().ok_or("no host device")?;
-            let mut over = OverrideVersion { header: Header { kind: ffx::OVERRIDE_VERSION, next: &mut backend.header }, id: pin.unwrap_or(0) };
-            let after: *mut Header = if pin.is_some() { &mut over.header } else { &mut backend.header };
-            let mut version = CreateVersion { header: Header { kind: ffx::CREATE_FRAMEGENERATION_VERSION, next: after }, version: HEADERS_VERSION };
+            let mut over = OverrideVersion {
+                header: Header {
+                    kind: ffx::OVERRIDE_VERSION,
+                    next: &mut backend.header,
+                },
+                id: pin.unwrap_or(0),
+            };
+            let after: *mut Header = if pin.is_some() {
+                &mut over.header
+            } else {
+                &mut backend.header
+            };
+            let mut version = CreateVersion {
+                header: Header {
+                    kind: ffx::CREATE_FRAMEGENERATION_VERSION,
+                    next: after,
+                },
+                version: HEADERS_VERSION,
+            };
             let mut desc = CreateDesc {
-                header: Header { kind: ffx::CREATE_FRAMEGENERATION, next: &mut version.header },
+                header: Header {
+                    kind: ffx::CREATE_FRAMEGENERATION,
+                    next: &mut version.header,
+                },
                 flags,
                 display: size,
                 max_render: render,
@@ -702,30 +810,55 @@ impl Context {
             let mut handle: ffx::Context = std::ptr::null_mut();
             // SAFETY: a chain of descriptions that live until the call returns;
             // no allocation callbacks.
-            let result = { let _vt = crate::vramtrace::scope(crate::vramtrace::Site::Ffx); unsafe { (api.create)(&mut handle, &mut desc.header, std::ptr::null()) } };
+            let result = {
+                let _vt = crate::vramtrace::scope(crate::vramtrace::Site::Ffx);
+                unsafe { (api.create)(&mut handle, &mut desc.header, std::ptr::null()) }
+            };
             Ok((result, handle))
         };
         let pinned = pinned_version();
         let (mut result, mut handle) = create(pinned.as_ref().map(|(id, _)| *id))?;
         if pinned.is_some() && (result != OK || handle.is_null()) {
             // The pin refused: the runtime's own pick, as without the switch.
-            tracing::warn!(result, "FSR frame generation: the pinned version was refused; made with the newest instead");
+            tracing::warn!(
+                result,
+                "FSR frame generation: the pinned version was refused; made with the newest instead"
+            );
             (result, handle) = create(None)?;
         }
         if result != OK || handle.is_null() {
-            return Err(format!("the context could not be made (FidelityFX {result})"));
+            return Err(format!(
+                "the context could not be made (FidelityFX {result})"
+            ));
         }
         let provider = ffx::provider(&mut handle).unwrap_or_else(|| "?".to_owned());
         let mut usage = MemoryUsage::default();
-        let mut query = MemoryQuery { header: Header::new(ffx::QUERY_FRAMEGENERATION_GPU_MEMORY_USAGE), usage: &mut usage };
+        let mut query = MemoryQuery {
+            header: Header::new(ffx::QUERY_FRAMEGENERATION_GPU_MEMORY_USAGE),
+            usage: &mut usage,
+        };
         // SAFETY: a context the runtime made; it writes the usage.
-        let memory = if unsafe { (api.query)(&mut handle, &mut query.header) } == OK { usage.total } else { 0 };
-        Ok(Context { handle, configured_onto: AtomicUsize::new(0), next: AtomicU64::new(0), provider, memory })
+        let memory = if unsafe { (api.query)(&mut handle, &mut query.header) } == OK {
+            usage.total
+        } else {
+            0
+        };
+        Ok(Context {
+            handle,
+            configured_onto: AtomicUsize::new(0),
+            next: AtomicU64::new(0),
+            provider,
+            memory,
+        })
     }
 
     /// Records the generation of the frame before `f`'s picture on `list`;
     /// Err: the call that failed and its code.
-    pub(crate) fn generate(&self, list: &ID3D12GraphicsCommandList, f: &Frame) -> Result<(), String> {
+    pub(crate) fn generate(
+        &self,
+        list: &ID3D12GraphicsCommandList,
+        f: &Frame,
+    ) -> Result<(), String> {
         let api = ffx::api().ok_or("no FidelityFX runtime")?;
         let frame = self.next.fetch_add(1, Relaxed);
         let mut handle = self.handle;
@@ -739,13 +872,27 @@ impl Context {
             swap_chain: f.swap_chain,
             // Under AMD's swap chain: the interface drawn over every
             // picture it shows, real or generated.
-            present_callback: if onto { present_callback as *const c_void } else { std::ptr::null() },
+            present_callback: if onto {
+                present_callback as *const c_void
+            } else {
+                std::ptr::null()
+            },
             present_callback_context: std::ptr::null_mut(),
-            generation_callback: if onto { generation_callback as *const c_void } else { std::ptr::null() },
-            generation_callback_context: if onto { self.handle } else { std::ptr::null_mut() },
+            generation_callback: if onto {
+                generation_callback as *const c_void
+            } else {
+                std::ptr::null()
+            },
+            generation_callback_context: if onto {
+                self.handle
+            } else {
+                std::ptr::null_mut()
+            },
             enabled: true,
             allow_async: false,
-            hudless: f.hudless.map_or(Resource::NONE, |t| ffx::resource(t, ffx::STATE_COMPUTE_READ)),
+            hudless: f.hudless.map_or(Resource::NONE, |t| {
+                ffx::resource(t, ffx::STATE_COMPUTE_READ)
+            }),
             flags: own_flags,
             only_generated: false,
             rect: f.rect,

@@ -41,7 +41,11 @@ impl File {
         // A byte order mark (an editor's "UTF-8 with BOM") would otherwise
         // stay on the first line and hide its key, as `controls.ini` skips it.
         File {
-            lines: text.trim_start_matches('\u{FEFF}').lines().map(str::to_owned).collect(),
+            lines: text
+                .trim_start_matches('\u{FEFF}')
+                .lines()
+                .map(str::to_owned)
+                .collect(),
         }
     }
 
@@ -104,7 +108,9 @@ impl File {
     /// Whether the file has a page's section header.
     pub(super) fn has_section(&self, page: Page) -> bool {
         let header = format!("[{}]", section(page));
-        self.lines.iter().any(|l| l.trim().eq_ignore_ascii_case(&header))
+        self.lines
+            .iter()
+            .any(|l| l.trim().eq_ignore_ascii_case(&header))
     }
 
     /// The value of the key's last line, if the file has it.
@@ -153,7 +159,9 @@ pub(super) fn values(setting: &Setting) -> String {
 pub(super) fn when(when: When) -> String {
     match when {
         When::Now => "Takes effect at once.".into(),
-        When::Reset => "Takes effect at once: the title makes its renderer's resources again.".into(),
+        When::Reset => {
+            "Takes effect at once: the title makes its renderer's resources again.".into()
+        }
         When::Start(why) => format!("Takes effect at the next start ({why})."),
     }
 }
@@ -163,15 +171,23 @@ pub(super) fn when_localized(when: When) -> String {
     match when {
         When::Now => larp_core::i18n::text("menu.effect.now").to_owned(),
         When::Reset => larp_core::i18n::text("menu.effect.reset").to_owned(),
-        When::Start(why) => larp_core::i18n::format("menu.effect.start", &[&localize_start_reason(why)]),
+        When::Start(why) => {
+            larp_core::i18n::format("menu.effect.start", &[&localize_start_reason(why)])
+        }
     }
 }
 
 fn localize_start_reason(why: &str) -> &str {
     let key = match why {
-        "the title makes its window and back buffers at this size once, at start" => "setting.start_reason.resolution",
-        "no hook of the condition of the settings manager's update" => "setting.start_reason.no_update_hook",
-        "neither DLSS nor FSR is there, or no hook of the title's frame reset" => "setting.start_reason.no_upscaler_or_reset",
+        "the title makes its window and back buffers at this size once, at start" => {
+            "setting.start_reason.resolution"
+        }
+        "no hook of the condition of the settings manager's update" => {
+            "setting.start_reason.no_update_hook"
+        }
+        "neither DLSS nor FSR is there, or no hook of the title's frame reset" => {
+            "setting.start_reason.no_upscaler_or_reset"
+        }
         _ => return why,
     };
     larp_core::i18n::text(key)
@@ -270,7 +286,13 @@ mod tests {
         let file = File::parse(&default_text());
         assert!(file.has_section(Page::Discord));
         assert_eq!(file.strays().count(), 0);
-        for key in ["discord_rpc", "discord_details", "discord_state", "discord_timer", "discord_image"] {
+        for key in [
+            "discord_rpc",
+            "discord_details",
+            "discord_state",
+            "discord_timer",
+            "discord_image",
+        ] {
             assert_eq!(file.value(key), Some("default"), "{key}");
         }
         assert_eq!(file.value("discord_details_text"), Some(""));
@@ -278,7 +300,8 @@ mod tests {
         // Every key of the file is an option's or one of the texts.
         for e in file.entries() {
             assert!(
-                SETTINGS.iter().any(|s| s.key == e.key) || larp_game::settings::DISCORD_TEXT_KEYS.contains(&e.key),
+                SETTINGS.iter().any(|s| s.key == e.key)
+                    || larp_game::settings::DISCORD_TEXT_KEYS.contains(&e.key),
                 "{}",
                 e.key
             );
@@ -290,7 +313,10 @@ mod tests {
         let mut file = File::parse("[picture]\nreflex = on\n\n[discord]\ndiscord_rpc = on\n");
         file.set("discord_state_text", "Cruising", Page::Discord);
         file.set("discord_details", "chapter", Page::Discord);
-        assert_eq!(file.text(), "[picture]\nreflex = on\n\n[discord]\ndiscord_rpc = on\ndiscord_state_text = Cruising\ndiscord_details = chapter\n");
+        assert_eq!(
+            file.text(),
+            "[picture]\nreflex = on\n\n[discord]\ndiscord_rpc = on\ndiscord_state_text = Cruising\ndiscord_details = chapter\n"
+        );
         assert_eq!(file.value("discord_state_text"), Some("Cruising"));
         assert!(!File::parse("[picture]\n").has_section(Page::Discord));
     }

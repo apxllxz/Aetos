@@ -176,7 +176,9 @@ fn mouse_and_keyboard(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) 
             mnk::on_raw_input(lparam);
             return Some(0);
         }
-        wm::WM_SETCURSOR if mnk::native_mouse_enabled() && (lparam & 0xffff) == wm::HTCLIENT as isize => {
+        wm::WM_SETCURSOR
+            if mnk::native_mouse_enabled() && (lparam & 0xffff) == wm::HTCLIENT as isize =>
+        {
             // SAFETY: plain cursor calls on the window's thread.
             unsafe {
                 wm::SetCursor(if mnk::mouse_captured() {
@@ -187,7 +189,11 @@ fn mouse_and_keyboard(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) 
             }
             return Some(1);
         }
-        wm::WM_LBUTTONDOWN | wm::WM_LBUTTONUP | wm::WM_RBUTTONDOWN | wm::WM_RBUTTONUP | wm::WM_MBUTTONDOWN
+        wm::WM_LBUTTONDOWN
+        | wm::WM_LBUTTONUP
+        | wm::WM_RBUTTONDOWN
+        | wm::WM_RBUTTONUP
+        | wm::WM_MBUTTONDOWN
         | wm::WM_MBUTTONUP => {
             if mnk::on_button(message) {
                 return Some(0);
@@ -279,7 +285,12 @@ extern "system" fn window_proc(
                     return 1;
                 }
                 WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_RBUTTONDOWN => {
-                    let mut rc = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+                    let mut rc = RECT {
+                        left: 0,
+                        top: 0,
+                        right: 0,
+                        bottom: 0,
+                    };
                     // SAFETY: valid hwnd and stack RECT.
                     unsafe { wm::GetClientRect(hwnd, &mut rc) };
                     let cw = (rc.right - rc.left).max(0) as u32;
@@ -327,7 +338,9 @@ extern "system" fn window_proc(
     if let Some(answer) = mouse_and_keyboard(hwnd, message, wparam, lparam) {
         return answer;
     }
-    if !super::gameinput::mnk::enabled() && super::gameinput::mouse::handle_window_message(hwnd, message, wparam, lparam) {
+    if !super::gameinput::mnk::enabled()
+        && super::gameinput::mouse::handle_window_message(hwnd, message, wparam, lparam)
+    {
         return 0;
     }
     // Swallow F10 and F12 key messages before they reach the title's WndProc so

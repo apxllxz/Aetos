@@ -43,7 +43,10 @@ pub(super) fn achievement_icon(id: u32) -> Option<Arc<IconBitmap>> {
 fn load_icon_from_disk(id: u32) -> Option<IconBitmap> {
     let exe = std::env::current_exe().ok()?;
     let bin = exe.parent()?;
-    let path = bin.join("achievements").join("icons").join(format!("{id}.png"));
+    let path = bin
+        .join("achievements")
+        .join("icons")
+        .join(format!("{id}.png"));
     if !path.is_file() {
         return None;
     }
@@ -108,10 +111,12 @@ fn decode_png_gdiplus(path: &std::path::Path) -> Option<IconBitmap> {
         reserved: usize,
     }
 
-    type FnStartup = unsafe extern "system" fn(*mut usize, *const GdiplusStartupInput, *mut c_void) -> i32;
+    type FnStartup =
+        unsafe extern "system" fn(*mut usize, *const GdiplusStartupInput, *mut c_void) -> i32;
     type FnCreateFromFile = unsafe extern "system" fn(*const u16, *mut *mut c_void) -> i32;
     type FnGetDim = unsafe extern "system" fn(*mut c_void, *mut u32) -> i32;
-    type FnLockBits = unsafe extern "system" fn(*mut c_void, *const RectI, u32, i32, *mut BitmapData) -> i32;
+    type FnLockBits =
+        unsafe extern "system" fn(*mut c_void, *const RectI, u32, i32, *mut BitmapData) -> i32;
     type FnUnlockBits = unsafe extern "system" fn(*mut c_void, *mut BitmapData) -> i32;
     type FnDispose = unsafe extern "system" fn(*mut c_void) -> i32;
 
@@ -127,13 +132,30 @@ fn decode_png_gdiplus(path: &std::path::Path) -> Option<IconBitmap> {
     static API: OnceLock<Option<GdipApi>> = OnceLock::new();
     let api = API
         .get_or_init(|| unsafe {
-            let startup: FnStartup = std::mem::transmute(dynload::load_proc(b"gdiplus.dll\0", b"GdiplusStartup\0")?);
-            let create: FnCreateFromFile = std::mem::transmute(dynload::load_proc(b"gdiplus.dll\0", b"GdipCreateBitmapFromFile\0")?);
-            let width: FnGetDim = std::mem::transmute(dynload::load_proc(b"gdiplus.dll\0", b"GdipGetImageWidth\0")?);
-            let height: FnGetDim = std::mem::transmute(dynload::load_proc(b"gdiplus.dll\0", b"GdipGetImageHeight\0")?);
-            let lock: FnLockBits = std::mem::transmute(dynload::load_proc(b"gdiplus.dll\0", b"GdipBitmapLockBits\0")?);
-            let unlock: FnUnlockBits = std::mem::transmute(dynload::load_proc(b"gdiplus.dll\0", b"GdipBitmapUnlockBits\0")?);
-            let dispose: FnDispose = std::mem::transmute(dynload::load_proc(b"gdiplus.dll\0", b"GdipDisposeImage\0")?);
+            let startup: FnStartup =
+                std::mem::transmute(dynload::load_proc(b"gdiplus.dll\0", b"GdiplusStartup\0")?);
+            let create: FnCreateFromFile = std::mem::transmute(dynload::load_proc(
+                b"gdiplus.dll\0",
+                b"GdipCreateBitmapFromFile\0",
+            )?);
+            let width: FnGetDim = std::mem::transmute(dynload::load_proc(
+                b"gdiplus.dll\0",
+                b"GdipGetImageWidth\0",
+            )?);
+            let height: FnGetDim = std::mem::transmute(dynload::load_proc(
+                b"gdiplus.dll\0",
+                b"GdipGetImageHeight\0",
+            )?);
+            let lock: FnLockBits = std::mem::transmute(dynload::load_proc(
+                b"gdiplus.dll\0",
+                b"GdipBitmapLockBits\0",
+            )?);
+            let unlock: FnUnlockBits = std::mem::transmute(dynload::load_proc(
+                b"gdiplus.dll\0",
+                b"GdipBitmapUnlockBits\0",
+            )?);
+            let dispose: FnDispose =
+                std::mem::transmute(dynload::load_proc(b"gdiplus.dll\0", b"GdipDisposeImage\0")?);
 
             let mut token: usize = 0;
             let input = GdiplusStartupInput {
@@ -145,7 +167,14 @@ fn decode_png_gdiplus(path: &std::path::Path) -> Option<IconBitmap> {
             if startup(&mut token, &input, std::ptr::null_mut()) != 0 {
                 return None;
             }
-            Some(GdipApi { create, width, height, lock, unlock, dispose })
+            Some(GdipApi {
+                create,
+                width,
+                height,
+                lock,
+                unlock,
+                dispose,
+            })
         })
         .as_ref()?;
 
@@ -174,7 +203,12 @@ fn decode_png_gdiplus(path: &std::path::Path) -> Option<IconBitmap> {
         return None;
     }
 
-    let rect = RectI { x: 0, y: 0, w: width as i32, h: height as i32 };
+    let rect = RectI {
+        x: 0,
+        y: 0,
+        w: width as i32,
+        h: height as i32,
+    };
     let mut data = BitmapData {
         width: 0,
         height: 0,
@@ -183,7 +217,15 @@ fn decode_png_gdiplus(path: &std::path::Path) -> Option<IconBitmap> {
         scan0: std::ptr::null_mut(),
         reserved: 0,
     };
-    let locked = unsafe { (api.lock)(bmp, &rect, IMAGE_LOCK_MODE_READ, PIXEL_FORMAT_32BPP_ARGB, &mut data) == 0 };
+    let locked = unsafe {
+        (api.lock)(
+            bmp,
+            &rect,
+            IMAGE_LOCK_MODE_READ,
+            PIXEL_FORMAT_32BPP_ARGB,
+            &mut data,
+        ) == 0
+    };
     if !locked || data.scan0.is_null() {
         unsafe {
             let _ = (api.dispose)(bmp);
@@ -213,7 +255,11 @@ fn decode_png_gdiplus(path: &std::path::Path) -> Option<IconBitmap> {
         let _ = (api.dispose)(bmp);
     }
 
-    Some(IconBitmap { width, height, rgba })
+    Some(IconBitmap {
+        width,
+        height,
+        rgba,
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -223,7 +269,10 @@ fn decode_png_gdiplus(path: &std::path::Path) -> Option<IconBitmap> {
 fn ui_sounds_enabled() -> bool {
     static ENABLED: OnceLock<bool> = OnceLock::new();
     *ENABLED.get_or_init(|| {
-        !matches!(std::env::var("AETOS_UI_SOUNDS").as_deref(), Ok("0" | "false" | "off"))
+        !matches!(
+            std::env::var("AETOS_UI_SOUNDS").as_deref(),
+            Ok("0" | "false" | "off")
+        )
     })
 }
 

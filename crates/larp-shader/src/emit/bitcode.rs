@@ -7,6 +7,7 @@
 
 use std::collections::HashMap;
 
+mod dom;
 pub mod opt;
 mod pairs;
 
@@ -357,17 +358,26 @@ impl Module {
             Op::Bin(op, a, b) => {
                 let (a, b) = (*a, *b);
                 match op {
-                    Bin::LShr => literal(b).filter(|&s| s < 32).map_or(u32::MAX, |s| bound(a) >> s),
-                    Bin::Shl => literal(b).filter(|&s| s < 32).map_or(u32::MAX, |s| bound(a).saturating_mul(1 << s)),
+                    Bin::LShr => literal(b)
+                        .filter(|&s| s < 32)
+                        .map_or(u32::MAX, |s| bound(a) >> s),
+                    Bin::Shl => literal(b)
+                        .filter(|&s| s < 32)
+                        .map_or(u32::MAX, |s| bound(a).saturating_mul(1 << s)),
                     Bin::And => literal(b).or_else(|| literal(a)).unwrap_or(u32::MAX),
                     Bin::Add => bound(a).saturating_add(bound(b)),
                     Bin::Mul => bound(a).saturating_mul(bound(b)),
                     _ => u32::MAX,
                 }
             }
-            Op::Call(f, args) if self.funcs[*f as usize].name == "dx.op.binary.i32"
-                && args.len() == 3 && literal(args[0]) == Some(40) => {
-                literal(args[2]).or_else(|| literal(args[1])).unwrap_or(u32::MAX)
+            Op::Call(f, args)
+                if self.funcs[*f as usize].name == "dx.op.binary.i32"
+                    && args.len() == 3
+                    && literal(args[0]) == Some(40) =>
+            {
+                literal(args[2])
+                    .or_else(|| literal(args[1]))
+                    .unwrap_or(u32::MAX)
             }
             Op::Select(_, yes, no) => bound(*yes).max(bound(*no)),
             Op::Cast(Cast::ZExt, x) => match self.types[self.type_of(*x).0 as usize] {
@@ -401,24 +411,45 @@ impl Module {
     }
 
     #[cfg(all(test, windows))]
-    pub(super) fn typed_buffer_accesses(&self) -> impl Iterator<Item = (&str, [i64; 2], Option<i64>)> {
+    pub(super) fn typed_buffer_accesses(
+        &self,
+    ) -> impl Iterator<Item = (&str, [i64; 2], Option<i64>)> {
         self.insts.iter().filter_map(move |inst| {
-            let Op::Call(func, args) = &inst.op else { return None };
+            let Op::Call(func, args) = &inst.op else {
+                return None;
+            };
             let name = self.funcs[*func as usize].name.as_str();
             let store = name.starts_with("dx.op.bufferStore.");
             if !store && !name.starts_with("dx.op.bufferLoad.") {
                 return None;
             }
-            let V::Inst(handle) = *args.get(1)? else { return None };
-            let Op::Call(annotate, props) = &self.insts[handle as usize].op else { return None };
+            let V::Inst(handle) = *args.get(1)? else {
+                return None;
+            };
+            let Op::Call(annotate, props) = &self.insts[handle as usize].op else {
+                return None;
+            };
             if self.funcs[*annotate as usize].name != "dx.op.annotateHandle" {
                 return None;
             }
-            let V::Const(props) = *props.get(2)? else { return None };
-            let Const::Aggregate(values) = &self.consts[props as usize].1 else { return None };
-            let [kind, format] = values.as_slice() else { return None };
-            let props = [self.int_value(V::Const(*kind))?, self.int_value(V::Const(*format))?];
-            let mask = if store { self.int_value(*args.last()?) } else { None };
+            let V::Const(props) = *props.get(2)? else {
+                return None;
+            };
+            let Const::Aggregate(values) = &self.consts[props as usize].1 else {
+                return None;
+            };
+            let [kind, format] = values.as_slice() else {
+                return None;
+            };
+            let props = [
+                self.int_value(V::Const(*kind))?,
+                self.int_value(V::Const(*format))?,
+            ];
+            let mask = if store {
+                self.int_value(*args.last()?)
+            } else {
+                None
+            };
             Some((name, props, mask))
         })
     }
@@ -542,8 +573,13 @@ impl Module {
         let TypeDef::Func(r, params) = &self.types[self.funcs[f as usize].ty.0 as usize] else {
             return false;
         };
-        *r == ret && params.len() == args.len() + 1 && params[0] == opcode_ty
-            && params[1..].iter().copied().eq(args.iter().map(|&a| self.type_of(a)))
+        *r == ret
+            && params.len() == args.len() + 1
+            && params[0] == opcode_ty
+            && params[1..]
+                .iter()
+                .copied()
+                .eq(args.iter().map(|&a| self.type_of(a)))
     }
 
     pub fn call(&mut self, block: usize, f: V, args: Vec<V>) -> V {
@@ -823,7 +859,9 @@ impl Module {
             b = idom[b];
         };
         for u in rpo {
-            let Some(Term::CondBr(c, t, f)) = self.blocks[u].term else { continue };
+            let Some(Term::CondBr(c, t, f)) = self.blocks[u].term else {
+                continue;
+            };
             if t == f || !dominates(t, u) || !dominates(f, u) {
                 continue;
             }
@@ -864,7 +902,11 @@ impl Module {
             b = idom[b];
         };
         for &h in &rpo {
-            let mut back: Vec<usize> = preds[h].iter().copied().filter(|&u| dominates(h, u)).collect();
+            let mut back: Vec<usize> = preds[h]
+                .iter()
+                .copied()
+                .filter(|&u| dominates(h, u))
+                .collect();
             back.sort_unstable();
             back.dedup();
             if back.len() < 2 {
@@ -874,9 +916,14 @@ impl Module {
             self.terminate(latch, Term::Br(h));
             for p in self.blocks[h].phis.clone() {
                 let ty = self.insts[p as usize].ty;
-                let Op::Phi(incoming) = self.insts[p as usize].op.clone() else { continue };
-                let (round, mut kept): (Vec<_>, Vec<_>) = incoming.into_iter().partition(|x| back.contains(&x.1));
-                let Some(&(first, _)) = round.first() else { continue };
+                let Op::Phi(incoming) = self.insts[p as usize].op.clone() else {
+                    continue;
+                };
+                let (round, mut kept): (Vec<_>, Vec<_>) =
+                    incoming.into_iter().partition(|x| back.contains(&x.1));
+                let Some(&(first, _)) = round.first() else {
+                    continue;
+                };
                 let v = if round.iter().all(|x| x.0 == first) {
                     first
                 } else {
@@ -1030,14 +1077,12 @@ impl Module {
         w.record(2, &chars("dxil-ms-dx"));
         w.record(
             3,
-            &chars(
-                if self.type_ids.contains_key(&TypeDef::Half) {
-                    // DXIL native low precision uses natural 8- and 16-bit alignment.
-                    "e-m:e-p:32:32-i1:32-i8:8-i16:16-i32:32-i64:64-f16:16-f32:32-f64:64-n8:16:32:64"
-                } else {
-                    "e-m:e-p:32:32-i1:32-i8:32-i16:32-i32:32-i64:64-f16:32-f32:32-f64:64-n8:16:32:64"
-                },
-            ),
+            &chars(if self.type_ids.contains_key(&TypeDef::Half) {
+                // DXIL native low precision uses natural 8- and 16-bit alignment.
+                "e-m:e-p:32:32-i1:32-i8:8-i16:16-i32:32-i64:64-f16:16-f32:32-f64:64-n8:16:32:64"
+            } else {
+                "e-m:e-p:32:32-i1:32-i8:32-i16:32-i32:32-i64:64-f16:32-f32:32-f64:64-n8:16:32:64"
+            }),
         );
         let first_const = (self.globals.len() + self.funcs.len()) as u64;
         for g in &self.globals {
@@ -1529,7 +1574,6 @@ mod tests {
         assert_eq!(m.u32_upper_bound(sum, 5), 255 * 4 + 128);
         let product = m.bin(b, Bin::Mul, byte, shift);
         assert_eq!(m.u32_upper_bound(product, 5), 255 * 128);
-
     }
 
     fn make_module_with_discard() -> (Module, V) {
@@ -1613,8 +1657,12 @@ mod tests {
                 assert_eq!(m.int_value(normal_val), Some(0));
                 // `cond_ret` combined c1 | c2 via Bin::Or
                 let cond_val = inc.iter().find(|&&(_, b)| b == cond_ret).unwrap().0;
-                let V::Inst(or_id) = cond_val else { panic!("expected Or inst") };
-                assert!(matches!(m.insts[or_id as usize].op, Op::Bin(Bin::Or, a, b) if a == c1 && b == c2));
+                let V::Inst(or_id) = cond_val else {
+                    panic!("expected Or inst")
+                };
+                assert!(
+                    matches!(m.insts[or_id as usize].op, Op::Bin(Bin::Or, a, b) if a == c1 && b == c2)
+                );
             }
             other => panic!("expected Phi, got {other:?}"),
         }
@@ -1748,8 +1796,14 @@ mod tests {
             let phi_id = m.blocks[exit].phis[0];
             match &m.insts[phi_id as usize].op {
                 Op::Phi(inc) => {
-                    assert_eq!(m.int_value(inc.iter().find(|&&(_, b)| b == b1).unwrap().0), Some(0));
-                    assert_eq!(m.int_value(inc.iter().find(|&&(_, b)| b == b2).unwrap().0), Some(-1));
+                    assert_eq!(
+                        m.int_value(inc.iter().find(|&&(_, b)| b == b1).unwrap().0),
+                        Some(0)
+                    );
+                    assert_eq!(
+                        m.int_value(inc.iter().find(|&&(_, b)| b == b2).unwrap().0),
+                        Some(-1)
+                    );
                 }
                 other => panic!("expected Phi, got {other:?}"),
             }

@@ -57,7 +57,10 @@ impl Conn {
     /// Connects to the first Discord pipe that answers the handshake for
     /// `client_id`.
     pub fn connect(client_id: &str) -> io::Result<Conn> {
-        let mut last = io::Error::new(io::ErrorKind::NotFound, "Discord is not running (no discord-ipc pipe)");
+        let mut last = io::Error::new(
+            io::ErrorKind::NotFound,
+            "Discord is not running (no discord-ipc pipe)",
+        );
         for index in 0..10 {
             let path = format!(r"\\.\pipe\discord-ipc-{index}");
             let pipe = match OpenOptions::new().read(true).write(true).open(&path) {
@@ -68,7 +71,11 @@ impl Conn {
                     continue;
                 }
             };
-            let mut conn = Conn { pipe, index, nonce: 0 };
+            let mut conn = Conn {
+                pipe,
+                index,
+                nonce: 0,
+            };
             match conn.handshake(client_id) {
                 Ok(()) => return Ok(conn),
                 Err(e) => last = e,
@@ -118,7 +125,11 @@ impl Conn {
                 std::ptr::null_mut(),
             )
         };
-        if ok == 0 { Err(io::Error::last_os_error()) } else { Ok(avail) }
+        if ok == 0 {
+            Err(io::Error::last_os_error())
+        } else {
+            Ok(avail)
+        }
     }
 
     /// The next whole frame, answering pings; waits until `deadline`.
@@ -148,7 +159,10 @@ impl Conn {
                 continue;
             }
             if Instant::now() >= deadline {
-                return Err(io::Error::new(io::ErrorKind::TimedOut, "Discord did not answer"));
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "Discord did not answer",
+                ));
             }
             std::thread::sleep(Duration::from_millis(20));
         }
@@ -168,7 +182,10 @@ impl Conn {
     pub fn set_activity(&mut self, activity: Option<&str>) -> io::Result<()> {
         self.nonce += 1;
         let nonce = self.nonce;
-        self.send(OP_FRAME, &payload::set_activity(std::process::id(), activity, nonce))?;
+        self.send(
+            OP_FRAME,
+            &payload::set_activity(std::process::id(), activity, nonce),
+        )?;
         let deadline = Instant::now() + Duration::from_secs(5);
         let want = nonce.to_string();
         loop {
@@ -222,7 +239,10 @@ mod tests {
             character: Some("Test character".into()),
             ..payload::Info::default()
         };
-        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64;
         let a = payload::activity(&config, &info, now).unwrap();
         conn.set_activity(Some(&a)).expect("the presence set");
         println!("presence set: {a}");

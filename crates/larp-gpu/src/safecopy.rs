@@ -193,9 +193,12 @@ unsafe fn read_in_place(dst: *mut u8, src: *const u8, len: usize) -> bool {
 
 #[cfg(target_arch = "x86_64")]
 fn install() {
-    use windows_sys::Win32::Foundation::{EXCEPTION_ACCESS_VIOLATION, EXCEPTION_IN_PAGE_ERROR, NTSTATUS};
+    use windows_sys::Win32::Foundation::{
+        EXCEPTION_ACCESS_VIOLATION, EXCEPTION_IN_PAGE_ERROR, NTSTATUS,
+    };
     use windows_sys::Win32::System::Diagnostics::Debug::{
-        AddVectoredExceptionHandler, EXCEPTION_CONTINUE_EXECUTION, EXCEPTION_CONTINUE_SEARCH, EXCEPTION_POINTERS,
+        AddVectoredExceptionHandler, EXCEPTION_CONTINUE_EXECUTION, EXCEPTION_CONTINUE_SEARCH,
+        EXCEPTION_POINTERS,
     };
     unsafe extern "system" fn on_fault(info: *mut EXCEPTION_POINTERS) -> i32 {
         // SAFETY: the system passes the exception being dispatched and the
@@ -203,7 +206,9 @@ fn install() {
         unsafe {
             let r = &*(*info).ExceptionRecord;
             let code = r.ExceptionCode;
-            if code != EXCEPTION_ACCESS_VIOLATION as NTSTATUS && code != EXCEPTION_IN_PAGE_ERROR as NTSTATUS {
+            if code != EXCEPTION_ACCESS_VIOLATION as NTSTATUS
+                && code != EXCEPTION_IN_PAGE_ERROR as NTSTATUS
+            {
                 return EXCEPTION_CONTINUE_SEARCH;
             }
             let context = &mut *(*info).ContextRecord;
@@ -324,7 +329,8 @@ pub(crate) fn step_read(how: u8) {
 /// (steps, bytes).
 #[cfg(feature = "diagnostics")]
 static STEPS: [[[std::sync::atomic::AtomicU64; 2]; how::N]; crate::host::StepFrom::N] =
-    [const { [const { [const { std::sync::atomic::AtomicU64::new(0) }; 2] }; how::N] }; crate::host::StepFrom::N];
+    [const { [const { [const { std::sync::atomic::AtomicU64::new(0) }; 2] }; how::N] };
+        crate::host::StepFrom::N];
 
 /// Diagnostics: counts a step of `from` of `len` bytes that went `how`.
 #[cfg(feature = "diagnostics")]
@@ -343,7 +349,12 @@ pub(crate) fn steps_line(frames: f64) {
     for from in crate::host::StepFrom::ALL {
         let r: Vec<[f64; 2]> = STEPS[from as usize]
             .iter()
-            .map(|r| [r[0].swap(0, Relaxed) as f64 / frames, r[1].swap(0, Relaxed) as f64 / 1e6 / frames])
+            .map(|r| {
+                [
+                    r[0].swap(0, Relaxed) as f64 / frames,
+                    r[1].swap(0, Relaxed) as f64 / 1e6 / frames,
+                ]
+            })
             .collect();
         let (steps, mb) = r.iter().fold((0.0, 0.0), |(n, b), r| (n + r[0], b + r[1]));
         if steps == 0.0 {
@@ -487,7 +498,10 @@ pub(crate) fn read(src: *const u8, dst: *mut u8, len: usize) -> bool {
 
 #[cfg(all(test, target_arch = "x86_64"))]
 mod tests {
-    use super::{SMALL_COPY_MAX, copy_known, install, larp_read_in_place, larp_read_in_place_small, read_in_place};
+    use super::{
+        SMALL_COPY_MAX, copy_known, install, larp_read_in_place, larp_read_in_place_small,
+        read_in_place,
+    };
 
     #[test]
     fn small_copy_matches_exact_bytes_across_lengths_and_alignments() {
@@ -498,8 +512,38 @@ mod tests {
         }
         let mut dst = vec![0xA5u8; SMALL_COPY_MAX + 256];
         let lengths = [
-            0, 1, 2, 3, 4, 5, 7, 8, 9, 15, 16, 17, 31, 32, 33, 47, 48, 63, 64, 65, 95, 96, 127, 128, 129, 255, 256,
-            512, 1023, SMALL_COPY_MAX, SMALL_COPY_MAX + 1, SMALL_COPY_MAX + 137,
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            7,
+            8,
+            9,
+            15,
+            16,
+            17,
+            31,
+            32,
+            33,
+            47,
+            48,
+            63,
+            64,
+            65,
+            95,
+            96,
+            127,
+            128,
+            129,
+            255,
+            256,
+            512,
+            1023,
+            SMALL_COPY_MAX,
+            SMALL_COPY_MAX + 1,
+            SMALL_COPY_MAX + 137,
         ];
         for len in lengths {
             for src_off in [0usize, 1, 7, 15, 31] {
@@ -521,21 +565,48 @@ mod tests {
     #[test]
     fn small_and_large_copy_recover_cleanly_from_faults() {
         use windows_sys::Win32::System::Memory::{
-            MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_NOACCESS, PAGE_READWRITE, VirtualAlloc, VirtualFree,
-            VirtualProtect,
+            MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_NOACCESS, PAGE_READWRITE, VirtualAlloc,
+            VirtualFree, VirtualProtect,
         };
         let mut dst = vec![0u8; SMALL_COPY_MAX + 128];
         // Null source hits 64B/16B loops, 8/4/2/1 scalar tails, and >SMALL_COPY_MAX rep movsb.
-        for len in [1, 2, 4, 8, 15, 16, 32, 64, 128, 256, SMALL_COPY_MAX, SMALL_COPY_MAX + 64] {
+        for len in [
+            1,
+            2,
+            4,
+            8,
+            15,
+            16,
+            32,
+            64,
+            128,
+            256,
+            SMALL_COPY_MAX,
+            SMALL_COPY_MAX + 64,
+        ] {
             assert!(!copy_known(std::ptr::null(), dst.as_mut_ptr(), len));
         }
         // Cross a readable page into a PAGE_NOACCESS page so the fault occurs mid-copy.
         // SAFETY: allocating two pages for this test and freeing them before return.
-        let base = unsafe { VirtualAlloc(std::ptr::null(), 8192, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE) };
+        let base = unsafe {
+            VirtualAlloc(
+                std::ptr::null(),
+                8192,
+                MEM_RESERVE | MEM_COMMIT,
+                PAGE_READWRITE,
+            )
+        };
         assert!(!base.is_null());
         let mut old = 0u32;
         // SAFETY: second page lies within the 8192-byte allocation.
-        let ok = unsafe { VirtualProtect((base as *mut u8).add(4096).cast(), 4096, PAGE_NOACCESS, &mut old) };
+        let ok = unsafe {
+            VirtualProtect(
+                (base as *mut u8).add(4096).cast(),
+                4096,
+                PAGE_NOACCESS,
+                &mut old,
+            )
+        };
         assert_ne!(ok, 0);
         for back in [1usize, 4, 8, 16, 32, 64, 100, 128, 200] {
             // SAFETY: `base + 4096 - back` starts inside the readable page and crosses into PAGE_NOACCESS.
@@ -543,14 +614,21 @@ mod tests {
             let len = back + 32;
             assert!(!copy_known(src, dst.as_mut_ptr(), len));
             // SAFETY: VEH is installed by `copy_known` above; `dst` is writable for `len` bytes.
-            assert_ne!(unsafe { larp_read_in_place_small(dst.as_mut_ptr(), src, len) }, 0);
+            assert_ne!(
+                unsafe { larp_read_in_place_small(dst.as_mut_ptr(), src, len) },
+                0
+            );
             // SAFETY: VEH is installed by `copy_known` above; `dst` is writable for `len` bytes.
             assert_ne!(unsafe { larp_read_in_place(dst.as_mut_ptr(), src, len) }, 0);
         }
         // Verify >SMALL_COPY_MAX (`rep movsb`) mid-copy fault recovery through `copy_known`.
         // SAFETY: `base + 4096 - 64` crosses into PAGE_NOACCESS.
         let src_large = unsafe { (base as *const u8).add(4096 - 64) };
-        assert!(!copy_known(src_large, dst.as_mut_ptr(), SMALL_COPY_MAX + 64));
+        assert!(!copy_known(
+            src_large,
+            dst.as_mut_ptr(),
+            SMALL_COPY_MAX + 64
+        ));
         // SAFETY: matches the VirtualAlloc above.
         unsafe {
             VirtualFree(base, 0, MEM_RELEASE);
@@ -581,7 +659,8 @@ mod tests {
                 let t0 = Instant::now();
                 for _ in 0..iters {
                     // SAFETY: exact baseline `rep movsb` routine.
-                    let rc = unsafe { larp_read_in_place(black_box(d), black_box(s), black_box(len)) };
+                    let rc =
+                        unsafe { larp_read_in_place(black_box(d), black_box(s), black_box(len)) };
                     black_box(rc);
                 }
                 let rep_ns = t0.elapsed().as_secs_f64() * 1e9 / iters as f64;

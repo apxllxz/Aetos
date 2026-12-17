@@ -25,7 +25,11 @@ pub fn set_native_ops(on: bool) {
 }
 
 pub fn native_ops() -> bool {
-    match std::env::var("LARP_NATIVE_HALF_OPS").ok().as_deref().map(str::trim) {
+    match std::env::var("LARP_NATIVE_HALF_OPS")
+        .ok()
+        .as_deref()
+        .map(str::trim)
+    {
         Some("1") => true,
         Some("0") => false,
         _ => NATIVE_OPS.load(Relaxed),

@@ -100,8 +100,12 @@ fn strip_items(items: &mut Vec<syn::Item>) {
                     strip_items(inner);
                 }
             }
-            syn::Item::Impl(i) => i.items.retain(|item| !impl_item_attrs(item).iter().any(is_cfg_test)),
-            syn::Item::Trait(t) => t.items.retain(|item| !trait_item_attrs(item).iter().any(is_cfg_test)),
+            syn::Item::Impl(i) => i
+                .items
+                .retain(|item| !impl_item_attrs(item).iter().any(is_cfg_test)),
+            syn::Item::Trait(t) => t
+                .items
+                .retain(|item| !trait_item_attrs(item).iter().any(is_cfg_test)),
             _ => {}
         }
     }
@@ -135,7 +139,11 @@ fn write_tokens(out: &mut String, tokens: TokenStream) {
                 let _ = writeln!(out, "i {ident}");
             }
             TokenTree::Punct(punct) => {
-                let joint = if punct.spacing() == Spacing::Joint { " joint" } else { "" };
+                let joint = if punct.spacing() == Spacing::Joint {
+                    " joint"
+                } else {
+                    ""
+                };
                 let _ = writeln!(out, "p {}{joint}", punct.as_char());
             }
             TokenTree::Literal(literal) => {
@@ -157,7 +165,9 @@ fn doc_attribute_len(trees: &[TokenTree]) -> Option<usize> {
         TokenTree::Punct(p) if p.as_char() == '!' => 2,
         _ => 1,
     };
-    let TokenTree::Group(group) = trees.get(at)? else { return None };
+    let TokenTree::Group(group) = trees.get(at)? else {
+        return None;
+    };
     if group.delimiter() != Delimiter::Bracket {
         return None;
     }

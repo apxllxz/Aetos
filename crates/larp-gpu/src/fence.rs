@@ -3,8 +3,8 @@
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
 
 use std::ffi::c_void;
-use std::sync::{Mutex, OnceLock};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
 
 use crate::object::{self, E_NOTIMPL, FENCE, HRESULT, Iid, Object, S_OK, Table, This, guid};
 use crate::resource::PAGEABLE_IIDS;
@@ -68,7 +68,9 @@ struct AddressWait {
 }
 
 fn address_wait() -> &'static AddressWait {
-    use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
+    use windows_sys::Win32::System::LibraryLoader::{
+        GetModuleHandleW, GetProcAddress, LoadLibraryW,
+    };
 
     static API: OnceLock<AddressWait> = OnceLock::new();
     API.get_or_init(|| {
@@ -81,7 +83,10 @@ fn address_wait() -> &'static AddressWait {
                 module = LoadLibraryW(name.as_ptr());
             }
             if module.is_null() {
-                return AddressWait { wake: None, wait: None };
+                return AddressWait {
+                    wake: None,
+                    wait: None,
+                };
             }
             type Procedure = unsafe extern "system" fn() -> isize;
             AddressWait {
@@ -108,7 +113,12 @@ pub(crate) fn wake_address(addr: *const c_void) {
 /// `addr` and `cmp` must be valid, readable, and properly aligned for `size`
 /// bytes for the full duration of the call, and `size` must be one of the
 /// widths accepted by `WaitOnAddress` (1, 2, 4, or 8 bytes).
-pub unsafe fn wait_on_address(addr: *const c_void, cmp: *const c_void, size: usize, timeout_ms: u32) -> bool {
+pub unsafe fn wait_on_address(
+    addr: *const c_void,
+    cmp: *const c_void,
+    size: usize,
+    timeout_ms: u32,
+) -> bool {
     if let Some(wait) = address_wait().wait {
         // SAFETY: the caller passes live equally sized values.
         unsafe { wait(addr, cmp, size, timeout_ms) != 0 }
@@ -158,12 +168,18 @@ extern "system" fn set_event_on_completion(this: This, value: u64, event: *mut c
             if fence.value.load(Ordering::Acquire) >= value {
                 return S_OK;
             }
-            tracing::warn!(value, "fence: a blocking wait (no event) is not implemented; refused");
+            tracing::warn!(
+                value,
+                "fence: a blocking wait (no event) is not implemented; refused"
+            );
             return E_NOTIMPL;
         }
         // shortcut: a null event means "block until reached"; nothing can
         // reach it while no GPU work runs, so fail instead of hanging.
-        tracing::warn!(value, "fence: a blocking wait (no event) is not implemented; refused");
+        tracing::warn!(
+            value,
+            "fence: a blocking wait (no event) is not implemented; refused"
+        );
         return E_NOTIMPL;
     }
     waiters.push((value, event as usize));

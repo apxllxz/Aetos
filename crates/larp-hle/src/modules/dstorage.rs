@@ -271,7 +271,11 @@ fn worker_priority() -> i32 {
 extern "system" fn set_staging_buffer_size(_: Factory, size: u32) -> HRESULT {
     let effective = staging_override()
         .unwrap_or_else(|| u64::from(size).max(default_staging_bytes(total_ram_gib())));
-    tracing::info!(requested_mb = size >> 20, effective_mb = effective >> 20, "dstorage: staging buffer size");
+    tracing::info!(
+        requested_mb = size >> 20,
+        effective_mb = effective >> 20,
+        "dstorage: staging buffer size"
+    );
     if let Some(scheduler) = scheduler() {
         scheduler.lock().staging = effective;
     }
@@ -591,7 +595,8 @@ fn scheduler() -> Option<&'static Scheduler> {
                     next_id: 0,
                     next_seq: 0,
                     staged: 0,
-                    staging: staging_override().unwrap_or_else(|| default_staging_bytes(total_ram_gib())),
+                    staging: staging_override()
+                        .unwrap_or_else(|| default_staging_bytes(total_ram_gib())),
                     starved: false,
                     blocked: None,
                     clock: [0; 4],
@@ -675,7 +680,10 @@ fn work(scheduler: &'static Scheduler, number: usize, priority: i32) {
     let mut lanes = scheduler.lock();
     loop {
         let Some(mut job) = lanes.start() else {
-            lanes = scheduler.work.wait(lanes).unwrap_or_else(|e| e.into_inner());
+            lanes = scheduler
+                .work
+                .wait(lanes)
+                .unwrap_or_else(|e| e.into_inner());
             continue;
         };
         drop(lanes);
@@ -814,7 +822,9 @@ impl Lanes {
     fn finish(&mut self, job: &Job, result: Result<(), HRESULT>) {
         self.staged -= job.staging;
         if let Some(lane) = self.lanes.get_mut(&job.lane) {
-            if let Some(dest) = lane.running.remove(&job.seq) { self.destinations.remove(dest); }
+            if let Some(dest) = lane.running.remove(&job.seq) {
+                self.destinations.remove(dest);
+            }
             if let Err(hr) = result {
                 lane.failures.insert(job.seq, hr);
             }
@@ -885,7 +895,11 @@ impl Lane {
     fn flush(&mut self) {
         while let Some(&(seq, _)) = self.statuses.front() {
             let waiting = self.reads.front().map(|r| r.0);
-            if waiting.into_iter().chain(self.running.first_key_value().map(|r| *r.0)).any(|s| s < seq) {
+            if waiting
+                .into_iter()
+                .chain(self.running.first_key_value().map(|r| *r.0))
+                .any(|s| s < seq)
+            {
                 return;
             }
             let Some((_, status)) = self.statuses.pop_front() else {
@@ -922,15 +936,23 @@ fn close_lane(id: u64) {
         return;
     };
     let mut lanes = scheduler.lock();
-    let Lanes { lanes: queues, destinations, .. } = &mut *lanes;
+    let Lanes {
+        lanes: queues,
+        destinations,
+        ..
+    } = &mut *lanes;
     let Some(lane) = queues.get_mut(&id) else {
         return;
     };
     lane.closed = true;
     for command in lane.unsubmitted.drain(..) {
-        if let Command::Read(r, _) = command { destinations.remove(r.address_destination()); }
+        if let Command::Read(r, _) = command {
+            destinations.remove(r.address_destination());
+        }
     }
-    for (_, r, _, _) in lane.reads.drain(..) { destinations.remove(r.address_destination()); }
+    for (_, r, _, _) in lane.reads.drain(..) {
+        destinations.remove(r.address_destination());
+    }
     lane.statuses.clear(); // releases their arrays
     while lanes.lanes.get(&id).is_some_and(|l| !l.running.is_empty()) {
         lanes = scheduler
@@ -969,7 +991,8 @@ impl Request {
     /// The range of title memory the read writes, if it names it by address
     /// (not with `PAGE_DESTINATION`).
     fn address_destination(&self) -> Option<(usize, usize)> {
-        (self.options & PAGE_DESTINATION == 0).then_some((self.destination as usize, self.destination_size as usize))
+        (self.options & PAGE_DESTINATION == 0)
+            .then_some((self.destination as usize, self.destination_size as usize))
     }
 }
 
@@ -1008,7 +1031,6 @@ enum Command {
     Read(Request, Option<Destination>),
     Status(Status),
 }
-
 
 /// A status entry to write, holding a reference on its array.
 struct Status {
@@ -1114,11 +1136,17 @@ fn queue(this: QueueRef, command: Command) {
             .wait(lanes)
             .unwrap_or_else(|e| e.into_inner());
     }
-    let Lanes { lanes: queues, destinations, .. } = &mut *lanes;
+    let Lanes {
+        lanes: queues,
+        destinations,
+        ..
+    } = &mut *lanes;
     let Some(lane) = queues.get_mut(&id) else {
         return;
     };
-    if let Command::Read(r, _) = &command { destinations.add(r.address_destination()); }
+    if let Command::Read(r, _) = &command {
+        destinations.add(r.address_destination());
+    }
     lane.unsubmitted.push(command);
 }
 
@@ -1215,11 +1243,17 @@ fn execute(request: &Request, into: Option<&Destination>) -> Result<Served, HRES
         .map(|()| Served::Plain)
         .map_err(|hr| fail(hr, "copying"));
     }
-    let tables = if bc != 0 { Some(bcpack_tables()?) } else { None };
+    let tables = if bc != 0 {
+        Some(bcpack_tables()?)
+    } else {
+        None
+    };
     // The store: a BCPack request from a file it holds is written from
     // there, through the same destination path as a decode.
     let wanted = store::wanted(request, file_id(request));
-    let stored = wanted.as_ref().and_then(|w| stats::timed(Phase::Store, || w.get()));
+    let stored = wanted
+        .as_ref()
+        .and_then(|w| stats::timed(Phase::Store, || w.get()));
     if let (Some(wanted), Some(stored)) = (&wanted, stored) {
         let bytes = stored.bytes();
         if store::check() {
@@ -1289,7 +1323,13 @@ fn unpacked_source(request: &Request, bc: u8) -> Result<Cow<'static, [u8]>, HRES
 
 /// The last stage into `out` (the destination's size): BCPack with
 /// `tables`, else zlib. Returns the bytes it produced.
-fn unpack(request: &Request, bc: u8, tables: Option<&Tables>, source: &[u8], out: &mut [u8]) -> Result<usize, HRESULT> {
+fn unpack(
+    request: &Request,
+    bc: u8,
+    tables: Option<&Tables>,
+    source: &[u8],
+    out: &mut [u8],
+) -> Result<usize, HRESULT> {
     match tables {
         Some(tables) => stats::timed(Phase::Unpack, || bcpack::decode(bc, source, out, tables))
             .map(|()| out.len())
@@ -1521,7 +1561,9 @@ fn detect_usb_read_limit(file: &std::fs::File) -> Option<&'static FileReadLimit>
 
     let mut buf = [0u16; 512];
     // SAFETY: valid file handle and output buffer.
-    let len = unsafe { GetFinalPathNameByHandleW(file.as_raw_handle(), buf.as_mut_ptr(), buf.len() as u32, 0) };
+    let len = unsafe {
+        GetFinalPathNameByHandleW(file.as_raw_handle(), buf.as_mut_ptr(), buf.len() as u32, 0)
+    };
     if len == 0 || len as usize >= buf.len() {
         return None;
     }
@@ -1529,7 +1571,8 @@ fn detect_usb_read_limit(file: &std::fs::File) -> Option<&'static FileReadLimit>
     let volume = volume_device_path_from_final(&final_path)?;
 
     // Cache per drive letter (A..=Z) so we only query IOCTL_STORAGE_QUERY_PROPERTY once per volume.
-    static VOLUME_LIMITS: OnceLock<Mutex<HashMap<String, Option<&'static FileReadLimit>>>> = OnceLock::new();
+    static VOLUME_LIMITS: OnceLock<Mutex<HashMap<String, Option<&'static FileReadLimit>>>> =
+        OnceLock::new();
     let mut cache = VOLUME_LIMITS
         .get_or_init(|| Mutex::new(HashMap::new()))
         .lock()
@@ -1555,7 +1598,11 @@ fn detect_usb_read_limit(file: &std::fs::File) -> Option<&'static FileReadLimit>
         cache.insert(volume, None);
         return None;
     }
-    let query = StoragePropertyQuery { property_id: 0, query_type: 0, additional: [0; 4] };
+    let query = StoragePropertyQuery {
+        property_id: 0,
+        query_type: 0,
+        additional: [0; 4],
+    };
     let mut out = [0u8; 512];
     let mut returned = 0u32;
     // SAFETY: valid device handle and properly sized input/output buffers.
@@ -1578,7 +1625,8 @@ fn detect_usb_read_limit(file: &std::fs::File) -> Option<&'static FileReadLimit>
         return None;
     }
     // SAFETY: `returned >= size_of::<StorageDeviceDescriptorHeader>()`.
-    let desc = unsafe { std::ptr::read_unaligned(out.as_ptr().cast::<StorageDeviceDescriptorHeader>()) };
+    let desc =
+        unsafe { std::ptr::read_unaligned(out.as_ptr().cast::<StorageDeviceDescriptorHeader>()) };
     let limit = if desc.bus_type == BUS_TYPE_USB {
         if desc.command_queueing == 0 {
             tracing::warn!(
@@ -1612,7 +1660,9 @@ fn detect_usb_read_limit(_file: &std::fs::File) -> Option<&'static FileReadLimit
 fn read_from(request: &Request, out: &mut [u8]) -> Result<(), HRESULT> {
     if request.options & MEMORY_SOURCE != 0 {
         // SAFETY: the title's source holds `out.len()` bytes until completion.
-        out.copy_from_slice(unsafe { std::slice::from_raw_parts(request.source.cast(), out.len()) });
+        out.copy_from_slice(unsafe {
+            std::slice::from_raw_parts(request.source.cast(), out.len())
+        });
         return Ok(());
     }
     // SAFETY: a file object we created; the title keeps it open.
@@ -1655,7 +1705,8 @@ fn into_destination(
             // SAFETY: the buffer holds the request's `destination_size`
             // bytes, at least `len`, and the request's hold keeps them until
             // it has run.
-            let out = unsafe { std::slice::from_raw_parts_mut(request.destination.cast::<u8>(), len) };
+            let out =
+                unsafe { std::slice::from_raw_parts_mut(request.destination.cast::<u8>(), len) };
             return fill(out).map(drop);
         }
         // (None: a page destination, which `execute` fails before.)
@@ -1726,9 +1777,18 @@ mod queue_tests {
     }
 
     fn queue_for_test() -> *mut Instance<Queue> {
-        let desc = QueueDesc { source_type: 0, capacity: 8, priority: 0, name: std::ptr::null(), unknown: 1 };
+        let desc = QueueDesc {
+            source_type: 0,
+            capacity: 8,
+            priority: 0,
+            name: std::ptr::null(),
+            unknown: 1,
+        };
         let mut raw = std::ptr::null_mut();
-        assert_eq!(create_queue(std::ptr::null(), &desc, std::ptr::null(), &mut raw), S_OK);
+        assert_eq!(
+            create_queue(std::ptr::null(), &desc, std::ptr::null(), &mut raw),
+            S_OK
+        );
         raw.cast()
     }
 
@@ -1739,12 +1799,26 @@ mod queue_tests {
         let source = [1u8; 32];
         let at = bytes.as_ptr() as usize;
         let r = Request {
-            options: MEMORY_SOURCE, destination: bytes.as_mut_ptr().cast(), _page_offset: 0, destination_size: 32,
-            source: source.as_ptr().cast(), offset: 0, source_size: 32, intermediate_size: 0, tag: 0, name: std::ptr::null(),
+            options: MEMORY_SOURCE,
+            destination: bytes.as_mut_ptr().cast(),
+            _page_offset: 0,
+            destination_size: 32,
+            source: source.as_ptr().cast(),
+            offset: 0,
+            source_size: 32,
+            intermediate_size: 0,
+            tag: 0,
+            name: std::ptr::null(),
         };
         enqueue_request(a, &r);
         enqueue_request(b, &r);
-        enqueue_request(b, &Request { destination: bytes[64..].as_mut_ptr().cast(), ..r });
+        enqueue_request(
+            b,
+            &Request {
+                destination: bytes[64..].as_mut_ptr().cast(),
+                ..r
+            },
+        );
         assert!(destination_in_flight(at + 64, 32));
 
         let scheduler = scheduler().unwrap();
@@ -2028,9 +2102,18 @@ mod queue_tests {
         assert_eq!(default_staging_bytes(Some(23)), 64 << 20);
         assert_eq!(default_staging_bytes(Some(31)), 64 << 20);
         assert_eq!(default_staging_bytes(None), 32 << 20);
-        assert_eq!(volume_device_path_from_final(r"\\?\f:\GTA6\levels.rpf").as_deref(), Some(r"\\.\F:"));
-        assert_eq!(volume_device_path_from_final(r"C:\data.bin").as_deref(), Some(r"\\.\C:"));
-        assert_eq!(volume_device_path_from_final(r"\\?\UNC\server\share\file"), None);
+        assert_eq!(
+            volume_device_path_from_final(r"\\?\f:\GTA6\levels.rpf").as_deref(),
+            Some(r"\\.\F:")
+        );
+        assert_eq!(
+            volume_device_path_from_final(r"C:\data.bin").as_deref(),
+            Some(r"\\.\C:")
+        );
+        assert_eq!(
+            volume_device_path_from_final(r"\\?\UNC\server\share\file"),
+            None
+        );
     }
 
     #[test]

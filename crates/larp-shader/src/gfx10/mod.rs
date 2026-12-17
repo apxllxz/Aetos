@@ -211,7 +211,11 @@ fn instruction(code: &[u8], offset: usize) -> Result<Instruction, ShaderError> {
             0x3F => {
                 let opcode = (w >> 9) & 0xFF;
                 // v_nop, v_pipeflush and v_clrexcp ignore SRC0.
-                let len = if matches!(opcode, 0x00 | 0x1b | 0x41) { 1 } else { 1 + extra };
+                let len = if matches!(opcode, 0x00 | 0x1b | 0x41) {
+                    1
+                } else {
+                    1 + extra
+                };
                 (Encoding::Vop1, opcode, len)
             }
             0x3E => (Encoding::Vopc, (w >> 17) & 0xFF, 1 + extra),

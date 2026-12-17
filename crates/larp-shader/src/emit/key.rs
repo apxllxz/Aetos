@@ -55,6 +55,8 @@ pub const REVISIONS: &[(&str, u32)] = &[
     ("amd_fast_math", 1),
     ("fast_legacy_mul", 1),
     ("native_half_ops", 1),
+    ("native_bit_ops", 1),
+    ("quad_swizzle", 1),
 ];
 
 /// Whether this host takes the path of the revision named `name`; one not
@@ -74,13 +76,19 @@ fn takes(name: &str) -> bool {
         "amd_fast_math" => lower::host_is_amd(),
         "fast_legacy_mul" => lower::fast_legacy_mul(),
         "native_half_ops" => super::half_convert::native_ops(),
+        "native_bit_ops" => super::native_bit_ops(),
+        "quad_swizzle" => super::quad_swizzle(),
         _ => true,
     }
 }
 
 /// The revisions of the paths this host takes, in [`REVISIONS`]' order.
 pub fn active() -> Vec<(&'static str, u32)> {
-    REVISIONS.iter().copied().filter(|&(name, _)| takes(name)).collect()
+    REVISIONS
+        .iter()
+        .copied()
+        .filter(|&(name, _)| takes(name))
+        .collect()
 }
 
 /// The epoch and the revisions in effect on this host ([`active`]), as one
@@ -135,13 +143,26 @@ impl Manifest {
     /// passed over, so a damaged one verifies nothing.
     pub fn parse(text: &str) -> Manifest {
         let mut m = Manifest::default();
-        for line in text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
+        for line in text
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        {
             let words: Vec<&str> = line.split_whitespace().collect();
             match words.as_slice() {
                 ["sources", v] => m.sources = (*v).to_owned(),
                 ["cache_source", v] => m.cache_source = (*v).to_owned(),
                 ["corpus", v @ ..] => m.corpus = v.join(" "),
-                ["profile", name, "signature", s, "revisions", r, "outputs", o] => m.profiles.push(Profile {
+                [
+                    "profile",
+                    name,
+                    "signature",
+                    s,
+                    "revisions",
+                    r,
+                    "outputs",
+                    o,
+                ] => m.profiles.push(Profile {
                     name: (*name).to_owned(),
                     signature: (*s).to_owned(),
                     revisions: (*r).to_owned(),
@@ -190,13 +211,26 @@ mod tests {
             cache_source: "bb".into(),
             corpus: "cc 3".into(),
             profiles: vec![
-                Profile { name: "one".into(), signature: "s1".into(), revisions: "r1".into(), outputs: "o1".into() },
-                Profile { name: "two".into(), signature: "s2".into(), revisions: "r2".into(), outputs: "o2".into() },
+                Profile {
+                    name: "one".into(),
+                    signature: "s1".into(),
+                    revisions: "r1".into(),
+                    outputs: "o1".into(),
+                },
+                Profile {
+                    name: "two".into(),
+                    signature: "s2".into(),
+                    revisions: "r2".into(),
+                    outputs: "o2".into(),
+                },
             ],
         };
         assert_eq!(Manifest::parse(&m.render()), m);
         // A line it does not know verifies nothing more.
-        assert_eq!(Manifest::parse("profile x signature y\nsources z").profiles, vec![]);
+        assert_eq!(
+            Manifest::parse("profile x signature y\nsources z").profiles,
+            vec![]
+        );
     }
 
     #[test]
@@ -204,8 +238,14 @@ mod tests {
         let none = digest_of(1, &[]);
         assert_ne!(digest_of(2, &[]), none);
         assert_ne!(digest_of(1, &[("wave32", 1)]), none);
-        assert_ne!(digest_of(1, &[("wave32", 2)]), digest_of(1, &[("wave32", 1)]));
-        assert_ne!(digest_of(1, &[("wave32", 1)]), digest_of(1, &[("heap_first_lane", 1)]));
+        assert_ne!(
+            digest_of(1, &[("wave32", 2)]),
+            digest_of(1, &[("wave32", 1)])
+        );
+        assert_ne!(
+            digest_of(1, &[("wave32", 1)]),
+            digest_of(1, &[("heap_first_lane", 1)])
+        );
         // Every revision is of a path [`takes`] knows.
         for (name, _) in REVISIONS {
             assert_ne!(*name, "", "unnamed revision");
@@ -218,7 +258,36 @@ mod tests {
     fn the_manifest_in_the_tree_parses() {
         let m = Manifest::parse(MANIFEST);
         for p in &m.profiles {
-            assert!(!p.signature.is_empty() && !p.revisions.is_empty() && !p.outputs.is_empty(), "{p:?}");
+            assert!(
+                !p.signature.is_empty() && !p.revisions.is_empty() && !p.outputs.is_empty(),
+                "{p:?}"
+            );
         }
+    }
+
+    #[test]
+    fn the_native_bit_path_enters_the_key_only_when_enabled() {
+        let off = crate::emit::TEST_NATIVE_BIT_OPS.with(|v| v.replace(Some(false)));
+        let before = revisions_digest();
+        assert!(!active().iter().any(|&(name, _)| name == "native_bit_ops"));
+        let on = crate::emit::TEST_NATIVE_BIT_OPS.with(|v| v.replace(Some(true)));
+        let after = revisions_digest();
+        assert!(active().iter().any(|&(name, _)| name == "native_bit_ops"));
+        assert_ne!(before, after, "enabling the path must change the cache key");
+        crate::emit::TEST_NATIVE_BIT_OPS.with(|v| v.set(on));
+        crate::emit::TEST_NATIVE_BIT_OPS.with(|v| v.set(off));
+    }
+
+    #[test]
+    fn the_quad_swizzle_path_enters_the_key_only_when_enabled() {
+        let off = crate::emit::TEST_QUAD_SWIZZLE.with(|v| v.replace(Some(false)));
+        let before = revisions_digest();
+        assert!(!active().iter().any(|&(name, _)| name == "quad_swizzle"));
+        let on = crate::emit::TEST_QUAD_SWIZZLE.with(|v| v.replace(Some(true)));
+        let after = revisions_digest();
+        assert!(active().iter().any(|&(name, _)| name == "quad_swizzle"));
+        assert_ne!(before, after, "enabling the path must change the cache key");
+        crate::emit::TEST_QUAD_SWIZZLE.with(|v| v.set(on));
+        crate::emit::TEST_QUAD_SWIZZLE.with(|v| v.set(off));
     }
 }

@@ -59,7 +59,19 @@ const KNOWN: &[&str] = &[
 fn labels(name: &str) -> Vec<String> {
     let words: Vec<&str> = name.split_whitespace().collect();
     let joins = [words.join("_"), words.concat(), words.join(" ")];
-    let prefixes = ["", "zone_", "region_", "district_", "area_", "pres_", "rp_", "presence_", "player_", "ig_", "char_"];
+    let prefixes = [
+        "",
+        "zone_",
+        "region_",
+        "district_",
+        "area_",
+        "pres_",
+        "rp_",
+        "presence_",
+        "player_",
+        "ig_",
+        "char_",
+    ];
     let mut out = Vec::new();
     for j in &joins {
         for p in prefixes {
@@ -74,7 +86,8 @@ fn built_in() -> HashMap<u32, String> {
     let mut map = HashMap::new();
     for name in KNOWN {
         for label in labels(name) {
-            map.entry(joaat(&label)).or_insert_with(|| (*name).to_owned());
+            map.entry(joaat(&label))
+                .or_insert_with(|| (*name).to_owned());
         }
     }
     map
@@ -90,7 +103,9 @@ pub fn parse(text: &str) -> HashMap<u32, String> {
         if t.is_empty() || t.starts_with([';', '#', '[']) {
             continue;
         }
-        let Some((key, name)) = t.split_once('=') else { continue };
+        let Some((key, name)) = t.split_once('=') else {
+            continue;
+        };
         let (key, name) = (key.trim(), name.trim());
         if key.is_empty() || name.is_empty() {
             continue;
@@ -127,7 +142,12 @@ pub struct Names {
 
 impl Names {
     pub fn new(file: PathBuf) -> Names {
-        let mut n = Names { built_in: built_in(), file, from_file: HashMap::new(), stamp: None };
+        let mut n = Names {
+            built_in: built_in(),
+            file,
+            from_file: HashMap::new(),
+            stamp: None,
+        };
         if !n.file.exists() {
             let _ = std::fs::write(&n.file, FILE_HEAD);
         }
@@ -141,17 +161,24 @@ impl Names {
 
     /// Reads the player's file again if it changed; true if it did.
     pub fn refresh(&mut self) -> bool {
-        let stamp = std::fs::metadata(&self.file).and_then(|m| m.modified()).ok();
+        let stamp = std::fs::metadata(&self.file)
+            .and_then(|m| m.modified())
+            .ok();
         if stamp == self.stamp {
             return false;
         }
         self.stamp = stamp;
-        self.from_file = std::fs::read_to_string(&self.file).map(|t| parse(&t)).unwrap_or_default();
+        self.from_file = std::fs::read_to_string(&self.file)
+            .map(|t| parse(&t))
+            .unwrap_or_default();
         true
     }
 
     pub fn name(&self, hash: u32) -> Option<&str> {
-        self.from_file.get(&hash).or_else(|| self.built_in.get(&hash)).map(String::as_str)
+        self.from_file
+            .get(&hash)
+            .or_else(|| self.built_in.get(&hash))
+            .map(String::as_str)
     }
 }
 
@@ -169,18 +196,32 @@ mod tests {
 
     #[test]
     fn the_file_names_hashes_and_labels() {
-        let m = parse("\u{FEFF}; comment\n[region]\n0x1A2B3C4D = Vice Beach\nGRASSRIVERS = Grassrivers ; not a comment\nbad line\n0xZZ = x\n = y\n");
+        let m = parse(
+            "\u{FEFF}; comment\n[region]\n0x1A2B3C4D = Vice Beach\nGRASSRIVERS = Grassrivers ; not a comment\nbad line\n0xZZ = x\n = y\n",
+        );
         assert_eq!(m.get(&0x1A2B_3C4D).map(String::as_str), Some("Vice Beach"));
-        assert_eq!(m.get(&joaat("grassrivers")).map(String::as_str), Some("Grassrivers ; not a comment"));
+        assert_eq!(
+            m.get(&joaat("grassrivers")).map(String::as_str),
+            Some("Grassrivers ; not a comment")
+        );
         assert_eq!(m.len(), 2);
     }
 
     #[test]
     fn built_in_names_cover_their_labels() {
         let b = built_in();
-        assert_eq!(b.get(&joaat("VICE_BEACH")).map(String::as_str), Some("Vice Beach"));
-        assert_eq!(b.get(&joaat("zone_vicebeach")).map(String::as_str), Some("Vice Beach"));
-        assert_eq!(b.get(&joaat("player_lucia")).map(String::as_str), Some("Lucia"));
+        assert_eq!(
+            b.get(&joaat("VICE_BEACH")).map(String::as_str),
+            Some("Vice Beach")
+        );
+        assert_eq!(
+            b.get(&joaat("zone_vicebeach")).map(String::as_str),
+            Some("Vice Beach")
+        );
+        assert_eq!(
+            b.get(&joaat("player_lucia")).map(String::as_str),
+            Some("Lucia")
+        );
     }
 
     #[test]
@@ -190,11 +231,19 @@ mod tests {
         let file = dir.join("discord-names.ini");
         let _ = std::fs::remove_file(&file);
         let mut n = Names::new(file.clone());
-        assert!(std::fs::read_to_string(&file).unwrap().starts_with("; Names"));
+        assert!(
+            std::fs::read_to_string(&file)
+                .unwrap()
+                .starts_with("; Names")
+        );
         let h = joaat("VICE_BEACH");
         assert_eq!(n.name(h), Some("Vice Beach"));
         std::thread::sleep(std::time::Duration::from_millis(20));
-        std::fs::write(&file, format!("0x{h:08x} = South Beach\n0x00000001 = One\n")).unwrap();
+        std::fs::write(
+            &file,
+            format!("0x{h:08x} = South Beach\n0x00000001 = One\n"),
+        )
+        .unwrap();
         // A file system's time stamp may be coarse: force the reread.
         n.stamp = None;
         assert!(n.refresh());

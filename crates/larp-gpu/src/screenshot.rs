@@ -36,7 +36,16 @@ pub fn folder() -> PathBuf {
     let base = exe
         .as_deref()
         .and_then(|e| e.parent())
-        .map(|bin| if bin.file_name().is_some_and(|n| n.eq_ignore_ascii_case("bin")) { bin.parent().unwrap_or(bin) } else { bin })
+        .map(|bin| {
+            if bin
+                .file_name()
+                .is_some_and(|n| n.eq_ignore_ascii_case("bin"))
+            {
+                bin.parent().unwrap_or(bin)
+            } else {
+                bin
+            }
+        })
         .map(PathBuf::from)
         .unwrap_or_default();
     base.join("screenshots")
@@ -64,8 +73,12 @@ enum Pixels {
 
 fn pixels(format: DXGI_FORMAT) -> Option<Pixels> {
     match format {
-        DXGI_FORMAT_R8G8B8A8_UNORM | DXGI_FORMAT_R8G8B8A8_UNORM_SRGB | DXGI_FORMAT_R8G8B8A8_TYPELESS => Some(Pixels::Rgba8),
-        DXGI_FORMAT_B8G8R8A8_UNORM | DXGI_FORMAT_B8G8R8A8_UNORM_SRGB | DXGI_FORMAT_B8G8R8A8_TYPELESS => Some(Pixels::Bgra8),
+        DXGI_FORMAT_R8G8B8A8_UNORM
+        | DXGI_FORMAT_R8G8B8A8_UNORM_SRGB
+        | DXGI_FORMAT_R8G8B8A8_TYPELESS => Some(Pixels::Rgba8),
+        DXGI_FORMAT_B8G8R8A8_UNORM
+        | DXGI_FORMAT_B8G8R8A8_UNORM_SRGB
+        | DXGI_FORMAT_B8G8R8A8_TYPELESS => Some(Pixels::Bgra8),
         DXGI_FORMAT_R10G10B10A2_UNORM | DXGI_FORMAT_R10G10B10A2_TYPELESS => Some(Pixels::Rgb10),
         _ => None,
     }
@@ -100,7 +113,10 @@ pub(crate) fn save(buffer: &ID3D12Resource, footprint: &D3D12_PLACED_SUBRESOURCE
     ASKED.store(false, Ordering::Release);
     let f = footprint.Footprint;
     let Some(kind) = pixels(f.Format) else {
-        tracing::warn!(format = f.Format.0, "screenshot: not saved; the picture is not 8- or 10-bit colour (HDR?)");
+        tracing::warn!(
+            format = f.Format.0,
+            "screenshot: not saved; the picture is not 8- or 10-bit colour (HDR?)"
+        );
         toast(
             crate::overlay::ToastIcon::Camera,
             "Screenshot unavailable".into(),
@@ -131,7 +147,10 @@ pub(crate) fn save(buffer: &ID3D12Resource, footprint: &D3D12_PLACED_SUBRESOURCE
         match written {
             Ok(()) => {
                 tracing::info!(path = %path.display(), "screenshot: saved");
-                let shown = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                let shown = path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default();
                 toast(
                     crate::overlay::ToastIcon::Camera,
                     "Screenshot saved".into(),
@@ -150,21 +169,37 @@ pub(crate) fn save(buffer: &ID3D12Resource, footprint: &D3D12_PLACED_SUBRESOURCE
             }
         }
     };
-    if let Err(e) = std::thread::Builder::new().name("screenshot".into()).spawn(write) {
+    if let Err(e) = std::thread::Builder::new()
+        .name("screenshot".into())
+        .spawn(write)
+    {
         tracing::warn!(error = %e, "screenshot: not saved; no thread for it");
     }
 }
 
 /// Shows a themed frosted-glass toast notification at top-center for `long`.
-pub fn toast(icon: crate::overlay::ToastIcon, title: String, subtitle: String, long: std::time::Duration) {
+pub fn toast(
+    icon: crate::overlay::ToastIcon,
+    title: String,
+    subtitle: String,
+    long: std::time::Duration,
+) {
     let number = NOTE.fetch_add(1, Ordering::AcqRel) + 1;
-    crate::overlay::show_toast(crate::overlay::ToastView { icon, icon_id: None, kicker: None, title, subtitle });
-    let _ = std::thread::Builder::new().name("aetos note".into()).spawn(move || {
-        std::thread::sleep(long);
-        if NOTE.load(Ordering::Acquire) == number {
-            crate::overlay::hide_top();
-        }
+    crate::overlay::show_toast(crate::overlay::ToastView {
+        icon,
+        icon_id: None,
+        kicker: None,
+        title,
+        subtitle,
     });
+    let _ = std::thread::Builder::new()
+        .name("aetos note".into())
+        .spawn(move || {
+            std::thread::sleep(long);
+            if NOTE.load(Ordering::Acquire) == number {
+                crate::overlay::hide_top();
+            }
+        });
 }
 
 /// Shows `text` at the top of the screen for a few seconds.
@@ -188,13 +223,19 @@ mod tests {
         assert_eq!(rgb_rows(1, 1, 4, Pixels::Bgra8, &px), [0, 30, 20, 10]);
         // 10-bit: r = 1023, g = 512, b = 0.
         let v: u32 = 1023 | (512 << 10);
-        assert_eq!(rgb_rows(1, 1, 4, Pixels::Rgb10, &v.to_le_bytes()), [0, 255, 128, 0]);
+        assert_eq!(
+            rgb_rows(1, 1, 4, Pixels::Rgb10, &v.to_le_bytes()),
+            [0, 255, 128, 0]
+        );
     }
 
     #[test]
     fn rows_skip_the_pitch_padding() {
         let rows = [1, 2, 3, 4, 9, 9, 9, 9, 5, 6, 7, 8, 9, 9, 9, 9];
-        assert_eq!(rgb_rows(1, 2, 8, Pixels::Rgba8, &rows), [0, 1, 2, 3, 0, 5, 6, 7]);
+        assert_eq!(
+            rgb_rows(1, 2, 8, Pixels::Rgba8, &rows),
+            [0, 1, 2, 3, 0, 5, 6, 7]
+        );
     }
 
     #[test]

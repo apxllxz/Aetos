@@ -8,16 +8,23 @@ fn operandless_vop1_keeps_the_next_instruction() {
             let code = words.map(u32::to_le_bytes).concat();
             let decoded = decode(&code).expect("two instructions");
             assert_eq!(decoded.len(), 2);
-            assert_eq!((decoded[1].offset, decoded[1].name()), (4, Some("s_endpgm")));
+            assert_eq!(
+                (decoded[1].offset, decoded[1].name()),
+                (4, Some("s_endpgm"))
+            );
         }
     }
-    let code = [0x7e00_02ffu32, 123, 0xbf81_0000].map(u32::to_le_bytes).concat();
+    let code = [0x7e00_02ffu32, 123, 0xbf81_0000]
+        .map(u32::to_le_bytes)
+        .concat();
     assert_eq!(decode(&code).unwrap()[1].offset, 8);
 }
 
 #[test]
 fn vop3_cmpx_writes_exec_in_either_wave_size() {
-    let code = [0xd411_0005u32, 0x0001_e501, 0xbf81_0000].map(u32::to_le_bytes).concat();
+    let code = [0xd411_0005u32, 0x0001_e501, 0xbf81_0000]
+        .map(u32::to_le_bytes)
+        .concat();
     let decoded = decode(&code).unwrap();
     assert_eq!(decoded[0].name(), Some("v_cmpx_lt_f32"));
     for (wave64, dwords) in [(false, 1), (true, 2)] {

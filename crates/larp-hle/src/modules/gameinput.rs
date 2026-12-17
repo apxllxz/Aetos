@@ -87,13 +87,25 @@ fn set_playstation(slot: usize, on: bool) {
 }
 
 fn is_playstation(slot: usize) -> bool {
-    PLAYSTATION.get(slot).is_some_and(|s| s.load(Ordering::Relaxed))
+    PLAYSTATION
+        .get(slot)
+        .is_some_and(|s| s.load(Ordering::Relaxed))
 }
 
 /// Whether a pad's name, as SDL gives it, is a PlayStation pad's.
 fn playstation_name(name: &str) -> bool {
     let name = name.to_ascii_lowercase();
-    ["ps3", "ps4", "ps5", "dualshock", "dualsense", "playstation", "sony"].iter().any(|n| name.contains(n))
+    [
+        "ps3",
+        "ps4",
+        "ps5",
+        "dualshock",
+        "dualsense",
+        "playstation",
+        "sony",
+    ]
+    .iter()
+    .any(|n| name.contains(n))
 }
 const FALLBACK: usize = PADS;
 const KEYBOARD: usize = PADS + 1;
@@ -139,9 +151,16 @@ impl PadState {
     /// Whether anything on the pad is pressed or held off its rest.
     fn pressed(&self) -> bool {
         self.buttons != 0
-            || [self.left_trigger, self.right_trigger, self.left_x, self.left_y, self.right_x, self.right_y]
-                .iter()
-                .any(|v| v.abs() > 0.25)
+            || [
+                self.left_trigger,
+                self.right_trigger,
+                self.left_x,
+                self.left_y,
+                self.right_x,
+                self.right_y,
+            ]
+            .iter()
+            .any(|v| v.abs() > 0.25)
     }
 }
 
@@ -195,7 +214,10 @@ impl Packets {
         }
         if !HOST_PAD_USED.load(Ordering::Relaxed) && pad.pressed() {
             HOST_PAD_USED.store(true, Ordering::Relaxed);
-            tracing::debug!(slot, "input: a host pad is in use, the keyboard no longer presses the pads");
+            tracing::debug!(
+                slot,
+                "input: a host pad is in use, the keyboard no longer presses the pads"
+            );
         }
     }
 
@@ -291,7 +313,8 @@ fn perf_key(mut keys: Vec<KeyState>) -> Vec<KeyState> {
 #[cfg(feature = "diagnostics")]
 fn record_keys(mut keys: Vec<KeyState>) -> Vec<KeyState> {
     const KEYS: [u8; 2] = [0x76, 0x77];
-    static HELD: [std::sync::atomic::AtomicBool; 2] = [const { std::sync::atomic::AtomicBool::new(false) }; 2];
+    static HELD: [std::sync::atomic::AtomicBool; 2] =
+        [const { std::sync::atomic::AtomicBool::new(false) }; 2];
     let taken = [true, larp_gpu::passrec::on()];
     for (i, key) in KEYS.into_iter().enumerate() {
         if !taken[i] {
@@ -306,14 +329,22 @@ fn record_keys(mut keys: Vec<KeyState>) -> Vec<KeyState> {
             }
         }
     }
-    keys.retain(|k| !KEYS.iter().zip(taken).any(|(&key, taken)| taken && k.virtual_key == key));
+    keys.retain(|k| {
+        !KEYS
+            .iter()
+            .zip(taken)
+            .any(|(&key, taken)| taken && k.virtual_key == key)
+    });
     keys
 }
 
 /// The settings menu's share of a poll (`crate::settings`): the actions
 /// held on the host's pads and keyboard. While the menu takes the input
 /// the title gets pads at rest and no keys.
-fn menu_input(mut pads: [Option<PadState>; PADS], mut keys: Vec<KeyState>) -> ([Option<PadState>; PADS], Vec<KeyState>) {
+fn menu_input(
+    mut pads: [Option<PadState>; PADS],
+    mut keys: Vec<KeyState>,
+) -> ([Option<PadState>; PADS], Vec<KeyState>) {
     use crate::settings as menu;
     const F10: u8 = 0x79;
     const F12: u8 = 0x7B;
@@ -357,8 +388,15 @@ fn menu_input(mut pads: [Option<PadState>; PADS], mut keys: Vec<KeyState>) -> ([
     if let Some(first) = pads.iter().position(Option::is_some)
         && !PAD_SEEN.swap(true, Ordering::Relaxed)
     {
-        let key = if is_playstation(first) { "menu.pad_hint_ps" } else { "menu.pad_hint" };
-        larp_gpu::screenshot::note_for(larp_core::i18n::text(key).to_owned(), std::time::Duration::from_secs(6));
+        let key = if is_playstation(first) {
+            "menu.pad_hint_ps"
+        } else {
+            "menu.pad_hint"
+        };
+        larp_gpu::screenshot::note_for(
+            larp_core::i18n::text(key).to_owned(),
+            std::time::Duration::from_secs(6),
+        );
     }
     for (slot, pad) in pads.iter_mut().enumerate() {
         let Some(pad) = pad else { continue };
@@ -392,9 +430,17 @@ fn menu_input(mut pads: [Option<PadState>; PADS], mut keys: Vec<KeyState>) -> ([
                 held |= menu::FROM_PLAYSTATION;
             }
         }
-        held |= BUTTONS.iter().filter(|(bit, _)| pad.buttons & bit != 0).fold(0, |all, (_, action)| all | action);
+        held |= BUTTONS
+            .iter()
+            .filter(|(bit, _)| pad.buttons & bit != 0)
+            .fold(0, |all, (_, action)| all | action);
         // The left stick as a d-pad.
-        for (on, action) in [(pad.left_y > 0.5, menu::UP), (pad.left_y < -0.5, menu::DOWN), (pad.left_x < -0.5, menu::LEFT), (pad.left_x > 0.5, menu::RIGHT)] {
+        for (on, action) in [
+            (pad.left_y > 0.5, menu::UP),
+            (pad.left_y < -0.5, menu::DOWN),
+            (pad.left_x < -0.5, menu::LEFT),
+            (pad.left_x > 0.5, menu::RIGHT),
+        ] {
             if on {
                 held |= action;
             }
@@ -415,7 +461,9 @@ fn menu_input(mut pads: [Option<PadState>; PADS], mut keys: Vec<KeyState>) -> ([
 /// rest and no keys (`larp_gpu::pipeline::holding_input`): it stands at
 /// its menu, and its world starts with a press made after the last
 /// pipeline. The layer's own menu and keys are served before this.
-fn held_at_menu((pads, keys): ([Option<PadState>; PADS], Vec<KeyState>)) -> ([Option<PadState>; PADS], Vec<KeyState>) {
+fn held_at_menu(
+    (pads, keys): ([Option<PadState>; PADS], Vec<KeyState>),
+) -> ([Option<PadState>; PADS], Vec<KeyState>) {
     if larp_gpu::pipeline::holding_input() {
         (pads.map(|p| p.map(|_| PadState::default())), Vec::new())
     } else {
@@ -852,7 +900,11 @@ impl State {
             }));
         }
         if was != slot.connected {
-            tracing::debug!(device = index, connected = !was, "input device: connection changed");
+            tracing::debug!(
+                device = index,
+                connected = !was,
+                "input device: connection changed"
+            );
             let (current, previous) = if was {
                 (0, STATUS_CONNECTED)
             } else {
@@ -1196,7 +1248,10 @@ extern "system" fn unregister_callback(this: This, token: u64, timeout: u64) -> 
             return true;
         }
         state = match deadline {
-            None => hub.returned.wait(state).unwrap_or_else(PoisonError::into_inner),
+            None => hub
+                .returned
+                .wait(state)
+                .unwrap_or_else(PoisonError::into_inner),
             Some(deadline) => {
                 let Some(left) = deadline.checked_duration_since(Instant::now()) else {
                     return false;
@@ -1483,7 +1538,8 @@ mod host {
     /// ([`empty_slots`]); the poll thread asks only about slots with a pad.
     const EMPTY_SLOT_RECHECK: Duration = Duration::from_secs(1);
     /// Per host slot: a pad was there when it was last asked about.
-    static CONNECTED: [std::sync::atomic::AtomicBool; PADS] = [const { std::sync::atomic::AtomicBool::new(false) }; PADS];
+    static CONNECTED: [std::sync::atomic::AtomicBool; PADS] =
+        [const { std::sync::atomic::AtomicBool::new(false) }; PADS];
     /// A trigger pressed past this counts as down in the edge lines.
     const TRIGGER_DOWN: u8 = 128;
 
@@ -1538,7 +1594,10 @@ mod host {
 
     /// Our button bits as XInput's.
     pub(super) fn xinput_buttons(buttons: u32) -> u16 {
-        BUTTONS.iter().filter(|(_, bit)| buttons & bit != 0).fold(0, |all, (host, _)| all | host)
+        BUTTONS
+            .iter()
+            .filter(|(_, bit)| buttons & bit != 0)
+            .fold(0, |all, (host, _)| all | host)
     }
 
     /// Native PlayStation HID pad IDs currently assigned to each slot.
@@ -1592,9 +1651,11 @@ mod host {
                 self.packets.gone(slot);
             }
             // Fall back to native PlayStation HID pads (DualSense / DualShock 4) in empty slots.
-            if let Some((ps_id, ps_pad)) = super::playstation::hid_for_slot(slot, &self.ps_cache, |i| {
-                PS_SLOT_IDS[i].load(Ordering::Relaxed)
-            }) {
+            if let Some((ps_id, ps_pad)) =
+                super::playstation::hid_for_slot(slot, &self.ps_cache, |i| {
+                    PS_SLOT_IDS[i].load(Ordering::Relaxed)
+                })
+            {
                 PS_SLOT_IDS[slot].store(ps_id, Ordering::Relaxed);
                 super::set_playstation(slot, true);
                 return Some(ps_pad);
@@ -1660,7 +1721,6 @@ mod host {
             process == GetCurrentProcessId()
         }
     }
-
 }
 
 /// `LARP_TRAINER=1` (off by default): a page shared with a mod menu running inside the title
@@ -1696,9 +1756,18 @@ mod menu_share {
 
     #[cfg(windows)]
     fn map() -> Option<&'static Page> {
-        use windows_sys::Win32::System::Memory::{MEM_COMMIT, MEM_RESERVE, PAGE_READWRITE, VirtualAlloc};
+        use windows_sys::Win32::System::Memory::{
+            MEM_COMMIT, MEM_RESERVE, PAGE_READWRITE, VirtualAlloc,
+        };
         // SAFETY: a fresh committed page at a fixed address, or null if it is taken.
-        let at = unsafe { VirtualAlloc(ADDRESS as *const _, 4096, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE) };
+        let at = unsafe {
+            VirtualAlloc(
+                ADDRESS as *const _,
+                4096,
+                MEM_RESERVE | MEM_COMMIT,
+                PAGE_READWRITE,
+            )
+        };
         if at as usize != ADDRESS {
             tracing::info!("trainer menu page not mapped (address taken)");
             return None;
@@ -1729,7 +1798,10 @@ mod menu_share {
         if last.0 != beat || last.1.is_none() {
             *last = (beat, Some(now));
         }
-        if last.1.is_some_and(|t| now.duration_since(t) > Duration::from_secs(1)) {
+        if last
+            .1
+            .is_some_and(|t| now.duration_since(t) > Duration::from_secs(1))
+        {
             return 0;
         }
         MENU_BUTTONS
@@ -1742,10 +1814,19 @@ mod pad_kind_tests {
 
     #[test]
     fn playstation_pads_are_told_by_name() {
-        for name in ["PS4 Controller", "PS5 Controller", "DualSense Wireless Controller", "Sony DualShock 4"] {
+        for name in [
+            "PS4 Controller",
+            "PS5 Controller",
+            "DualSense Wireless Controller",
+            "Sony DualShock 4",
+        ] {
             assert!(playstation_name(name), "{name}");
         }
-        for name in ["Xbox Series X Controller", "Xbox 360 Controller", "XInput Controller"] {
+        for name in [
+            "Xbox Series X Controller",
+            "Xbox 360 Controller",
+            "XInput Controller",
+        ] {
             assert!(!playstation_name(name), "{name}");
         }
         set_playstation(1, true);

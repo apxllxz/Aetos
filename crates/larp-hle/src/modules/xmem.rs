@@ -165,7 +165,14 @@ pub extern "system" fn XMemVirtualAlloc(
     if placeholder {
         if kind & MEM_REPLACE_PLACEHOLDER != 0 {
             // Part of a placeholder the title split: it stays one.
-            larp_gpu::regions::reserved(base as usize, size, asked_kind, flags, asked_protect, true);
+            larp_gpu::regions::reserved(
+                base as usize,
+                size,
+                asked_kind,
+                flags,
+                asked_protect,
+                true,
+            );
             return base;
         }
         protect = PAGE_NOACCESS;
@@ -173,7 +180,8 @@ pub extern "system" fn XMemVirtualAlloc(
     let mut kind = kind & !(PAGES_2M | PAGES_64K_BIT);
     // The write-combined heap is committed as the title allocates from it
     // (`larp_gpu::wcdemand`), where its allocator's entries are hooked.
-    let on_demand = base.is_null() && larp_gpu::wcdemand::on_demand(asked_kind, flags, asked_protect);
+    let on_demand =
+        base.is_null() && larp_gpu::wcdemand::on_demand(asked_kind, flags, asked_protect);
     if on_demand {
         kind &= !MEM_COMMIT;
     }
@@ -252,7 +260,14 @@ pub extern "system" fn XMemVirtualAlloc(
         );
     }
     if !at.is_null() {
-        larp_gpu::regions::reserved(at as usize, size, asked_kind, flags, asked_protect, !base.is_null());
+        larp_gpu::regions::reserved(
+            at as usize,
+            size,
+            asked_kind,
+            flags,
+            asked_protect,
+            !base.is_null(),
+        );
     }
     if on_demand && !at.is_null() {
         larp_gpu::wcdemand::reserved(at as usize, size, protect);
@@ -494,7 +509,13 @@ const PAGE: usize = 64 << 10;
 /// Then its bytes, which of its places hold a page, and whether it is the
 /// alias pool's ([`alias_pool_pages`]): a view of such a section is not
 /// committed when it is mapped.
-struct Section(HANDLE, Box<[std::sync::atomic::AtomicU64]>, usize, Mutex<Places>, bool);
+struct Section(
+    HANDLE,
+    Box<[std::sync::atomic::AtomicU64]>,
+    usize,
+    Mutex<Places>,
+    bool,
+);
 
 /// The count of pages the title asks for its alias pool, 0 when not known
 /// ([`alias_pool_pages`]).
@@ -514,12 +535,16 @@ pub fn alias_pool_pages(count: usize) {
     ALIAS_POOL_PAGES.store(count, std::sync::atomic::Ordering::Relaxed);
     use windows_sys::Win32::Foundation::{EXCEPTION_ACCESS_VIOLATION, NTSTATUS};
     use windows_sys::Win32::System::Diagnostics::Debug::{
-        AddVectoredExceptionHandler, EXCEPTION_CONTINUE_EXECUTION, EXCEPTION_CONTINUE_SEARCH, EXCEPTION_POINTERS,
+        AddVectoredExceptionHandler, EXCEPTION_CONTINUE_EXECUTION, EXCEPTION_CONTINUE_SEARCH,
+        EXCEPTION_POINTERS,
     };
     unsafe extern "system" fn touched(info: *mut EXCEPTION_POINTERS) -> i32 {
         // SAFETY: the system passes the exception being dispatched.
         let r = unsafe { &*(*info).ExceptionRecord };
-        if r.ExceptionCode != EXCEPTION_ACCESS_VIOLATION as NTSTATUS || r.NumberParameters < 2 || r.ExceptionInformation[0] > 1 {
+        if r.ExceptionCode != EXCEPTION_ACCESS_VIOLATION as NTSTATUS
+            || r.NumberParameters < 2
+            || r.ExceptionInformation[0] > 1
+        {
             return EXCEPTION_CONTINUE_SEARCH;
         }
         let at = r.ExceptionInformation[1];
@@ -550,7 +575,13 @@ pub fn alias_pool_pages(count: usize) {
         // SAFETY: MEMORY_BASIC_INFORMATION is plain data.
         let mut info: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
         // SAFETY: queries the process's own address space into `info`.
-        let known = unsafe { VirtualQuery(page as *const c_void, &mut info, size_of::<MEMORY_BASIC_INFORMATION>()) } != 0;
+        let known = unsafe {
+            VirtualQuery(
+                page as *const c_void,
+                &mut info,
+                size_of::<MEMORY_BASIC_INFORMATION>(),
+            )
+        } != 0;
         if !known || info.Type != MEM_MAPPED || info.State != MEM_RESERVE {
             return EXCEPTION_CONTINUE_SEARCH;
         }
@@ -558,7 +589,9 @@ pub fn alias_pool_pages(count: usize) {
         // The pool's pages are never marked in `Section`'s committed bits
         // (`commit` returns at once for the pool), so none is left unset here
         // for a later `commit` to trust.
-        if unsafe { VirtualAlloc(page as *const c_void, 0x1000, MEM_COMMIT, PAGE_READWRITE) }.is_null() {
+        if unsafe { VirtualAlloc(page as *const c_void, 0x1000, MEM_COMMIT, PAGE_READWRITE) }
+            .is_null()
+        {
             return EXCEPTION_CONTINUE_SEARCH;
         }
         let n = ALIAS_POOL_TOUCHED.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
@@ -580,7 +613,6 @@ pub fn alias_pool_pages(count: usize) {
         AddVectoredExceptionHandler(1, Some(touched));
     });
 }
-
 
 /// Which places of a section (64 KiB each, in order) hold a page, a bit
 /// each, and where the search for a free one starts.
@@ -735,13 +767,19 @@ impl Physical {
                 index
             }
         };
-        Some(Slice { section: p.section.clone(), index })
+        Some(Slice {
+            section: p.section.clone(),
+            index,
+        })
     }
 
     /// Where `page` lives, if it has a place yet.
     fn placed(&self, page: usize) -> Option<Slice> {
         let p = self.pages.get(&page)?;
-        Some(Slice { section: p.section.clone(), index: p.place? })
+        Some(Slice {
+            section: p.section.clone(),
+            index: p.place?,
+        })
     }
 
     /// The place that keeps a page mapped at `address` in the order of
@@ -799,7 +837,11 @@ pub extern "system" fn XMemAllocatePhysicalPages(
         }
     };
     let pool = n == ALIAS_POOL_PAGES.load(std::sync::atomic::Ordering::Relaxed);
-    let mut handle = if pool { make(SEC_RESERVE) } else { make(SEC_COMMIT) };
+    let mut handle = if pool {
+        make(SEC_RESERVE)
+    } else {
+        make(SEC_COMMIT)
+    };
     let whole = !pool && !handle.is_null();
     if !whole && !pool {
         let error = std::io::Error::last_os_error();
@@ -823,14 +865,22 @@ pub extern "system" fn XMemAllocatePhysicalPages(
         "XMemAllocatePhysicalPages: allocated"
     );
     // Every page of a section committed whole is committed.
-    let committed = (0..n.div_ceil(64)).map(|_| std::sync::atomic::AtomicU64::new(if whole { u64::MAX } else { 0 })).collect();
+    let committed = (0..n.div_ceil(64))
+        .map(|_| std::sync::atomic::AtomicU64::new(if whole { u64::MAX } else { 0 }))
+        .collect();
     let section = Arc::new(Section(handle, committed, size, Mutex::default(), pool));
     let mut physical = physical();
     let first = physical.next_page;
     physical.next_page += n * FRAMES;
     for index in 0..n {
         let number = first + index * FRAMES;
-        physical.pages.insert(number, Page { section: section.clone(), place: None });
+        physical.pages.insert(
+            number,
+            Page {
+                section: section.clone(),
+                place: None,
+            },
+        );
         // SAFETY: the title passes room for `n` page numbers.
         unsafe { pages.add(index).write(number) };
     }
@@ -899,7 +949,11 @@ pub extern "system" fn XMemMapPhysicalPages(
     // wait again over the union of the two. The lock order is then the
     // spans' wait before the table, never the table and then the wait.
     let (from, to) = reach(&physical, base, n * PAGE);
-    let (from, to) = if pages.is_null() { (from, to) } else { joins(&physical, from, to) };
+    let (from, to) = if pages.is_null() {
+        (from, to)
+    } else {
+        joins(&physical, from, to)
+    };
     let _changing = larp_gpu::title_memory_remapping(from, to - from);
     unmap(&mut physical, base, n * PAGE);
     if pages.is_null() {
@@ -964,7 +1018,8 @@ fn count_change(n: usize, map: bool) {
         use windows_sys::Win32::System::Diagnostics::Debug::RtlCaptureStackBackTrace;
         let mut frame = std::ptr::null_mut();
         // SAFETY: room for one frame.
-        let found = unsafe { RtlCaptureStackBackTrace(2, 1, &mut frame, std::ptr::null_mut()) } == 1;
+        let found =
+            unsafe { RtlCaptureStackBackTrace(2, 1, &mut frame, std::ptr::null_mut()) } == 1;
         larp_gpu::MappingOrigin::Title {
             at: if found { frame as usize } else { 0 },
             image: crate::runtime::main_image().unwrap_or(0),
@@ -995,7 +1050,11 @@ fn mapped_pages(from: usize, to: usize, out: &mut Vec<(usize, [usize; 2])>) -> b
         .map_or(from, |(&base, _)| base);
     for (&base, (len, slice)) in physical.views.range(first..to) {
         let section = Arc::as_ptr(&slice.section) as usize;
-        let mut at = if base < from { base + (from - base).next_multiple_of(PAGE) } else { base };
+        let mut at = if base < from {
+            base + (from - base).next_multiple_of(PAGE)
+        } else {
+            base
+        };
         while at < (base + len).min(to) {
             out.push((at, [section, slice.index + (at - base) / PAGE]));
             at += PAGE;
@@ -1018,7 +1077,8 @@ fn shown_already(physical: &Physical, base: usize, pages: &[usize]) -> bool {
             .next_back()
             .filter(|(start, (size, _))| at < *start + size)
             .is_some_and(|(start, (_, slice))| {
-                Arc::ptr_eq(&slice.section, &want.section) && slice.index + (at - start) / PAGE == want.index
+                Arc::ptr_eq(&slice.section, &want.section)
+                    && slice.index + (at - start) / PAGE == want.index
             })
     })
 }
@@ -1048,11 +1108,18 @@ pub extern "system" fn XMemMapPhysicalPagesScatter(
     {
         // SAFETY: the title passes `n` addresses and, unless null, `n` pages.
         let (addresses, pages) = unsafe {
-            (std::slice::from_raw_parts(addresses, n), (!pages.is_null()).then(|| std::slice::from_raw_parts(pages, n)))
+            (
+                std::slice::from_raw_parts(addresses, n),
+                (!pages.is_null()).then(|| std::slice::from_raw_parts(pages, n)),
+            )
         };
         let clear = |i: usize| pages.is_none_or(|p| p[i] == 0);
         let runs = (0..n)
-            .filter(|&i| i == 0 || addresses[i] as usize != addresses[i - 1] as usize + PAGE || clear(i) != clear(i - 1))
+            .filter(|&i| {
+                i == 0
+                    || addresses[i] as usize != addresses[i - 1] as usize + PAGE
+                    || clear(i) != clear(i - 1)
+            })
             .count();
         larp_gpu::mapping_note(0, 1);
         larp_gpu::mapping_note(1, n as u64);
@@ -1082,7 +1149,10 @@ pub extern "system" fn XMemMapPhysicalPagesScatter(
         (0..n)
             .map(|i| {
                 // SAFETY: inside the title's `n` pages.
-                !clear(i) && shown_already(&physical, address(i) as usize, unsafe { std::slice::from_raw_parts(pages.add(i), 1) })
+                !clear(i)
+                    && shown_already(&physical, address(i) as usize, unsafe {
+                        std::slice::from_raw_parts(pages.add(i), 1)
+                    })
             })
             .collect()
     };
@@ -1102,7 +1172,11 @@ pub extern "system" fn XMemMapPhysicalPagesScatter(
             run += 1;
         }
         // SAFETY: inside the title's `n` pages.
-        let page = if clear(i) { std::ptr::null() } else { unsafe { pages.add(i) } };
+        let page = if clear(i) {
+            std::ptr::null()
+        } else {
+            unsafe { pages.add(i) }
+        };
         if XMemMapPhysicalPages(address(i), run, page).is_null() {
             return 0;
         }
@@ -1190,7 +1264,13 @@ fn lift(physical: &mut Physical, at: usize) {
     larp_gpu::title_memory_view_again(at, size);
     // SAFETY: a view we mapped; it becomes a placeholder again.
     let unmapped = larp_gpu::mapping_call(true, || unsafe {
-        UnmapViewOfFile2(GetCurrentProcess(), MEMORY_MAPPED_VIEW_ADDRESS { Value: at as *mut c_void }, MEM_PRESERVE_PLACEHOLDER)
+        UnmapViewOfFile2(
+            GetCurrentProcess(),
+            MEMORY_MAPPED_VIEW_ADDRESS {
+                Value: at as *mut c_void,
+            },
+            MEM_PRESERVE_PLACEHOLDER,
+        )
     });
     if unmapped != 0 {
         physical.placeholders.one(at, size);
@@ -1213,7 +1293,13 @@ fn join(physical: &mut Physical, base: usize, len: usize) -> bool {
         // placeholders.
         let split = larp_gpu::mapping_call_of(
             larp_gpu::MappingCall::Split,
-            || unsafe { VirtualFree(edge as *mut c_void, PAGE, MEM_RELEASE | MEM_PRESERVE_PLACEHOLDER) != 0 },
+            || unsafe {
+                VirtualFree(
+                    edge as *mut c_void,
+                    PAGE,
+                    MEM_RELEASE | MEM_PRESERVE_PLACEHOLDER,
+                ) != 0
+            },
             |&split| split,
         );
         if split {
@@ -1224,7 +1310,13 @@ fn join(physical: &mut Physical, base: usize, len: usize) -> bool {
     // range; fails and changes nothing otherwise.
     let joined = larp_gpu::mapping_call_of(
         larp_gpu::MappingCall::Split,
-        || unsafe { VirtualFree(base as *mut c_void, len, MEM_RELEASE | MEM_COALESCE_PLACEHOLDERS) != 0 },
+        || unsafe {
+            VirtualFree(
+                base as *mut c_void,
+                len,
+                MEM_RELEASE | MEM_COALESCE_PLACEHOLDERS,
+            ) != 0
+        },
         |&joined| joined,
     );
     if joined {
@@ -1239,7 +1331,13 @@ fn join(physical: &mut Physical, base: usize, len: usize) -> bool {
 /// pages a moment ago in a view taken away for this one (what stays of a
 /// view cut, a neighbour joined), and the GPU side is told nothing of it
 /// but the view.
-fn map(physical: &mut Physical, base: usize, len: usize, slice: Slice, fresh: (usize, usize)) -> bool {
+fn map(
+    physical: &mut Physical,
+    base: usize,
+    len: usize,
+    slice: Slice,
+    fresh: (usize, usize),
+) -> bool {
     // SAFETY: maps the section in place of the placeholder that is exactly
     // the range; changes nothing where there is none.
     // (Timed with larp_gpu's memory-map calls in diagnostics builds.)
@@ -1263,7 +1361,9 @@ fn map(physical: &mut Physical, base: usize, len: usize, slice: Slice, fresh: (u
     // split would fail and change nothing: the view is mapped without one.
     // If that fails the belief was wrong; it is forgotten and the mapping
     // goes on as it would have: split, map.
-    let mut view = MEMORY_MAPPED_VIEW_ADDRESS { Value: std::ptr::null_mut() };
+    let mut view = MEMORY_MAPPED_VIEW_ADDRESS {
+        Value: std::ptr::null_mut(),
+    };
     if physical.placeholders.exact(base, len) {
         larp_gpu::mapping_note(4, 1);
         view = replace();
@@ -1278,7 +1378,13 @@ fn map(physical: &mut Physical, base: usize, len: usize, slice: Slice, fresh: (u
         // several); acts only on placeholders.
         let split = larp_gpu::mapping_call_of(
             larp_gpu::MappingCall::Split,
-            || unsafe { VirtualFree(base as *mut c_void, len, MEM_RELEASE | MEM_PRESERVE_PLACEHOLDER) != 0 },
+            || unsafe {
+                VirtualFree(
+                    base as *mut c_void,
+                    len,
+                    MEM_RELEASE | MEM_PRESERVE_PLACEHOLDER,
+                ) != 0
+            },
             |&split| split,
         );
         if split {
@@ -1296,7 +1402,10 @@ fn map(physical: &mut Physical, base: usize, len: usize, slice: Slice, fresh: (u
     if view.Value as usize != base && len > PAGE {
         larp_gpu::title_memory_view_short(larp_gpu::ViewShort::Placeholders, len / PAGE);
         return (0..len / PAGE).all(|k| {
-            let slice = Slice { index: slice.index + k, section: slice.section.clone() };
+            let slice = Slice {
+                index: slice.index + k,
+                section: slice.section.clone(),
+            };
             map(physical, base + k * PAGE, PAGE, slice, fresh)
         });
     }
@@ -1319,13 +1428,21 @@ fn map(physical: &mut Physical, base: usize, len: usize, slice: Slice, fresh: (u
         return false;
     }
     // New contents, read-write: the GPU side's copies no longer guard it.
-    let (from, to) = (fresh.0.clamp(base, base + len), fresh.1.clamp(base, base + len));
+    let (from, to) = (
+        fresh.0.clamp(base, base + len),
+        fresh.1.clamp(base, base + len),
+    );
     if from < to {
         larp_gpu::title_memory_remapped(from, to - from);
     }
     // What the range shows now: what the GPU side reads in place, and the
     // addresses that show the same bytes (`larp_gpu` `titleviews`).
-    larp_gpu::title_memory_view(base, len, slice.section.0 as usize, (slice.index * PAGE) as u64);
+    larp_gpu::title_memory_view(
+        base,
+        len,
+        slice.section.0 as usize,
+        (slice.index * PAGE) as u64,
+    );
     physical.views.insert(base, (len, slice));
     larp_gpu::title_memory_view_call(true, len / PAGE, physical.views.len());
     true
@@ -1341,7 +1458,10 @@ fn commit(base: usize, len: usize, slice: &Slice) -> bool {
         return true;
     }
     let committed = &slice.section.1;
-    if pages.clone().all(|i| committed[i / 64].load(Acquire) >> (i % 64) & 1 != 0) {
+    if pages
+        .clone()
+        .all(|i| committed[i / 64].load(Acquire) >> (i % 64) & 1 != 0)
+    {
         return true;
     }
     // SAFETY: `[base, base + len)` is a view of a reserved section.
@@ -1477,7 +1597,13 @@ fn unmap(physical: &mut Physical, base: usize, len: usize) {
         }
         if at + size > end {
             let index = slice.index + (end - at) / PAGE;
-            map(physical, end, at + size - end, Slice { index, ..slice }, (end, end));
+            map(
+                physical,
+                end,
+                at + size - end,
+                Slice { index, ..slice },
+                (end, end),
+            );
         }
     }
 }

@@ -296,7 +296,11 @@ fn apply_site(base: usize, site: &Site, replacement: &[u8]) -> bool {
             true
         }
         Err(e) => {
-            tracing::warn!("ultrawide: {} at title+{:#x} not patched: {e}", site.what, site.at);
+            tracing::warn!(
+                "ultrawide: {} at title+{:#x} not patched: {e}",
+                site.what,
+                site.at
+            );
             false
         }
     }
@@ -323,27 +327,40 @@ pub fn apply(base: usize, series_s: bool, (w, h): (u32, u32)) {
         let rw = ((w as f32 * rs).round() as u32) & !1;
         let rh = ((h as f32 * rs).round() as u32) & !1;
         run(&UI_ROOT_SITE, ui_root_code(rw, rh));
-        run(&MAP_SIZE_HEIGHT, repoint_load(&MAP_SIZE_HEIGHT, OUTPUT_HEIGHT_KEPT));
-        run(&MAP_SIZE_WIDTH, repoint_load(&MAP_SIZE_WIDTH, OUTPUT_WIDTH_KEPT));
+        run(
+            &MAP_SIZE_HEIGHT,
+            repoint_load(&MAP_SIZE_HEIGHT, OUTPUT_HEIGHT_KEPT),
+        );
+        run(
+            &MAP_SIZE_WIDTH,
+            repoint_load(&MAP_SIZE_WIDTH, OUTPUT_WIDTH_KEPT),
+        );
         run(&MAP_SIZE_CHECK, vec![0xff, 0x50, 0x18]);
     }
 
-    if !series_s
-        && let Some((inv_scale, off_x, off_y)) = map_cursor_ui_transform(w, h)
-    {
+    if !series_s && let Some((inv_scale, off_x, off_y)) = map_cursor_ui_transform(w, h) {
         let rdi_helper = MAP_CURSOR_NORM.at + MAP_CURSOR_RDI_HELPER_OFF;
         let rsi_helper = MAP_CURSOR_NORM.at + MAP_CURSOR_RSI_HELPER_OFF;
         let rcx_xmm6_helper = MAP_CURSOR_NORM.at + MAP_CURSOR_RCX_XMM6_HELPER_OFF;
         run(&MAP_CURSOR_NORM, map_cursor_norm_code(w, h));
-        run(&MAP_CURSOR_NORM_TO_PX, map_cursor_norm_to_px_code(inv_scale, off_x, off_y));
+        run(
+            &MAP_CURSOR_NORM_TO_PX,
+            map_cursor_norm_to_px_code(inv_scale, off_x, off_y),
+        );
         run(&MAP_CURSOR_SET_UI, map_cursor_set_ui_code());
         run(&MAP_CURSOR_PASS_PHYS, vec![0xc5, 0xfb, 0x10, 0x03]);
-        run(&MAP_CURSOR_GET_PHYS, map_cursor_call_phys_code(MAP_CURSOR_GET_PHYS.at, rdi_helper));
+        run(
+            &MAP_CURSOR_GET_PHYS,
+            map_cursor_call_phys_code(MAP_CURSOR_GET_PHYS.at, rdi_helper),
+        );
         run(
             &MAP_CURSOR_UNPROJECT_PHYS,
             map_cursor_call_phys_code(MAP_CURSOR_UNPROJECT_PHYS.at, rdi_helper),
         );
-        run(&MAP_CURSOR_HOVER_PHYS, map_cursor_call_phys_code(MAP_CURSOR_HOVER_PHYS.at, rsi_helper));
+        run(
+            &MAP_CURSOR_HOVER_PHYS,
+            map_cursor_call_phys_code(MAP_CURSOR_HOVER_PHYS.at, rsi_helper),
+        );
         run(
             &MAP_CURSOR_MARKER_PHYS,
             map_cursor_call_phys_code(MAP_CURSOR_MARKER_PHYS.at, rcx_xmm6_helper),
@@ -378,8 +395,13 @@ mod tests {
         assert_eq!(c.len(), UI_ROOT_SITE.bytes.len());
         for (i, start) in [0usize, 10].into_iter().enumerate() {
             assert_eq!(c[start..start + 2], [0xc7, 0x05]);
-            let disp = i64::from(i32::from_le_bytes(c[start + 2..start + 6].try_into().unwrap()));
-            assert_eq!((UI_ROOT_SITE.at + start + 10) as i64 + disp, (UI_ROOT_SIZE + 4 * i) as i64);
+            let disp = i64::from(i32::from_le_bytes(
+                c[start + 2..start + 6].try_into().unwrap(),
+            ));
+            assert_eq!(
+                (UI_ROOT_SITE.at + start + 10) as i64 + disp,
+                (UI_ROOT_SIZE + 4 * i) as i64
+            );
         }
         assert!(c[20..].iter().all(|&b| b == 0x90));
     }
@@ -390,8 +412,17 @@ mod tests {
         assert!((inv - 1.5).abs() < 1e-4);
         assert!((ox - (-660.0)).abs() < 1e-2);
         assert!(oy.abs() < 1e-2);
-        assert_eq!(map_cursor_norm_code(3440, 1440).len(), MAP_CURSOR_NORM.bytes.len());
-        assert_eq!(map_cursor_norm_to_px_code(inv, ox, oy).len(), MAP_CURSOR_NORM_TO_PX.bytes.len());
-        assert_eq!(map_cursor_set_ui_code().len(), MAP_CURSOR_SET_UI.bytes.len());
+        assert_eq!(
+            map_cursor_norm_code(3440, 1440).len(),
+            MAP_CURSOR_NORM.bytes.len()
+        );
+        assert_eq!(
+            map_cursor_norm_to_px_code(inv, ox, oy).len(),
+            MAP_CURSOR_NORM_TO_PX.bytes.len()
+        );
+        assert_eq!(
+            map_cursor_set_ui_code().len(),
+            MAP_CURSOR_SET_UI.bytes.len()
+        );
     }
 }

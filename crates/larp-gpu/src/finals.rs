@@ -100,15 +100,22 @@ pub(crate) fn touches(from: usize, to: usize) -> bool {
 /// The final ranges sharing a byte with `[from, to)`, in address order.
 fn overlapping(map: &BTreeMap<usize, Arc<Final>>, from: usize, to: usize) -> Vec<Arc<Final>> {
     // Ranges do not overlap, so their ends rise with their starts.
-    let mut v: Vec<Arc<Final>> =
-        map.range(..to).rev().take_while(|(_, f)| f.end > from).map(|(_, f)| f.clone()).collect();
+    let mut v: Vec<Arc<Final>> = map
+        .range(..to)
+        .rev()
+        .take_while(|(_, f)| f.end > from)
+        .map(|(_, f)| f.clone())
+        .collect();
     v.reverse();
     v
 }
 
 /// Whether the byte at `at` lies in a final range of `class`.
 pub(crate) fn in_class(class: Class, at: usize) -> bool {
-    touches(at, at + 1) && overlapping(&finals(), at, at + 1).iter().any(|f| f.class == class)
+    touches(at, at + 1)
+        && overlapping(&finals(), at, at + 1)
+            .iter()
+            .any(|f| f.class == class)
 }
 
 /// The final ranges sharing a byte with `[from, to)`, in address order
@@ -223,10 +230,20 @@ pub(crate) fn end_origin(class: Class, origin: usize, why: Ended) {
 /// `[start, end)` is final from now on, of `class`, with a new generation,
 /// in place of any final range it overlaps. `how` names the title event
 /// (diagnostics). Returns the range's generation.
-pub(crate) fn make(class: Class, start: usize, end: usize, origin: usize, how: &'static str) -> u64 {
+pub(crate) fn make(
+    class: Class,
+    start: usize,
+    end: usize,
+    origin: usize,
+    how: &'static str,
+) -> u64 {
     let generation = GENERATION.fetch_add(1, Relaxed);
     #[cfg(feature = "diagnostics")]
-    let chain = if check::on(class) { crate::writers::title_chain() } else { Default::default() };
+    let chain = if check::on(class) {
+        crate::writers::title_chain()
+    } else {
+        Default::default()
+    };
     let mut map = finals_mut();
     end_in(&mut map, start, end, Ended::Replaced);
     #[cfg(feature = "diagnostics")]
@@ -264,7 +281,11 @@ pub(crate) fn written(at: usize, len: usize, copy_back: bool) {
     if len == 0 {
         return;
     }
-    let why = if copy_back { Ended::CopiedBack } else { Ended::Written };
+    let why = if copy_back {
+        Ended::CopiedBack
+    } else {
+        Ended::Written
+    };
     let to = at.saturating_add(len);
     end(at, to, why);
     if let Some(bound) = crate::streamed::alias(at) {
@@ -302,7 +323,9 @@ impl Held {
     /// `[a, b)` of `f` is in the copy now, at `f`'s generation.
     fn mark(&self, f: &Final, a: usize, b: usize) {
         let mut held = self.lock();
-        let entry = held.entry(f.start).or_insert_with(|| (f.generation, Vec::new()));
+        let entry = held
+            .entry(f.start)
+            .or_insert_with(|| (f.generation, Vec::new()));
         if entry.0 != f.generation {
             // Another generation took the entry meanwhile: what was copied
             // here is not its bytes.
@@ -328,7 +351,11 @@ impl Held {
         let held = self.lock();
         match held.get(&f.start) {
             Some((generation, parts)) if *generation == f.generation => {
-                (b - a) - missing(parts, a, b).iter().map(|r| r.1 - r.0).sum::<usize>()
+                (b - a)
+                    - missing(parts, a, b)
+                        .iter()
+                        .map(|r| r.1 - r.0)
+                        .sum::<usize>()
             }
             _ => 0,
         }
@@ -404,7 +431,9 @@ pub(crate) fn refresh(
         // Entries of ranges no longer final, inside what is asked: gone.
         h.retain(|&start, (generation, _)| {
             !(from <= start && start < to)
-                || finals.iter().any(|f| f.start == start && f.generation == *generation)
+                || finals
+                    .iter()
+                    .any(|f| f.start == start && f.generation == *generation)
         });
         let mut at = from;
         for f in &finals {
@@ -412,7 +441,9 @@ pub(crate) fn refresh(
             if at < a {
                 plain.push((at, a));
             }
-            let entry = h.entry(f.start).or_insert_with(|| (f.generation, Vec::new()));
+            let entry = h
+                .entry(f.start)
+                .or_insert_with(|| (f.generation, Vec::new()));
             if entry.0 != f.generation {
                 *entry = (f.generation, Vec::new());
             }
@@ -470,7 +501,10 @@ pub(crate) fn refresh(
 pub(crate) fn view_bound(at: usize, len: usize) {
     let end = at.saturating_add(len.max(1));
     let over: Vec<Arc<Final>> = if touches(at, end) {
-        overlapping(&finals(), at, end).into_iter().filter(|f| f.class == Class::Streamed).collect()
+        overlapping(&finals(), at, end)
+            .into_iter()
+            .filter(|f| f.class == Class::Streamed)
+            .collect()
     } else {
         Vec::new()
     };
@@ -529,7 +563,11 @@ pub(crate) fn read(from: usize, len: usize) {
         return;
     }
     for f in overlapping(&finals(), from, to) {
-        counts::add(f.class, counts::READ_INSIDE + reader as usize, (f.end.min(to) - f.start.max(from)) as u64);
+        counts::add(
+            f.class,
+            counts::READ_INSIDE + reader as usize,
+            (f.end.min(to) - f.start.max(from)) as u64,
+        );
     }
 }
 
@@ -587,7 +625,10 @@ pub(crate) mod counts {
 
     /// Final ranges now and their bytes.
     pub(crate) fn now(class: Class) -> (u64, u64) {
-        (NOW[class as usize][0].load(Relaxed), NOW[class as usize][1].load(Relaxed))
+        (
+            NOW[class as usize][0].load(Relaxed),
+            NOW[class as usize][1].load(Relaxed),
+        )
     }
 
     pub(crate) fn ever(class: Class, what: usize) -> u64 {
@@ -746,7 +787,11 @@ pub(crate) mod check {
         // The range ended while its bytes were read (a lock of the title's
         // opened, a release, a placement): what was read may be the next
         // write, which says nothing about this range.
-        if now != first && !super::finals().get(&f.start).is_some_and(|g| g.generation == f.generation) {
+        if now != first
+            && !super::finals()
+                .get(&f.start)
+                .is_some_and(|g| g.generation == f.generation)
+        {
             return;
         }
         // A write of ours ends the range before it is made

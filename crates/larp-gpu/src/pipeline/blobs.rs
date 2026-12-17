@@ -147,7 +147,9 @@ pub(crate) fn save_created() {
         Some(Ok((new, listed))) if new > 0 => {
             tracing::debug!(new, listed, "pipeline creations: listed for the next start")
         }
-        Some(Err(e)) => tracing::warn!(error = %e, "pipeline creations: the list for the next start is not saved"),
+        Some(Err(e)) => {
+            tracing::warn!(error = %e, "pipeline creations: the list for the next start is not saved")
+        }
         _ => {}
     }
 }
@@ -186,7 +188,11 @@ pub(crate) fn prepare_host() {
     if config.split([',', ';']).any(|o| o.trim() == APP_CACHE) {
         return;
     }
-    let config = if config.trim().is_empty() { APP_CACHE.to_owned() } else { format!("{config},{APP_CACHE}") };
+    let config = if config.trim().is_empty() {
+        APP_CACHE.to_owned()
+    } else {
+        format!("{config},{APP_CACHE}")
+    };
     // SAFETY: on Windows the standard library sets the variable under its
     // own lock with SetEnvironmentVariableW, which is safe to call while
     // other threads run; nothing holds a pointer into the environment.
@@ -258,12 +264,22 @@ unsafe extern "C" {
 fn compiler_guard_enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        let on = match std::env::var("LARP_COMPILER_GUARD").ok().as_deref().map(str::trim) {
-            Some(v) if v.eq_ignore_ascii_case("1") || v.eq_ignore_ascii_case("on") || v.eq_ignore_ascii_case("true") => {
+        let on = match std::env::var("LARP_COMPILER_GUARD")
+            .ok()
+            .as_deref()
+            .map(str::trim)
+        {
+            Some(v)
+                if v.eq_ignore_ascii_case("1")
+                    || v.eq_ignore_ascii_case("on")
+                    || v.eq_ignore_ascii_case("true") =>
+            {
                 true
             }
             Some(v)
-                if v.eq_ignore_ascii_case("0") || v.eq_ignore_ascii_case("off") || v.eq_ignore_ascii_case("false") =>
+                if v.eq_ignore_ascii_case("0")
+                    || v.eq_ignore_ascii_case("off")
+                    || v.eq_ignore_ascii_case("false") =>
             {
                 false
             }
@@ -390,13 +406,20 @@ where
             ctx.result = Some(func());
         }
     }
-    let mut ctx = Ctx { func: Some(create), result: None };
+    let mut ctx = Ctx {
+        func: Some(create),
+        result: None,
+    };
     let mut fault = SehFault::default();
     // SAFETY: `trampoline::<F>` runs synchronously inside `larp_seh_call`'s `__try`
     // block with a valid pointer to `ctx`; `ctx` outlives the call.
     let ok = unsafe { larp_seh_call(trampoline::<F>, (&raw mut ctx).cast(), &raw mut fault) };
     if ok != 0 {
-        return ctx.result.unwrap_or_else(|| Err(windows::core::Error::from(windows::Win32::Foundation::E_FAIL)));
+        return ctx.result.unwrap_or_else(|| {
+            Err(windows::core::Error::from(
+                windows::Win32::Foundation::E_FAIL,
+            ))
+        });
     }
     let at = locate_fault_address(fault.address as usize);
     let access = if fault.code == 0xC000_0005 {
@@ -409,7 +432,11 @@ where
     } else {
         String::new()
     };
-    let access_suffix = if access.is_empty() { String::new() } else { format!(" ({access})") };
+    let access_suffix = if access.is_empty() {
+        String::new()
+    } else {
+        format!(" ({access})")
+    };
     tracing::error!(
         tid,
         mode,
@@ -426,7 +453,9 @@ where
         "pipeline-compile-CRASH tid={tid} mode={mode} kind={kind} pipeline={key} blob={name} shaders={shaders} code={:#010x} at={at}{access_suffix}",
         fault.code
     ));
-    Err(windows::core::Error::from(windows::Win32::Foundation::E_FAIL))
+    Err(windows::core::Error::from(
+        windows::Win32::Foundation::E_FAIL,
+    ))
 }
 
 /// A creation of this thread, listed in [`CALLS`] until dropped.
@@ -440,10 +469,12 @@ fn call(what: &'static str, name: &str) -> Call {
         _ => larp_tracy::location!("pipeline: create"),
     });
     zone.text(format_args!("{label}"));
-    CALLS
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .push((thread, what, format!("{name} {label}"), since));
+    CALLS.lock().unwrap_or_else(|e| e.into_inner()).push((
+        thread,
+        what,
+        format!("{name} {label}"),
+        since,
+    ));
     Call(thread, since, zone)
 }
 
@@ -481,7 +512,11 @@ pub(crate) fn removal_note() -> String {
 /// description holds.
 pub(crate) fn name(kind: &str, root: &[u8], code: &[&[u8]], state: &str) -> String {
     let mut h = blake3::Hasher::new();
-    for part in [kind.as_bytes(), root].into_iter().chain(code.iter().copied()).chain([state.as_bytes()]) {
+    for part in [kind.as_bytes(), root]
+        .into_iter()
+        .chain(code.iter().copied())
+        .chain([state.as_bytes()])
+    {
         h.update(&(part.len() as u64).to_le_bytes());
         h.update(part);
     }
@@ -537,10 +572,17 @@ pub(crate) fn passed_over() -> bool {
 /// Whether the entry named `name` is queued for the writer or on disk at
 /// its full header's length (a damaged one is found when it is read).
 fn on_disk(name: &str) -> bool {
-    if QUEUED.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|q| q.contains_key(name)) {
+    if QUEUED
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .is_some_and(|q| q.contains_key(name))
+    {
         return true;
     }
-    entries().is_some_and(|dir| std::fs::metadata(path_of(&dir, name)).is_ok_and(|m| m.len() > HEADER as u64))
+    entries().is_some_and(|dir| {
+        std::fs::metadata(path_of(&dir, name)).is_ok_and(|m| m.len() > HEADER as u64)
+    })
 }
 
 /// What [`read`] found for a pipeline.
@@ -555,10 +597,17 @@ enum Found {
 
 /// The entry named `name`: still in the writer's queue, or on disk.
 fn read(name: &str) -> Found {
-    if let Some(blob) = QUEUED.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|q| q.get(name)) {
+    if let Some(blob) = QUEUED
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .and_then(|q| q.get(name))
+    {
         return Found::Blob(blob.clone());
     }
-    let Some(dir) = entries() else { return Found::Absent };
+    let Some(dir) = entries() else {
+        return Found::Absent;
+    };
     let _zone = larp_tracy::zone!("pipeline blob: read");
     let began = Instant::now();
     let bytes = std::fs::read(path_of(&dir, name));
@@ -568,9 +617,14 @@ fn read(name: &str) -> Found {
         Ok(bytes) => {
             let whole = bytes.len() >= HEADER
                 && &bytes[..8] == TAG
-                && u64::from_le_bytes(bytes[8..16].try_into().unwrap_or_default()) == (bytes.len() - HEADER) as u64
+                && u64::from_le_bytes(bytes[8..16].try_into().unwrap_or_default())
+                    == (bytes.len() - HEADER) as u64
                 && bytes[16..HEADER] == blake3::hash(&bytes[HEADER..]).as_bytes()[..16];
-            if whole { Found::Blob(Arc::from(&bytes[HEADER..])) } else { Found::Damaged }
+            if whole {
+                Found::Blob(Arc::from(&bytes[HEADER..]))
+            } else {
+                Found::Damaged
+            }
         }
     };
     COUNTS.read.add(began.elapsed());
@@ -670,10 +724,15 @@ pub(crate) fn pipeline(
     if WARMING.get().0 && kind != "compute" && on_disk(name) {
         WARMING.set((true, true));
         PASSED_OVER.fetch_add(1, Relaxed);
-        return Err(windows::core::Error::from(windows::Win32::Foundation::E_ABORT));
+        return Err(windows::core::Error::from(
+            windows::Win32::Foundation::E_ABORT,
+        ));
     }
     let kind_name = kind;
-    let kind = KINDS.iter().position(|&k| k == kind).unwrap_or(KINDS.len() - 1);
+    let kind = KINDS
+        .iter()
+        .position(|&k| k == kind)
+        .unwrap_or(KINDS.len() - 1);
     let began = Instant::now();
     let (found, replace) = match read(name) {
         Found::Blob(blob) => {
@@ -746,7 +805,9 @@ pub(crate) fn pipeline(
     // SAFETY: a live pipeline; the blob is copied out before it is let go.
     let blob = unsafe { pso.GetCachedBlob() }.map(|blob| {
         // SAFETY: the blob's own bytes, alive until it is released.
-        let bytes = unsafe { std::slice::from_raw_parts(blob.GetBufferPointer().cast::<u8>(), blob.GetBufferSize()) };
+        let bytes = unsafe {
+            std::slice::from_raw_parts(blob.GetBufferPointer().cast::<u8>(), blob.GetBufferSize())
+        };
         Arc::<[u8]>::from(bytes)
     });
     drop(getting);
@@ -769,7 +830,11 @@ pub(crate) fn pipeline(
 enum Job {
     /// An entry: written unless one is there already, or over it
     /// (`replace`: the one there was refused or damaged).
-    Entry { name: String, blob: Arc<[u8]>, replace: bool },
+    Entry {
+        name: String,
+        blob: Arc<[u8]>,
+        replace: bool,
+    },
     /// The list of the title's creations, and the counts' line after it.
     Created,
 }
@@ -781,8 +846,14 @@ fn queue(name: &str, blob: Arc<[u8]>, replace: bool) {
         .unwrap_or_else(|e| e.into_inner())
         .get_or_insert_with(HashMap::new)
         .insert(name.to_owned(), blob.clone());
-    COUNTS.queue_peak.fetch_max(COUNTS.queue.fetch_add(1, Relaxed) + 1, Relaxed);
-    if !send(Job::Entry { name: name.to_owned(), blob, replace }) {
+    COUNTS
+        .queue_peak
+        .fetch_max(COUNTS.queue.fetch_add(1, Relaxed) + 1, Relaxed);
+    if !send(Job::Entry {
+        name: name.to_owned(),
+        blob,
+        replace,
+    }) {
         forget(name);
     }
 }
@@ -828,9 +899,13 @@ fn send(job: Job) -> bool {
             }
         }
     });
-    writer
-        .as_ref()
-        .is_some_and(|sender| sender.lock().unwrap_or_else(|e| e.into_inner()).send(job).is_ok())
+    writer.as_ref().is_some_and(|sender| {
+        sender
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .send(job)
+            .is_ok()
+    })
 }
 
 /// Writes the entry named `name` (the writer's thread): to a temporary
@@ -858,7 +933,9 @@ fn write(name: &str, blob: &[u8], replace: bool) {
     match written {
         Ok(()) => {
             COUNTS.written.fetch_add(1, Relaxed);
-            COUNTS.written_bytes.fetch_add((HEADER + blob.len()) as u64, Relaxed);
+            COUNTS
+                .written_bytes
+                .fetch_add((HEADER + blob.len()) as u64, Relaxed);
         }
         Err(e) => {
             let _ = std::fs::remove_file(&tmp);
@@ -905,11 +982,23 @@ fn say(at: &str) {
     let refused = {
         let refused = REFUSED.lock().unwrap_or_else(|e| e.into_inner());
         let n: u64 = refused.values().sum();
-        let codes: Vec<String> = refused.iter().map(|(code, n)| format!("{n} with {:#x}", *code as u32)).collect();
-        if codes.is_empty() { "0".to_owned() } else { format!("{n} ({})", codes.join(", ")) }
+        let codes: Vec<String> = refused
+            .iter()
+            .map(|(code, n)| format!("{n} with {:#x}", *code as u32))
+            .collect();
+        if codes.is_empty() {
+            "0".to_owned()
+        } else {
+            format!("{n} ({})", codes.join(", "))
+        }
     };
     let by_kind = |timed: &[Timed; 3]| {
-        KINDS.iter().zip(timed).map(|(kind, t)| format!("{kind} {}", t.text())).collect::<Vec<_>>().join("; ")
+        KINDS
+            .iter()
+            .zip(timed)
+            .map(|(kind, t)| format!("{kind} {}", t.text()))
+            .collect::<Vec<_>>()
+            .join("; ")
     };
     let blob_mb = KINDS
         .iter()

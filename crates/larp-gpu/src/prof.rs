@@ -69,7 +69,10 @@ pub(crate) fn scope(bucket: Bucket) -> Option<Guard> {
     if !enabled() {
         return None;
     }
-    Some(Guard { bucket: bucket as usize, start: Instant::now() })
+    Some(Guard {
+        bucket: bucket as usize,
+        start: Instant::now(),
+    })
 }
 
 /// Logs the per-frame CPU breakdown over `frames` frames when enabled.
@@ -85,7 +88,12 @@ pub(crate) fn report(frames: f64) {
         if calls > 0 {
             let ms = (ns as f64 / 1_000_000.0) / frames;
             total_ms += ms;
-            parts.push(format!("{}={:.2}ms ({:.0}/f)", NAMES[i], ms, calls as f64 / frames));
+            parts.push(format!(
+                "{}={:.2}ms ({:.0}/f)",
+                NAMES[i],
+                ms,
+                calls as f64 / frames
+            ));
         }
     }
     if !parts.is_empty() {
@@ -107,7 +115,10 @@ mod tests {
         NS[idx].store(0, Relaxed);
         CALLS[idx].store(0, Relaxed);
         {
-            let _g = Guard { bucket: idx, start: Instant::now() };
+            let _g = Guard {
+                bucket: idx,
+                start: Instant::now(),
+            };
             std::hint::black_box(42u64);
         }
         assert_eq!(CALLS[idx].swap(0, Relaxed), 1);

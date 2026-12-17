@@ -37,7 +37,11 @@ pub fn on() -> bool {
 
 /// Where the log goes; called once the settings file is known.
 pub fn file(path: PathBuf) {
-    *LOG.lock().unwrap_or_else(|e| e.into_inner()) = Some(Log { seen: HashSet::new(), out: None, path });
+    *LOG.lock().unwrap_or_else(|e| e.into_inner()) = Some(Log {
+        seen: HashSet::new(),
+        out: None,
+        path,
+    });
 }
 
 pub fn status() -> String {
@@ -58,7 +62,10 @@ pub fn readable(bytes: &[u8]) -> Option<&str> {
         return None;
     }
     let t = std::str::from_utf8(bytes).ok()?;
-    if !t.chars().any(char::is_alphabetic) || t.chars().any(|c| c.is_control() && c != '\n' && c != '\r' && c != '\t') {
+    if !t.chars().any(char::is_alphabetic)
+        || t.chars()
+            .any(|c| c.is_control() && c != '\n' && c != '\r' && c != '\t')
+    {
         return None;
     }
     Some(t)
@@ -114,7 +121,10 @@ fn write(log: &mut Log, line: &str) {
     if log.out.is_none() {
         log.out = std::fs::File::create(&log.path).ok();
         if let Some(o) = &mut log.out {
-            let _ = writeln!(o, "; Each text the game's interface made, once per place: the place in the game's code, the kind, the text.");
+            let _ = writeln!(
+                o,
+                "; Each text the game's interface made, once per place: the place in the game's code, the kind, the text."
+            );
         }
     }
     let Some(out) = &mut log.out else { return };
@@ -155,7 +165,10 @@ mod tests {
         set(false);
         drop(LOG.lock().unwrap().take());
         let written = std::fs::read_to_string(&path).unwrap();
-        assert_eq!(written.lines().filter(|l| l.contains("Vice Beach")).count(), 2);
+        assert_eq!(
+            written.lines().filter(|l| l.contains("Vice Beach")).count(),
+            2
+        );
         assert!(written.contains("title+0x0001234"));
         let _ = std::fs::remove_dir_all(&dir);
     }

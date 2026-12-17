@@ -103,7 +103,12 @@ pub(crate) fn matches(device: &ID3D12Device, queue: &ID3D12CommandQueue) -> Resu
                 .enumerate()
                 .filter(|(_, (a, e))| a != e)
                 .take(8)
-                .map(|(i, (a, e))| format!("#{i}: got=[{:#x},{:#x}] expected=[{:#x},{:#x}]", a[0], a[1], e[0], e[1]))
+                .map(|(i, (a, e))| {
+                    format!(
+                        "#{i}: got=[{:#x},{:#x}] expected=[{:#x},{:#x}]",
+                        a[0], a[1], e[0], e[1]
+                    )
+                })
                 .collect();
             tracing::info!(
                 total = expected.len(),

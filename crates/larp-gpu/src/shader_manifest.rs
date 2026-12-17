@@ -46,15 +46,78 @@ struct Host {
 /// `wave_lanes`), and a card of 32-lane waves. A host with other settings
 /// keys on the sources (`shader_cache::keyed_by`).
 const HOSTS: &[Host] = &[
-    Host { name: "amd-wave64", amd: true, rdna2: false, native_half: false, max_wave: 64, env: &[] },
-    Host { name: "amd-wave64-hfl-on", amd: true, rdna2: false, native_half: false, max_wave: 64, env: &[("LARP_HEAP_FIRST_LANE", "1")] },
-    Host { name: "amd-wave64-mesh-exact", amd: true, rdna2: false, native_half: false, max_wave: 64, env: &[("LARP_MESH_COUNTS", "exact")] },
-    Host { name: "amd-wave32", amd: true, rdna2: false, native_half: false, max_wave: 32, env: &[] },
-    Host { name: "rdna2-wave64", amd: true, rdna2: true, native_half: false, max_wave: 64, env: &[] },
-    Host { name: "rdna2-wave64-hfl-off", amd: true, rdna2: true, native_half: false, max_wave: 64, env: &[("LARP_HEAP_FIRST_LANE", "0")] },
-    Host { name: "rdna2-native-half-wave64", amd: true, rdna2: true, native_half: true, max_wave: 64, env: &[] },
-    Host { name: "rdna2-native-half-wave64-hfl-off", amd: true, rdna2: true, native_half: true, max_wave: 64, env: &[("LARP_HEAP_FIRST_LANE", "0")] },
-    Host { name: "other-wave32", amd: false, rdna2: false, native_half: false, max_wave: 32, env: &[] },
+    Host {
+        name: "amd-wave64",
+        amd: true,
+        rdna2: false,
+        native_half: false,
+        max_wave: 64,
+        env: &[],
+    },
+    Host {
+        name: "amd-wave64-hfl-on",
+        amd: true,
+        rdna2: false,
+        native_half: false,
+        max_wave: 64,
+        env: &[("LARP_HEAP_FIRST_LANE", "1")],
+    },
+    Host {
+        name: "amd-wave64-mesh-exact",
+        amd: true,
+        rdna2: false,
+        native_half: false,
+        max_wave: 64,
+        env: &[("LARP_MESH_COUNTS", "exact")],
+    },
+    Host {
+        name: "amd-wave32",
+        amd: true,
+        rdna2: false,
+        native_half: false,
+        max_wave: 32,
+        env: &[],
+    },
+    Host {
+        name: "rdna2-wave64",
+        amd: true,
+        rdna2: true,
+        native_half: false,
+        max_wave: 64,
+        env: &[],
+    },
+    Host {
+        name: "rdna2-wave64-hfl-off",
+        amd: true,
+        rdna2: true,
+        native_half: false,
+        max_wave: 64,
+        env: &[("LARP_HEAP_FIRST_LANE", "0")],
+    },
+    Host {
+        name: "rdna2-native-half-wave64",
+        amd: true,
+        rdna2: true,
+        native_half: true,
+        max_wave: 64,
+        env: &[],
+    },
+    Host {
+        name: "rdna2-native-half-wave64-hfl-off",
+        amd: true,
+        rdna2: true,
+        native_half: true,
+        max_wave: 64,
+        env: &[("LARP_HEAP_FIRST_LANE", "0")],
+    },
+    Host {
+        name: "other-wave32",
+        amd: false,
+        rdna2: false,
+        native_half: false,
+        max_wave: 32,
+        env: &[],
+    },
 ];
 
 /// The tool's folder: `LARP_CHECK_DIR`, else `larp-shader-check` in the
@@ -63,7 +126,9 @@ fn check_dir() -> PathBuf {
     if let Some(dir) = std::env::var_os("LARP_CHECK_DIR") {
         return PathBuf::from(dir);
     }
-    let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
+    let local = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
     local.join("larp-shader-check")
 }
 
@@ -77,13 +142,21 @@ fn manifest_path() -> PathBuf {
 fn corpus(path: &Path) -> BTreeMap<String, Vec<u8>> {
     const TAG: &[u8; 8] = b"VICPSHD1";
     let bytes = std::fs::read(path).unwrap_or_else(|e| panic!("corpus {}: {e}", path.display()));
-    assert!(bytes.starts_with(TAG), "{} is no created-shaders.bin", path.display());
+    assert!(
+        bytes.starts_with(TAG),
+        "{} is no created-shaders.bin",
+        path.display()
+    );
     let mut at = TAG.len();
     let mut programs = BTreeMap::new();
     while at + 4 <= bytes.len() {
         let len = u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
-        let Some(container) = bytes.get(at + 4..at + 4 + len) else { break };
-        programs.entry(blake3::hash(container).to_hex()[..16].to_owned()).or_insert_with(|| container.to_vec());
+        let Some(container) = bytes.get(at + 4..at + 4 + len) else {
+            break;
+        };
+        programs
+            .entry(blake3::hash(container).to_hex()[..16].to_owned())
+            .or_insert_with(|| container.to_vec());
         at += 4 + len;
     }
     programs
@@ -113,10 +186,16 @@ fn translate_all(corpus: &BTreeMap<String, Vec<u8>>) -> BTreeMap<String, (String
                 let mut mine = Vec::new();
                 loop {
                     let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    let Some(&(program, container)) = work.get(i) else { break };
-                    let rules = blake3::Hash::from_bytes(larp_shader::emit::rules_for(container)).to_hex();
+                    let Some(&(program, container)) = work.get(i) else {
+                        break;
+                    };
+                    let rules =
+                        blake3::Hash::from_bytes(larp_shader::emit::rules_for(container)).to_hex();
                     let mut hash = blake3::Hasher::new();
-                    for made in [larp_shader::emit::translate(container), larp_shader::emit::translate_quad_masked(container)] {
+                    for made in [
+                        larp_shader::emit::translate(container),
+                        larp_shader::emit::translate_quad_masked(container),
+                    ] {
                         let bytes = match made {
                             Ok(shader) => super::shader_cache::encode_for_check(&shader),
                             Err(e) => format!("error: {e}").into_bytes(),
@@ -124,7 +203,13 @@ fn translate_all(corpus: &BTreeMap<String, Vec<u8>>) -> BTreeMap<String, (String
                         hash.update(&(bytes.len() as u64).to_le_bytes());
                         hash.update(&bytes);
                     }
-                    mine.push((program.clone(), (rules[..16].to_owned(), hash.finalize().to_hex()[..32].to_owned())));
+                    mine.push((
+                        program.clone(),
+                        (
+                            rules[..16].to_owned(),
+                            hash.finalize().to_hex()[..32].to_owned(),
+                        ),
+                    ));
                 }
                 made.lock().unwrap().extend(mine);
             });
@@ -176,7 +261,10 @@ fn read_results(path: &Path) -> Option<Results> {
             ["stamp", v] => r.stamp = (*v).to_owned(),
             ["corpus", v @ ..] => r.corpus = v.join(" "),
             ["p", program, rules, out] => {
-                r.programs.insert((*program).to_owned(), ((*rules).to_owned(), (*out).to_owned()));
+                r.programs.insert(
+                    (*program).to_owned(),
+                    ((*rules).to_owned(), (*out).to_owned()),
+                );
             }
             _ => {}
         }
@@ -186,23 +274,39 @@ fn read_results(path: &Path) -> Option<Results> {
 
 /// What the sources and the entries' encoding are, as the manifest names them.
 fn stamp() -> String {
-    format!("{}/{}", larp_shader::SOURCES, env!("LARP_SHADER_CACHE_SOURCE"))
+    format!(
+        "{}/{}",
+        larp_shader::SOURCES,
+        env!("LARP_SHADER_CACHE_SOURCE")
+    )
 }
 
 /// Whether a profile's fresh run may stand ([`translation_manifest`]), and
 /// what to say of it; `Err` with what failed.
-fn verdict(entry: Option<&Profile>, last: Option<&Results>, last_stamp: &str, corpus: &str, fresh: &Results) -> Result<String, String> {
-    let Some(entry) = entry else { return Ok("new profile".into()) };
+fn verdict(
+    entry: Option<&Profile>,
+    last: Option<&Results>,
+    last_stamp: &str,
+    corpus: &str,
+    fresh: &Results,
+) -> Result<String, String> {
+    let Some(entry) = entry else {
+        return Ok("new profile".into());
+    };
     if entry.signature != fresh.signature {
         return Ok("its settings changed (the key changes there)".into());
     }
     if entry.revisions != fresh.revisions {
-        return Ok("its epoch or a revision in effect there changed (the key changes there)".into());
+        return Ok(
+            "its epoch or a revision in effect there changed (the key changes there)".into(),
+        );
     }
     if entry.outputs == fresh.outputs {
         return Ok("what it makes is unchanged".into());
     }
-    let Some(last) = last.filter(|l| l.stamp == last_stamp && l.corpus == corpus && l.outputs == entry.outputs) else {
+    let Some(last) =
+        last.filter(|l| l.stamp == last_stamp && l.corpus == corpus && l.outputs == entry.outputs)
+    else {
         return Err("what it makes changed, and the per-program results of the last verification are not here to tell \
                     a rule's change from the code's: raise the epoch or a revision in effect there"
             .into());
@@ -222,7 +326,9 @@ fn verdict(entry: Option<&Profile>, last: Option<&Results>, last_stamp: &str, co
         }
     }
     if changed.is_empty() {
-        return Ok(format!("{by_rules} programs changed, each with its rules by hash (their key changes)"));
+        return Ok(format!(
+            "{by_rules} programs changed, each with its rules by hash (their key changes)"
+        ));
     }
     let shown: Vec<&str> = changed.iter().take(20).map(String::as_str).collect();
     Err(format!(
@@ -238,9 +344,15 @@ fn verdict(entry: Option<&Profile>, last: Option<&Results>, last_stamp: &str, co
 #[test]
 #[ignore = "the check tool's own process for one profile"]
 fn translation_profile() {
-    let Ok(name) = std::env::var("LARP_CHECK_PROFILE") else { return };
-    let host = HOSTS.iter().find(|h| h.name == name).unwrap_or_else(|| panic!("no profile {name}"));
-    let corpus_file = PathBuf::from(std::env::var_os("LARP_CHECK_CORPUS_FILE").expect("LARP_CHECK_CORPUS_FILE"));
+    let Ok(name) = std::env::var("LARP_CHECK_PROFILE") else {
+        return;
+    };
+    let host = HOSTS
+        .iter()
+        .find(|h| h.name == name)
+        .unwrap_or_else(|| panic!("no profile {name}"));
+    let corpus_file =
+        PathBuf::from(std::env::var_os("LARP_CHECK_CORPUS_FILE").expect("LARP_CHECK_CORPUS_FILE"));
     let out = PathBuf::from(std::env::var_os("LARP_CHECK_OUT").expect("LARP_CHECK_OUT"));
     // SAFETY: this process runs this one test on one thread, started so by
     // `translation_manifest`, before any translation reads a setting.
@@ -274,7 +386,11 @@ fn translation_profile() {
         programs,
     };
     write_results(&out, &results);
-    eprintln!("{name}: {} programs in {:.0} s", corpus.len(), began.elapsed().as_secs_f64());
+    eprintln!(
+        "{name}: {} programs in {:.0} s",
+        corpus.len(),
+        began.elapsed().as_secs_f64()
+    );
 }
 
 /// The check tool (module docs): every profile in a process of its own,
@@ -305,14 +421,21 @@ fn translation_manifest() {
         let out = dir.join(format!("{}.new", host.name));
         let _ = std::fs::remove_file(&out);
         let status = std::process::Command::new(&exe)
-            .args(["shader_manifest::translation_profile", "--exact", "--ignored", "--nocapture", "--test-threads=1"])
+            .args([
+                "shader_manifest::translation_profile",
+                "--exact",
+                "--ignored",
+                "--nocapture",
+                "--test-threads=1",
+            ])
             .env("LARP_CHECK_PROFILE", host.name)
             .env("LARP_CHECK_CORPUS_FILE", &frozen)
             .env("LARP_CHECK_OUT", &out)
             .status()
             .expect("the profile's process");
         assert!(status.success(), "profile {} failed: {status}", host.name);
-        let fresh = read_results(&out).unwrap_or_else(|| panic!("profile {} wrote no results", host.name));
+        let fresh =
+            read_results(&out).unwrap_or_else(|| panic!("profile {} wrote no results", host.name));
         let entry = old.profiles.iter().find(|p| p.name == host.name);
         let last = read_results(&dir.join(format!("{}.detail", host.name)));
         match verdict(entry, last.as_ref(), &last_stamp, &corpus, &fresh) {
@@ -329,10 +452,16 @@ fn translation_manifest() {
             outputs: fresh.outputs,
         });
     }
-    assert!(failed.is_empty(), "the manifest is not written; profiles failing: {failed:?}");
+    assert!(
+        failed.is_empty(),
+        "the manifest is not written; profiles failing: {failed:?}"
+    );
     std::fs::write(manifest_path(), new.render()).expect("writing the manifest");
     for host in HOSTS {
-        let _ = std::fs::rename(dir.join(format!("{}.new", host.name)), dir.join(format!("{}.detail", host.name)));
+        let _ = std::fs::rename(
+            dir.join(format!("{}.new", host.name)),
+            dir.join(format!("{}.detail", host.name)),
+        );
     }
     eprintln!("manifest written: {}", manifest_path().display());
 }
@@ -351,23 +480,99 @@ fn a_profile_passes_only_where_the_key_changes_with_what_it_makes() {
         outputs: out.into(),
         stamp: "stamp".into(),
         corpus: "c".into(),
-        programs: programs.iter().map(|&(p, r, o)| (p.to_owned(), (r.to_owned(), o.to_owned()))).collect(),
+        programs: programs
+            .iter()
+            .map(|&(p, r, o)| (p.to_owned(), (r.to_owned(), o.to_owned())))
+            .collect(),
     };
     let last = results("o1", &[("a", "r0", "x"), ("b", "r0", "y")]);
     // New, other settings, other revisions, unchanged: pass.
     assert!(verdict(None, None, "stamp", "c", &results("o2", &[])).is_ok());
-    assert!(verdict(Some(&profile("other", "r", "o1")), None, "stamp", "c", &results("o2", &[])).is_ok());
-    assert!(verdict(Some(&profile("s", "other", "o1")), None, "stamp", "c", &results("o2", &[])).is_ok());
-    assert!(verdict(Some(&profile("s", "r", "o1")), None, "stamp", "c", &results("o1", &[])).is_ok());
+    assert!(
+        verdict(
+            Some(&profile("other", "r", "o1")),
+            None,
+            "stamp",
+            "c",
+            &results("o2", &[])
+        )
+        .is_ok()
+    );
+    assert!(
+        verdict(
+            Some(&profile("s", "other", "o1")),
+            None,
+            "stamp",
+            "c",
+            &results("o2", &[])
+        )
+        .is_ok()
+    );
+    assert!(
+        verdict(
+            Some(&profile("s", "r", "o1")),
+            None,
+            "stamp",
+            "c",
+            &results("o1", &[])
+        )
+        .is_ok()
+    );
     // Changed with the same key: fails without the last results, and where
     // a program's rules did not change.
-    assert!(verdict(Some(&profile("s", "r", "o1")), None, "stamp", "c", &results("o2", &[])).is_err());
+    assert!(
+        verdict(
+            Some(&profile("s", "r", "o1")),
+            None,
+            "stamp",
+            "c",
+            &results("o2", &[])
+        )
+        .is_err()
+    );
     let code = results("o2", &[("a", "r0", "x2"), ("b", "r0", "y")]);
-    assert!(verdict(Some(&profile("s", "r", "o1")), Some(&last), "stamp", "c", &code).unwrap_err().contains(" a"));
+    assert!(
+        verdict(
+            Some(&profile("s", "r", "o1")),
+            Some(&last),
+            "stamp",
+            "c",
+            &code
+        )
+        .unwrap_err()
+        .contains(" a")
+    );
     // Changed only where the rules changed: passes.
     let rules = results("o2", &[("a", "r1", "x2"), ("b", "r0", "y")]);
-    assert!(verdict(Some(&profile("s", "r", "o1")), Some(&last), "stamp", "c", &rules).is_ok());
+    assert!(
+        verdict(
+            Some(&profile("s", "r", "o1")),
+            Some(&last),
+            "stamp",
+            "c",
+            &rules
+        )
+        .is_ok()
+    );
     // The last results of another verification or corpus tell nothing.
-    assert!(verdict(Some(&profile("s", "r", "o1")), Some(&last), "other", "c", &rules).is_err());
-    assert!(verdict(Some(&profile("s", "r", "o1")), Some(&last), "stamp", "other", &rules).is_err());
+    assert!(
+        verdict(
+            Some(&profile("s", "r", "o1")),
+            Some(&last),
+            "other",
+            "c",
+            &rules
+        )
+        .is_err()
+    );
+    assert!(
+        verdict(
+            Some(&profile("s", "r", "o1")),
+            Some(&last),
+            "stamp",
+            "other",
+            &rules
+        )
+        .is_err()
+    );
 }

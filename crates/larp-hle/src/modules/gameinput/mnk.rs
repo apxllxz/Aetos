@@ -244,7 +244,10 @@ fn same_key(bound: u8, held: u8) -> bool {
 /// moving left took cover too). Other keys (M, V, G, ...) by the layout's virtual key, and
 /// Shift, Ctrl and Alt either side ([`same_key`]).
 fn binding_held(bound: u8, key: &KeyState) -> bool {
-    if LETTER_POSITIONS.iter().any(|(scan, _)| *scan == key.scan_code) {
+    if LETTER_POSITIONS
+        .iter()
+        .any(|(scan, _)| *scan == key.scan_code)
+    {
         pad_key(key) == bound
     } else {
         same_key(bound, key.virtual_key)
@@ -402,9 +405,16 @@ static BINDINGS: LazyLock<Bindings> = LazyLock::new(|| {
             .and_then(|exe| {
                 let bin = exe.parent()?.to_path_buf();
                 let root = bin.parent().map(std::path::Path::to_path_buf);
-                root.into_iter().chain(Some(bin)).map(|dir| dir.join("bindings.ini")).find(|f| f.is_file())
+                root.into_iter()
+                    .chain(Some(bin))
+                    .map(|dir| dir.join("bindings.ini"))
+                    .find(|f| f.is_file())
             })
-            .and_then(|file| std::fs::read_to_string(&file).ok().map(|text| (file.display().to_string(), text)))
+            .and_then(|file| {
+                std::fs::read_to_string(&file)
+                    .ok()
+                    .map(|text| (file.display().to_string(), text))
+            })
             .unwrap_or_else(|| ("the defaults".to_owned(), DEFAULT_BINDINGS.to_owned())),
     };
     match parse(&text) {
@@ -505,10 +515,7 @@ pub fn printed_letters() -> [u8; 26] {
 /// The pad from `bindings.ini` alone (`LARP_BINDINGS_ONLY=1`). Driving, MoveUp
 /// and MoveDown also press the right and left triggers.
 fn bound_only_pad(keys: &[KeyState], b: &Bindings, driving: bool) -> PadState {
-    let held = |vk: u8| {
-        keys.iter()
-            .any(|k| binding_held(vk, k))
-    };
+    let held = |vk: u8| keys.iter().any(|k| binding_held(vk, k));
     let axis = |i: usize| -> f32 {
         if b.axes[i].iter().any(|&vk| held(vk)) {
             1.0
@@ -562,10 +569,7 @@ fn stand_in_pad(keys: &[KeyState], seat: VehicleSeat) -> PadState {
         })
         .fold(0, |all, (_, bit)| all | bit);
     let buttons = b.buttons.iter().fold(buttons, |all, &(vk, bit)| {
-        if keys
-            .iter()
-            .any(|k| binding_held(vk, k))
-        {
+        if keys.iter().any(|k| binding_held(vk, k)) {
             all | bit
         } else {
             all
@@ -928,7 +932,11 @@ mod tests {
 
     #[test]
     fn azerty_keys_match_bindings_by_place_only() {
-        let key = |scan_code, vk: u8| KeyState { scan_code, virtual_key: vk, ..Default::default() };
+        let key = |scan_code, vk: u8| KeyState {
+            scan_code,
+            virtual_key: vk,
+            ..Default::default()
+        };
         // AZERTY: printed Q at the US A place, printed A at the US Q place.
         assert!(binding_held(b'A', &key(0x1E, b'Q')));
         assert!(!binding_held(b'Q', &key(0x1E, b'Q')));

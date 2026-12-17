@@ -50,14 +50,20 @@ fn status_map() -> &'static Mutex<HashMap<String, LoadStatus>> {
 /// Records the startup load outcome of `file_name` (ASCII case-insensitive).
 pub fn record_status(file_name: &str, status: LoadStatus) {
     let key = file_name.to_ascii_lowercase();
-    status_map().lock().unwrap_or_else(|e| e.into_inner()).insert(key, status);
+    status_map()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(key, status);
 }
 
 /// Returns the runtime root directory (parent of `bin\` when `larp.exe` sits in `bin\`).
 pub fn runtime_root() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
     let bin_dir = exe.parent()?;
-    if bin_dir.file_name().is_some_and(|n| n.eq_ignore_ascii_case("bin")) {
+    if bin_dir
+        .file_name()
+        .is_some_and(|n| n.eq_ignore_ascii_case("bin"))
+    {
         bin_dir.parent().map(Path::to_path_buf)
     } else {
         Some(bin_dir.to_path_buf())
@@ -71,14 +77,19 @@ pub fn search_dirs() -> Vec<(PathBuf, &'static str)> {
         && let Some(bin_dir) = exe.parent()
     {
         if let Some(root) = bin_dir.parent()
-            && bin_dir.file_name().is_some_and(|n| n.eq_ignore_ascii_case("bin"))
+            && bin_dir
+                .file_name()
+                .is_some_and(|n| n.eq_ignore_ascii_case("bin"))
         {
             dirs.push((root.join("mods"), "mods\\"));
         }
         dirs.push((bin_dir.join("mods"), "bin\\mods\\"));
     }
     if let Some(local) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) {
-        dirs.push((local.join("larp").join("mods"), "%LOCALAPPDATA%\\larp\\mods\\"));
+        dirs.push((
+            local.join("larp").join("mods"),
+            "%LOCALAPPDATA%\\larp\\mods\\",
+        ));
     }
     dirs
 }
@@ -94,10 +105,16 @@ pub fn parse_config(text: &str) -> Vec<ModConfigLine> {
     let mut seen = HashSet::new();
     for raw in text.lines() {
         let line = raw.trim_start_matches('\u{FEFF}').trim();
-        if line.is_empty() || line.starts_with(';') || line.starts_with('#') || line.starts_with('[') {
+        if line.is_empty()
+            || line.starts_with(';')
+            || line.starts_with('#')
+            || line.starts_with('[')
+        {
             continue;
         }
-        let Some((lhs, rhs)) = line.split_once('=') else { continue };
+        let Some((lhs, rhs)) = line.split_once('=') else {
+            continue;
+        };
         let flag = lhs.trim();
         let name = rhs.trim();
         if name.is_empty() {
@@ -178,7 +195,9 @@ pub fn discover_in(dirs: &[(PathBuf, &'static str)], config: &[ModConfigLine]) -
     let mut folder_hosts: HashMap<PathBuf, String> = HashMap::new();
 
     for (dir, label) in dirs {
-        let Ok(rd) = std::fs::read_dir(dir) else { continue };
+        let Ok(rd) = std::fs::read_dir(dir) else {
+            continue;
+        };
         let mut files: Vec<PathBuf> = rd
             .flatten()
             .map(|e| e.path())
@@ -221,18 +240,24 @@ pub fn discover_in(dirs: &[(PathBuf, &'static str)], config: &[ModConfigLine]) -
     }
 
     // Check enabled state of any ASI host per directory.
-    let enabled_map: HashMap<&str, bool> = ordered_keys.iter().map(|(k, e)| (k.as_str(), *e)).collect();
+    let enabled_map: HashMap<&str, bool> =
+        ordered_keys.iter().map(|(k, e)| (k.as_str(), *e)).collect();
     // Stem map for detecting `Foo.dll` + `Foo.asi` collisions.
     let mut stems: HashMap<String, Vec<String>> = HashMap::new();
     for (key, _) in &ordered_keys {
         if let Some((path, _)) = primary.get(key)
-            && let Some(stem) = path.file_stem().map(|s| s.to_string_lossy().to_ascii_lowercase())
+            && let Some(stem) = path
+                .file_stem()
+                .map(|s| s.to_string_lossy().to_ascii_lowercase())
         {
             stems.entry(stem).or_default().push(key.clone());
         }
     }
 
-    let statuses = status_map().lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let statuses = status_map()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
 
     let mut entries = Vec::with_capacity(ordered_keys.len());
     for (idx, (key, enabled)) in ordered_keys.iter().enumerate() {
@@ -245,11 +270,18 @@ pub fn discover_in(dirs: &[(PathBuf, &'static str)], config: &[ModConfigLine]) -
             .file_stem()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| file_name.clone());
-        let is_asi = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("asi"));
+        let is_asi = path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("asi"));
         let managed_by = if is_asi {
             path.parent()
                 .and_then(|dir| folder_hosts.get(dir))
-                .filter(|host| enabled_map.get(host.to_ascii_lowercase().as_str()).copied().unwrap_or(false))
+                .filter(|host| {
+                    enabled_map
+                        .get(host.to_ascii_lowercase().as_str())
+                        .copied()
+                        .unwrap_or(false)
+                })
                 .cloned()
         } else {
             None
@@ -257,13 +289,23 @@ pub fn discover_in(dirs: &[(PathBuf, &'static str)], config: &[ModConfigLine]) -
 
         let mut conflicts = Vec::new();
         if let Some(dups) = duplicates.get(key) {
-            conflicts.push(format!("Duplicate in {} (shadowed by {})", dups.join(", "), label));
+            conflicts.push(format!(
+                "Duplicate in {} (shadowed by {})",
+                dups.join(", "),
+                label
+            ));
         }
-        if let Some(stem) = path.file_stem().map(|s| s.to_string_lossy().to_ascii_lowercase())
+        if let Some(stem) = path
+            .file_stem()
+            .map(|s| s.to_string_lossy().to_ascii_lowercase())
             && let Some(peers) = stems.get(&stem)
             && peers.len() > 1
         {
-            let others: Vec<&str> = peers.iter().filter(|p| *p != key).map(String::as_str).collect();
+            let others: Vec<&str> = peers
+                .iter()
+                .filter(|p| *p != key)
+                .map(String::as_str)
+                .collect();
             conflicts.push(format!("Same stem as {}", others.join(", ")));
         }
         if is_pe_x64(path) == Some(false) {
@@ -319,9 +361,18 @@ mod tests {
         assert_eq!(
             cfg,
             vec![
-                ModConfigLine { file_name: "ViceHook.dll".into(), enabled: true },
-                ModConfigLine { file_name: "Old.asi".into(), enabled: false },
-                ModConfigLine { file_name: "Achievements.dll".into(), enabled: true },
+                ModConfigLine {
+                    file_name: "ViceHook.dll".into(),
+                    enabled: true
+                },
+                ModConfigLine {
+                    file_name: "Old.asi".into(),
+                    enabled: false
+                },
+                ModConfigLine {
+                    file_name: "Achievements.dll".into(),
+                    enabled: true
+                },
             ]
         );
     }
@@ -339,7 +390,9 @@ mod tests {
         std::fs::write(d1.join("Trainer.asi"), b"x").unwrap();
         std::fs::write(d2.join("Achievements.dll"), b"x").unwrap();
 
-        let cfg = parse_config("enabled = Achievements.dll\nenabled = ViceHook.dll\ndisabled = Trainer.asi\n");
+        let cfg = parse_config(
+            "enabled = Achievements.dll\nenabled = ViceHook.dll\ndisabled = Trainer.asi\n",
+        );
         let list = discover_in(&[(d1.clone(), "mods\\"), (d2.clone(), "bin\\mods\\")], &cfg);
         assert_eq!(list.len(), 3);
         assert_eq!(list[0].file_name, "Achievements.dll");

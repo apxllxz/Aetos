@@ -106,10 +106,22 @@ const GLYPHS: [&str; 95] = [
 /// Glyphs past ASCII drawn here too: the PlayStation face buttons (cross,
 /// circle, triangle, square), for the menu's hints on such a pad.
 const OWN: [(char, &str); 4] = [
-    ('\u{2715}', "...../#...#/.#.#./..#../.#.#./#...#/...../...../....."), // ✕
-    ('\u{25CB}', "...../.###./#...#/#...#/#...#/.###./...../...../....."), // ○
-    ('\u{25B3}', "...../..#../..#../.#.#./.#.#./#####/...../...../....."), // △
-    ('\u{25A1}', "...../#####/#...#/#...#/#...#/#####/...../...../....."), // □
+    (
+        '\u{2715}',
+        "...../#...#/.#.#./..#../.#.#./#...#/...../...../.....",
+    ), // ✕
+    (
+        '\u{25CB}',
+        "...../.###./#...#/#...#/#...#/.###./...../...../.....",
+    ), // ○
+    (
+        '\u{25B3}',
+        "...../..#../..#../.#.#./.#.#./#####/...../...../.....",
+    ), // △
+    (
+        '\u{25A1}',
+        "...../#####/#...#/#...#/#...#/#####/...../...../.....",
+    ), // □
 ];
 
 /// Whether `c` past ASCII is one of the font's own glyphs ([`OWN`]).
@@ -132,11 +144,7 @@ fn rows(c: char) -> [u8; HEIGHT] {
         None => return [0x1F, 0x11, 0x11, 0x11, 0x11, 0x11, 0x1F, 0, 0],
     };
     let mut out = [0u8; HEIGHT];
-    for (row, text) in text
-        .split('/')
-        .enumerate()
-        .take(HEIGHT)
-    {
+    for (row, text) in text.split('/').enumerate().take(HEIGHT) {
         out[row] = text
             .bytes()
             .fold(0, |bits, b| (bits << 1) | u8::from(b == b'#'));
@@ -211,7 +219,12 @@ pub(super) struct TextBitmap {
 }
 
 /// Measures a text string in pixels for `style` at `pixel_height`.
-pub(super) fn measure_text(text: &str, pixel_height: u32, style: TextStyle, traditional_cjk: bool) -> (u32, u32) {
+pub(super) fn measure_text(
+    text: &str,
+    pixel_height: u32,
+    style: TextStyle,
+    traditional_cjk: bool,
+) -> (u32, u32) {
     #[cfg(windows)]
     {
         windows_gdi::measure_string(text, pixel_height, style, traditional_cjk)
@@ -333,7 +346,12 @@ mod windows_gdi {
         fn SetBkMode(hdc: *mut c_void, mode: i32) -> i32;
         fn SetTextColor(hdc: *mut c_void, color: u32) -> u32;
         fn TextOutW(hdc: *mut c_void, x: i32, y: i32, text: *const u16, count: i32) -> i32;
-        fn GetTextExtentPoint32W(hdc: *mut c_void, text: *const u16, count: i32, size: *mut GdiSize) -> i32;
+        fn GetTextExtentPoint32W(
+            hdc: *mut c_void,
+            text: *const u16,
+            count: i32,
+            size: *mut GdiSize,
+        ) -> i32;
         fn GetTextFaceW(hdc: *mut c_void, count: i32, face: *mut u16) -> i32;
         fn GdiFlush() -> i32;
     }
@@ -355,7 +373,22 @@ mod windows_gdi {
             }
             let found = families.iter().copied().find(|family| {
                 let asked = wide(family);
-                let font = CreateFontW(-16, 0, 0, 0, FW_NORMAL, 0, 0, 0, 1, 0, 0, 0, 0, asked.as_ptr());
+                let font = CreateFontW(
+                    -16,
+                    0,
+                    0,
+                    0,
+                    FW_NORMAL,
+                    0,
+                    0,
+                    0,
+                    1,
+                    0,
+                    0,
+                    0,
+                    0,
+                    asked.as_ptr(),
+                );
                 if font.is_null() {
                     return false;
                 }
@@ -384,9 +417,13 @@ mod windows_gdi {
         static UI_CJK_TC: OnceLock<Vec<u16>> = OnceLock::new();
         if has_cjk {
             if traditional_cjk {
-                UI_CJK_TC.get_or_init(|| installed(&["Microsoft JhengHei UI", "Microsoft JhengHei", "Segoe UI"]))
+                UI_CJK_TC.get_or_init(|| {
+                    installed(&["Microsoft JhengHei UI", "Microsoft JhengHei", "Segoe UI"])
+                })
             } else {
-                UI_CJK_SC.get_or_init(|| installed(&["Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI"]))
+                UI_CJK_SC.get_or_init(|| {
+                    installed(&["Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI"])
+                })
             }
         } else {
             UI_LATIN.get_or_init(|| {
@@ -410,7 +447,11 @@ mod windows_gdi {
         }
     }
 
-    fn style_face_weight(text: &str, style: TextStyle, traditional_cjk: bool) -> (&'static [u16], i32) {
+    fn style_face_weight(
+        text: &str,
+        style: TextStyle,
+        traditional_cjk: bool,
+    ) -> (&'static [u16], i32) {
         let has_cjk = text.chars().any(|c| larp_core::i18n::char_width(c) == 2);
         match style {
             TextStyle::UiRegular => (ui_face(has_cjk, traditional_cjk), FW_MEDIUM),
@@ -448,12 +489,33 @@ mod windows_gdi {
         unsafe {
             let dc = CreateCompatibleDC(std::ptr::null_mut());
             if dc.is_null() {
-                return ((text.chars().count() as u32) * (pixel_height / 2).max(6), pixel_height);
+                return (
+                    (text.chars().count() as u32) * (pixel_height / 2).max(6),
+                    pixel_height,
+                );
             }
-            let font = CreateFontW(font_px, 0, 0, 0, weight, 0, 0, 0, 1, 0, 0, CLEARTYPE_QUALITY, 0, face.as_ptr());
+            let font = CreateFontW(
+                font_px,
+                0,
+                0,
+                0,
+                weight,
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                CLEARTYPE_QUALITY,
+                0,
+                face.as_ptr(),
+            );
             if font.is_null() {
                 DeleteDC(dc);
-                return ((text.chars().count() as u32) * (pixel_height / 2).max(6), pixel_height);
+                return (
+                    (text.chars().count() as u32) * (pixel_height / 2).max(6),
+                    pixel_height,
+                );
             }
             let old = SelectObject(dc, font);
             let mut extent = GdiSize { cx: 0, cy: 0 };
@@ -497,7 +559,22 @@ mod windows_gdi {
             if dc.is_null() {
                 return None;
             }
-            let font = CreateFontW(font_px, 0, 0, 0, weight, 0, 0, 0, 1, 0, 0, CLEARTYPE_QUALITY, 0, face.as_ptr());
+            let font = CreateFontW(
+                font_px,
+                0,
+                0,
+                0,
+                weight,
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                CLEARTYPE_QUALITY,
+                0,
+                face.as_ptr(),
+            );
             if font.is_null() {
                 DeleteDC(dc);
                 return None;
@@ -643,7 +720,22 @@ mod windows_gdi {
                 return None;
             }
             let old_bmp = SelectObject(dc, bmp);
-            let font = CreateFontW(-font_px, 0, 0, 0, FW_NORMAL, 0, 0, 0, 1, 0, 0, ANTIALIASED_QUALITY, 0, face.as_ptr());
+            let font = CreateFontW(
+                -font_px,
+                0,
+                0,
+                0,
+                FW_NORMAL,
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                ANTIALIASED_QUALITY,
+                0,
+                face.as_ptr(),
+            );
             if font.is_null() {
                 SelectObject(dc, old_bmp);
                 DeleteObject(bmp);
@@ -685,7 +777,10 @@ mod windows_gdi {
         if !ok {
             return None;
         }
-        cache.lock().unwrap_or_else(|e| e.into_inner()).insert(key, alpha.clone());
+        cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(key, alpha.clone());
         Some(alpha)
     }
 }

@@ -46,7 +46,11 @@ pub fn use_shader_cache(dir: PathBuf) {
     let learned: Vec<u64> = std::fs::read_to_string(&learned_path)
         .unwrap_or_default()
         .lines()
-        .filter_map(|l| u64::from_str_radix(l.trim(), 16).ok().filter(|_| l.trim().len() == 16))
+        .filter_map(|l| {
+            u64::from_str_radix(l.trim(), 16)
+                .ok()
+                .filter(|_| l.trim().len() == 16)
+        })
         .collect();
     if !learned.is_empty() {
         tracing::info!(
@@ -61,7 +65,9 @@ pub fn use_shader_cache(dir: PathBuf) {
             let _ = CACHE.set(cache);
             let _ = DIR.set(dir);
         }
-        Err(e) => tracing::warn!(error = %e, "shader cache: cannot be opened, every shader is translated afresh"),
+        Err(e) => {
+            tracing::warn!(error = %e, "shader cache: cannot be opened, every shader is translated afresh")
+        }
     }
 }
 
@@ -153,23 +159,42 @@ enum Keyed {
 /// Anywhere else by the sources, as before the manifest: a change the check
 /// tool did not verify translates everything again, never serves an old
 /// translation.
-fn keyed_by(m: &Manifest, sources: &str, cache_source: &str, signature: &str, revisions: &str, stale: bool) -> Keyed {
+fn keyed_by(
+    m: &Manifest,
+    sources: &str,
+    cache_source: &str,
+    signature: &str,
+    revisions: &str,
+    stale: bool,
+) -> Keyed {
     if m.sources != sources {
-        return Keyed::Sources { why: "the manifest is for other sources (the check tool did not verify this build)" };
+        return Keyed::Sources {
+            why: "the manifest is for other sources (the check tool did not verify this build)",
+        };
     }
     if m.cache_source != cache_source {
-        return Keyed::Sources { why: "the manifest is for another shader_cache.rs (the entries' encoding)" };
+        return Keyed::Sources {
+            why: "the manifest is for another shader_cache.rs (the entries' encoding)",
+        };
     }
     let Some(profile) = m.profiles.iter().find(|p| p.signature == signature) else {
-        return Keyed::Sources { why: "this host's translation settings are none of the manifest's profiles" };
+        return Keyed::Sources {
+            why: "this host's translation settings are none of the manifest's profiles",
+        };
     };
     if profile.revisions != revisions {
-        return Keyed::Sources { why: "the manifest's revisions for these settings are not this build's" };
+        return Keyed::Sources {
+            why: "the manifest's revisions for these settings are not this build's",
+        };
     }
     if stale {
-        return Keyed::Sources { why: "a kept translation differed from this translator's (the stale mark in the cache)" };
+        return Keyed::Sources {
+            why: "a kept translation differed from this translator's (the stale mark in the cache)",
+        };
     }
-    Keyed::Revisions { profile: profile.name.clone() }
+    Keyed::Revisions {
+        profile: profile.name.clone(),
+    }
 }
 
 /// Whether the key stands for the translator's code by its revisions
@@ -182,7 +207,10 @@ static BY_REVISIONS: AtomicBool = AtomicBool::new(false);
 /// start keys on the sources ([`keyed_by`]).
 fn stale_mark(key: &[u8; 32]) -> Option<PathBuf> {
     let hex = blake3::Hash::from_bytes(*key).to_hex();
-    Some(DIR.get()?.join(format!("stale-translations-{}.txt", &hex[..16])))
+    Some(
+        DIR.get()?
+            .join(format!("stale-translations-{}.txt", &hex[..16])),
+    )
 }
 
 /// The key by revisions ([`build`]), for the stale mark.
@@ -264,7 +292,9 @@ pub(crate) fn learn_from_removal(programs: &[u64]) {
     if programs.is_empty() || !larp_shader::emit::host_is_amd_now() {
         return;
     }
-    let Some(path) = LEARNED_PATH.get() else { return };
+    let Some(path) = LEARNED_PATH.get() else {
+        return;
+    };
     let known: Vec<u64> = std::fs::read_to_string(path)
         .unwrap_or_default()
         .lines()
@@ -279,24 +309,35 @@ pub(crate) fn learn_from_removal(programs: &[u64]) {
     if new.is_empty() {
         return;
     }
-    let text: String = new.iter().map(|h| format!("{h:016x}
-")).collect();
+    let text: String = new
+        .iter()
+        .map(|h| {
+            format!(
+                "{h:016x}
+"
+            )
+        })
+        .collect();
     let written = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
         .open(path)
         .and_then(|mut f| std::io::Write::write_all(&mut f, text.as_bytes()));
-    let names = new.iter().map(|h| format!("{h:016x}")).collect::<Vec<_>>().join(",");
+    let names = new
+        .iter()
+        .map(|h| format!("{h:016x}"))
+        .collect::<Vec<_>>()
+        .join(",");
     match written {
         Ok(()) => tracing::error!(
             programs = %names,
             "device removal: the pixel programs of the stopped commands are noted; the next start translates them in the safer form ({LEARNED_FILE})"
         ),
-        Err(e) => tracing::warn!(programs = %names, "device removal: the pixel programs could not be noted: {e}"),
+        Err(e) => {
+            tracing::warn!(programs = %names, "device removal: the pixel programs could not be noted: {e}")
+        }
     }
 }
-
-
 
 /// Kept translations checked against this translator in a run ([`spot_check`]).
 const SPOT_CHECKS: u64 = 16;
@@ -367,7 +408,11 @@ fn spot_check(id: &'static str, container: &[u8], kept: &[u8]) {
         }
     }
     if let Some(send) = queue.as_ref() {
-        let _ = send.send(SpotCheck { id, container: container.to_vec(), kept: kept.to_vec() });
+        let _ = send.send(SpotCheck {
+            id,
+            container: container.to_vec(),
+            kept: kept.to_vec(),
+        });
     }
 }
 
@@ -382,7 +427,8 @@ pub(crate) fn host_shader(container: &[u8]) -> Result<HostShader, String> {
 /// (`larp_shader::emit::translate_quad_masked`), from the cache when there
 /// is one: an entry of its own, beside the program's translation.
 pub(crate) fn host_shader_quad_masked(container: &[u8]) -> Result<HostShader, String> {
-    let translate = |c: &[u8]| larp_shader::emit::translate_quad_masked(c).map_err(|e| e.to_string());
+    let translate =
+        |c: &[u8]| larp_shader::emit::translate_quad_masked(c).map_err(|e| e.to_string());
     translation(container, "shader-quad-mask.dxil", translate)
 }
 
@@ -455,7 +501,15 @@ fn cached(
     // And whether a device removal on this PC put the program on the learned list: keyed per
     // program, so a program learned later costs its own translation, not every one's.
     let learned = larp_shader::emit::learned_takes(container);
-    let input = [&build[..], &[u8::from(wave32)], &[u8::from(diagnostics)], &rules[..], &[u8::from(learned)], container].concat();
+    let input = [
+        &build[..],
+        &[u8::from(wave32)],
+        &[u8::from(diagnostics)],
+        &rules[..],
+        &[u8::from(learned)],
+        container,
+    ]
+    .concat();
     debug_assert_eq!(input.len(), KEYED + container.len());
     let converter = Translate {
         id,
@@ -472,7 +526,11 @@ fn cached(
         };
         if let Some(shader) = bytes.as_deref().and_then(decode) {
             let ran = converter.ran.load(Ordering::Relaxed);
-            let (counter, what) = if ran { (&MISSES, "translated and cached") } else { (&HITS, "from the cache") };
+            let (counter, what) = if ran {
+                (&MISSES, "translated and cached")
+            } else {
+                (&HITS, "from the cache")
+            };
             let count = counter.fetch_add(1, Ordering::Relaxed) + 1;
             if !ran && BY_REVISIONS.load(Ordering::Relaxed) && spot_check_due(count) {
                 spot_check(id, container, bytes.as_deref().unwrap_or_default());
@@ -683,7 +741,12 @@ fn decode(bytes: &[u8]) -> Option<HostShader> {
     let n = r.word()? as usize;
     let mut constant_reads = Vec::with_capacity(n.min(256));
     for _ in 0..n {
-        constant_reads.push((u8::try_from(r.word()?).ok()?, r.word()?, r.word()?, r.word()?));
+        constant_reads.push((
+            u8::try_from(r.word()?).ok()?,
+            r.word()?,
+            r.word()?,
+            r.word()?,
+        ));
     }
     let n = r.word()? as usize;
     let mut slot_views = Vec::with_capacity(n.min(256));
@@ -730,7 +793,12 @@ mod tests {
     #[test]
     fn keyed_by_revisions_only_where_the_manifest_verified_these_sources_and_settings() {
         let m = manifest();
-        assert_eq!(keyed_by(&m, "src", "cache", "sig", "rev", false), Keyed::Revisions { profile: "amd-wave64".into() });
+        assert_eq!(
+            keyed_by(&m, "src", "cache", "sig", "rev", false),
+            Keyed::Revisions {
+                profile: "amd-wave64".into()
+            }
+        );
         // Anything else keys on the sources.
         for (sources, cache, sig, rev, stale) in [
             ("other", "cache", "sig", "rev", false),
@@ -739,10 +807,19 @@ mod tests {
             ("src", "cache", "sig", "other", false),
             ("src", "cache", "sig", "rev", true),
         ] {
-            assert!(matches!(keyed_by(&m, sources, cache, sig, rev, stale), Keyed::Sources { .. }), "{sources} {cache} {sig} {rev} {stale}");
+            assert!(
+                matches!(
+                    keyed_by(&m, sources, cache, sig, rev, stale),
+                    Keyed::Sources { .. }
+                ),
+                "{sources} {cache} {sig} {rev} {stale}"
+            );
         }
         // An empty manifest verifies nothing.
-        assert!(matches!(keyed_by(&Manifest::default(), "", "", "sig", "rev", false), Keyed::Sources { .. }));
+        assert!(matches!(
+            keyed_by(&Manifest::default(), "", "", "sig", "rev", false),
+            Keyed::Sources { .. }
+        ));
     }
 
     #[test]

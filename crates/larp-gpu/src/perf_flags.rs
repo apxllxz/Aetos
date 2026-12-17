@@ -7,8 +7,7 @@ use std::sync::OnceLock;
 #[inline]
 pub(crate) fn env_bool(cell: &OnceLock<bool>, var: &str, label: &str) -> bool {
     *cell.get_or_init(|| {
-        let on = std::env::var_os(var)
-            .is_none_or(|v| v != "0" && !v.eq_ignore_ascii_case("off"));
+        let on = std::env::var_os(var).is_none_or(|v| v != "0" && !v.eq_ignore_ascii_case("off"));
         tracing::info!(on, "perf: {label} ({var})");
         on
     })
@@ -23,19 +22,31 @@ pub(crate) fn fast_heap_tables() -> bool {
 #[inline]
 pub(crate) fn opt_copy_batch() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    env_bool(&ON, "LARP_OPT_COPY_BATCH", "copy-upload batching & coalescing")
+    env_bool(
+        &ON,
+        "LARP_OPT_COPY_BATCH",
+        "copy-upload batching & coalescing",
+    )
 }
 
 #[inline]
 pub(crate) fn opt_view_mirror() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    env_bool(&ON, "LARP_OPT_VIEW_MIRROR", "descriptor view mirror fast path")
+    env_bool(
+        &ON,
+        "LARP_OPT_VIEW_MIRROR",
+        "descriptor view mirror fast path",
+    )
 }
 
 #[inline]
 pub(crate) fn opt_list_reuse() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    env_bool(&ON, "LARP_OPT_LIST_REUSE", "command-list reset/recycle fast path")
+    env_bool(
+        &ON,
+        "LARP_OPT_LIST_REUSE",
+        "command-list reset/recycle fast path",
+    )
 }
 
 #[inline]
@@ -61,9 +72,13 @@ pub fn opt_fence_wait() -> bool {
 pub(crate) fn opt_heap_coalesce() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        let on = std::env::var_os("LARP_HEAP_COALESCE")
-            .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("on") || v.eq_ignore_ascii_case("true"));
-        tracing::info!(on, "perf: fed graphics heap mirror coalescing & overlap elimination (LARP_HEAP_COALESCE)");
+        let on = std::env::var_os("LARP_HEAP_COALESCE").is_some_and(|v| {
+            v == "1" || v.eq_ignore_ascii_case("on") || v.eq_ignore_ascii_case("true")
+        });
+        tracing::info!(
+            on,
+            "perf: fed graphics heap mirror coalescing & overlap elimination (LARP_HEAP_COALESCE)"
+        );
         on
     })
 }
@@ -83,7 +98,11 @@ pub(crate) fn opt_heap_coalesce() -> bool {
 #[inline]
 pub(crate) fn fed_gpu_upload() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    env_bool(&ON, "LARP_FED_GPU_UPLOAD", "the fed graphics heap written by the CPU in the card's memory")
+    env_bool(
+        &ON,
+        "LARP_FED_GPU_UPLOAD",
+        "the fed graphics heap written by the CPU in the card's memory",
+    )
 }
 
 /// Streamed geometry's pieces are committed whole rather than mapped tile by
@@ -100,7 +119,11 @@ pub(crate) fn fed_gpu_upload() -> bool {
 #[inline]
 pub(crate) fn geometry_whole() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    env_bool(&ON, "LARP_GEOMETRY_WHOLE", "streamed geometry's pieces committed whole, not mapped tile by tile")
+    env_bool(
+        &ON,
+        "LARP_GEOMETRY_WHOLE",
+        "streamed geometry's pieces committed whole, not mapped tile by tile",
+    )
 }
 
 /// The card memory, in bytes, from which [`geometry_whole`] is worth it: 16 GiB.

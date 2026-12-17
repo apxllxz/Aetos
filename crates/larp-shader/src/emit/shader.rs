@@ -152,7 +152,8 @@ const LOOP_REPORT_MARK: u32 = 0x4c4f_4f50;
 /// The program and loop offset of a loop report entry, if it is whole
 /// ([`loop_report_entry`]).
 pub fn loop_report_read(d: [u32; 4]) -> Option<(u64, u32)> {
-    (d[3] == d[0] ^ d[1] ^ d[2] ^ LOOP_REPORT_MARK).then(|| (u64::from(d[0]) << 32 | u64::from(d[1]), d[2]))
+    (d[3] == d[0] ^ d[1] ^ d[2] ^ LOOP_REPORT_MARK)
+        .then(|| (u64::from(d[0]) << 32 | u64::from(d[1]), d[2]))
 }
 
 /// Title memory by address (`resource::MEMORY`): console code reads and
@@ -225,6 +226,9 @@ pub(crate) mod flags {
     pub const WAVE_OPS: u64 = 1 << 19;
     pub const BARYCENTRICS: u64 = 1 << 22;
     pub const INT64: u64 = 1 << 20;
+    /// Enable11_1ShaderExtensions, required by DXIL `Msad` (opcode 50).
+    /// The bit itself is 1 << 7 in the metadata flags; its SFI0 feature is 0x40.
+    pub const SHADER_EXTENSIONS_11_1: u64 = 1 << 7;
     pub const ATOMIC_TYPED64: u64 = 1 << 27;
     pub const ATOMIC_HEAP64: u64 = 1 << 32;
     /// Inline ray queries (`crate::emit::sites`).
@@ -367,7 +371,11 @@ impl Shader {
     /// the card until the title's watchdog ended the run).
     pub fn host_threads(&self) -> Option<[u32; 3]> {
         let t = self.threads?;
-        Some(if self.flat_group() { [t.iter().product(), 1, 1] } else { t })
+        Some(if self.flat_group() {
+            [t.iter().product(), 1, 1]
+        } else {
+            t
+        })
     }
 
     pub fn new(pixel: bool) -> Self {
@@ -499,14 +507,25 @@ impl Shader {
             // the first coordinate.
             139 | 140 | 68 | 69 | 79 | 78 => {
                 let at = if opcode == 78 { 2 } else { 1 };
-                let most = if matches!(opcode, 68 | 69) { 0x07ff_ffff } else { 0x7fff_ffc0 };
+                let most = if matches!(opcode, 68 | 69) {
+                    0x07ff_ffff
+                } else {
+                    0x7fff_ffc0
+                };
                 let i32t = self.t.i32;
                 if args.len() > at
                     && self.m.type_of(args[at]) == i32t
                     && self.m.u32_upper_bound(args[at], 5) > most
                 {
                     let last = self.m.i32(most);
-                    let v = self.op(block, "binary.i32", Attr::ReadNone, i32t, 40, &[args[at], last]);
+                    let v = self.op(
+                        block,
+                        "binary.i32",
+                        Attr::ReadNone,
+                        i32t,
+                        40,
+                        &[args[at], last],
+                    );
                     let mut all = args.to_vec();
                     all[at] = v;
                     bounded = all;
@@ -526,7 +545,9 @@ impl Shader {
                 params.extend(args.iter().map(|&a| self.m.type_of(a)));
                 let fty = self.m.func_ty(ret, params);
                 self.m.ptr(fty);
-                let f = self.m.function(&format!("dx.op.{name}"), fty, Some(attr), false);
+                let f = self
+                    .m
+                    .function(&format!("dx.op.{name}"), fty, Some(attr), false);
                 if cached.is_none() {
                     self.op_decls.insert(name.to_owned(), f);
                 }
@@ -724,8 +745,8 @@ impl Shader {
         // RX 7800 XT while the pipelines were made.
         // Programs named in `heap_nonuniform_programs` (RDNA 2: two compute programs whose lanes
         // hold different indices without the mark) have every non-constant index marked.
-        let nonuniform = nonuniform
-            || (!matches!(index, V::Const(_)) && super::lower::heap_nonuniform_here());
+        let nonuniform =
+            nonuniform || (!matches!(index, V::Const(_)) && super::lower::heap_nonuniform_here());
         let index = if super::lower::heap_first_lane()
             && self.pixel
             && !nonuniform
@@ -734,7 +755,14 @@ impl Shader {
         {
             self.flags |= flags::WAVE_OPS;
             let i32t = self.t.i32;
-            self.op(block, "waveReadLaneFirst.i32", Attr::NoUnwind, i32t, 118, &[index])
+            self.op(
+                block,
+                "waveReadLaneFirst.i32",
+                Attr::NoUnwind,
+                i32t,
+                118,
+                &[index],
+            )
         } else {
             index
         };
@@ -744,7 +772,14 @@ impl Shader {
         let index = if !sampler && limit != 0 {
             let null = self.m.i32(limit);
             let i32t = self.t.i32;
-            let v = self.op(block, "binary.i32", Attr::ReadNone, i32t, 40, &[index, null]);
+            let v = self.op(
+                block,
+                "binary.i32",
+                Attr::ReadNone,
+                i32t,
+                40,
+                &[index, null],
+            );
             v
         } else if sampler {
             // A sampler heap has at most 2,048 samplers on any host: an
@@ -754,7 +789,14 @@ impl Shader {
             // heap smaller than 2,048 would need.
             let last = self.m.i32(2047);
             let i32t = self.t.i32;
-            let v = self.op(block, "binary.i32", Attr::ReadNone, i32t, 40, &[index, last]);
+            let v = self.op(
+                block,
+                "binary.i32",
+                Attr::ReadNone,
+                i32t,
+                40,
+                &[index, last],
+            );
             v
         } else {
             index
@@ -793,7 +835,14 @@ impl Shader {
         let (entry, d) = loop_report_entry(hash, offset);
         let slot = self.m.i32(loop_report_slot());
         let (s, n) = (self.m.bool(false), self.m.bool(false));
-        let h = self.op(block, "createHandleFromHeap", Attr::ReadNone, self.t.handle, 218, &[slot, s, n]);
+        let h = self.op(
+            block,
+            "createHandleFromHeap",
+            Attr::ReadNone,
+            self.t.handle,
+            218,
+            &[slot, s, n],
+        );
         // (a raw buffer, writable)
         let h = self.annotate(block, h, 11 | 0x1000, 0);
         self.flags |= flags::RESOURCE_HEAP | flags::RAW_BUFFERS;
@@ -802,7 +851,14 @@ impl Shader {
         let [d0, d1, d2, d3] = d.map(|x| self.m.i32(x));
         let (all, align) = (self.m.i8(15), self.m.i32(4));
         let void = self.t.void;
-        self.op(block, "rawBufferStore.i32", Attr::NoUnwind, void, 140, &[h, at, undef, d0, d1, d2, d3, all, align]);
+        self.op(
+            block,
+            "rawBufferStore.i32",
+            Attr::NoUnwind,
+            void,
+            140,
+            &[h, at, undef, d0, d1, d2, d3, all, align],
+        );
     }
 
     /// Kills the pixel in `block` when its bit of `mask` (a [`USER_QUAD_MASK`]
@@ -815,7 +871,12 @@ impl Shader {
         self.inputs[position].usage |= 0b11;
         let one = self.m.i32(1);
         let parity = |s: &mut Self, col: u8| {
-            let args = [s.m.i32(position as u32), s.m.i32(0), s.m.i8(col), s.m.undef(s.t.i32)];
+            let args = [
+                s.m.i32(position as u32),
+                s.m.i32(0),
+                s.m.i8(col),
+                s.m.undef(s.t.i32),
+            ];
             let f = s.op(block, "loadInput.f32", Attr::ReadNone, s.t.f32, 4, &args);
             let i = s.m.cast(block, Cast::FpToUi, f, s.t.i32);
             s.m.bin(block, Bin::And, i, one)
@@ -846,6 +907,7 @@ impl Shader {
                 (flags::WAVE_OPS, used.wave_ops),
                 (flags::NATIVE_LOW_PRECISION, used.native_half),
                 (flags::INT64, used.int64),
+                (flags::SHADER_EXTENSIONS_11_1, used.shader_ext_11_1),
                 (flags::TYPED_UAV_LOADS, used.typed_uav_loads),
                 (flags::RESOURCE_HEAP, used.heap_views),
                 (flags::SAMPLER_HEAP, used.heap_samplers),
@@ -933,7 +995,10 @@ impl Shader {
                     // type (tag 0) i32 (4), as the HLSL compiler declares one.
                     let rtas = super::sites::is_rtas_slot(slot);
                     let (u, shape, extra) = if rtas {
-                        let ty = self.m.named_struct("struct.RaytracingAccelerationStructure", vec![self.t.i32]);
+                        let ty = self.m.named_struct(
+                            "struct.RaytracingAccelerationStructure",
+                            vec![self.t.i32],
+                        );
                         let p = self.m.ptr(ty);
                         let extra = vec![Some(i32c(&mut self, 0)), Some(i32c(&mut self, 4))];
                         (self.m.undef(p), 16, Some(self.m.md_node(extra)))
@@ -1188,6 +1253,9 @@ impl Shader {
         }
         if self.flags & flags::STENCIL_REF != 0 {
             features |= 0x200;
+        }
+        if self.flags & flags::SHADER_EXTENSIONS_11_1 != 0 {
+            features |= 0x40;
         }
         if self.flags & flags::TYPED_UAV_LOADS != 0 {
             features |= 0x800;

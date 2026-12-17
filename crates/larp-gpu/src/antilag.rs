@@ -63,7 +63,14 @@ const MODE_OFF: u32 = 2;
 
 impl ApiDataV1 {
     fn mode(mode: u32) -> ApiDataV1 {
-        ApiDataV1 { size: 32, version: 1, mode, control: std::ptr::null(), control_len: 0, max_fps: 0 }
+        ApiDataV1 {
+            size: 32,
+            version: 1,
+            mode,
+            control: std::ptr::null(),
+            control_len: 0,
+            max_fps: 0,
+        }
     }
 }
 
@@ -284,13 +291,23 @@ pub fn tick_start() {
     let hr = api.pace();
     if hr.is_err() {
         static SAID: std::sync::Once = std::sync::Once::new();
-        SAID.call_once(|| tracing::warn!(?hr, run, "Anti-Lag 2: driver refused input-stage update"));
+        SAID.call_once(|| {
+            tracing::warn!(?hr, run, "Anti-Lag 2: driver refused input-stage update")
+        });
     }
     if given != mode {
         if wanted != ASKED.load(Relaxed) {
             tracing::info!(on = run, "Anti-Lag 2 {}", if run { "on" } else { "off" });
         } else {
-            tracing::info!(on = run, "Anti-Lag 2: frame generation {}", if run { "stopped, on again" } else { "started, off" });
+            tracing::info!(
+                on = run,
+                "Anti-Lag 2: frame generation {}",
+                if run {
+                    "stopped, on again"
+                } else {
+                    "started, off"
+                }
+            );
         }
     }
     if hr.is_ok() && run {

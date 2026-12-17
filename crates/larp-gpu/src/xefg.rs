@@ -16,14 +16,22 @@
 use std::ffi::{CStr, c_char, c_void};
 use std::path::PathBuf;
 use std::ptr::{null, null_mut};
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::{Acquire, Relaxed, Release}};
+use std::sync::atomic::{
+    AtomicBool, AtomicU32, AtomicU64,
+    Ordering::{Acquire, Relaxed, Release},
+};
 use std::sync::{Mutex, OnceLock};
 
 mod pacer;
 
 use windows::Win32::Foundation::HWND;
-use windows::Win32::Graphics::Direct3D12::{D3D12_RESOURCE_STATES, ID3D12CommandQueue, ID3D12Device, ID3D12GraphicsCommandList, ID3D12Resource};
-use windows::Win32::Graphics::Dxgi::{DXGI_SWAP_CHAIN_DESC1, IDXGIFactory2, IDXGISwapChain3, IDXGISwapChain4};
+use windows::Win32::Graphics::Direct3D12::{
+    D3D12_RESOURCE_STATES, ID3D12CommandQueue, ID3D12Device, ID3D12GraphicsCommandList,
+    ID3D12Resource,
+};
+use windows::Win32::Graphics::Dxgi::{
+    DXGI_SWAP_CHAIN_DESC1, IDXGIFactory2, IDXGISwapChain3, IDXGISwapChain4,
+};
 use windows::core::{GUID, Interface};
 
 type Handle = *mut c_void;
@@ -126,7 +134,15 @@ struct Api {
     create: unsafe extern "C" fn(*mut c_void, *mut Handle) -> i32,
     set_logging: unsafe extern "C" fn(Handle, u32, LogFn, *mut c_void) -> i32,
     set_latency: unsafe extern "C" fn(Handle, Handle) -> i32,
-    init_from_desc: unsafe extern "C" fn(Handle, HWND, *const DXGI_SWAP_CHAIN_DESC1, *const c_void, *mut c_void, *mut c_void, *const InitParams) -> i32,
+    init_from_desc: unsafe extern "C" fn(
+        Handle,
+        HWND,
+        *const DXGI_SWAP_CHAIN_DESC1,
+        *const c_void,
+        *mut c_void,
+        *mut c_void,
+        *const InitParams,
+    ) -> i32,
     swap_chain_ptr: unsafe extern "C" fn(Handle, *const GUID, *mut *mut c_void) -> i32,
     properties: unsafe extern "C" fn(Handle, *mut Properties) -> i32,
     set_interpolated: unsafe extern "C" fn(Handle, u32) -> i32,
@@ -228,7 +244,8 @@ pub fn status_line() -> String {
     let version = VERSION.get().map_or("?", String::as_str);
     if !presents() {
         if selected() {
-            return "Intel XeSS selected — restart the game to activate the XeSS swap chain.".to_owned();
+            return "Intel XeSS selected — restart the game to activate the XeSS swap chain."
+                .to_owned();
         }
         return String::new();
     }
@@ -252,7 +269,10 @@ pub fn status_line() -> String {
             if !crate::dlss::on() {
                 format!("Intel XeSS {version} waiting — enable FSR, DLSS, or XeSS upscaling.")
             } else {
-                format!("Intel XeSS {version} ({}x asked) waiting for upscaler frames.", generated + 1)
+                format!(
+                    "Intel XeSS {version} ({}x asked) waiting for upscaler frames.",
+                    generated + 1
+                )
             }
         }
     };
@@ -273,7 +293,8 @@ fn resolve_xess_dir() -> Result<PathBuf, String> {
         && let Some(parent) = exe.parent()
     {
         for candidate in [parent.join("xess"), parent.to_path_buf()] {
-            if candidate.join("libxess_fg.dll").is_file() && candidate.join("libxell.dll").is_file() {
+            if candidate.join("libxess_fg.dll").is_file() && candidate.join("libxell.dll").is_file()
+            {
                 return Ok(candidate);
             }
         }
@@ -347,7 +368,9 @@ mod xemfg_unlock {
             name: "fg_keep_2x_model",
             is_fg: true,
             rva: 0x1A5DE4,
-            verify: &[0x74, 0x09, 0x80, 0x79, 0x64, 0x00, 0x74, 0x03, 0xB0, 0x01, 0xC3],
+            verify: &[
+                0x74, 0x09, 0x80, 0x79, 0x64, 0x00, 0x74, 0x03, 0xB0, 0x01, 0xC3,
+            ],
             patch_offset: 0,
             replacement: &[0xEB, 0x06],
         },
@@ -377,9 +400,8 @@ mod xemfg_unlock {
         is_fg: true,
         rva: 0x207928,
         verify: &[
-            0x49, 0x8D, 0x9F, 0x08, 0x01, 0x00, 0x00,
-            0x48, 0xC7, 0x43, 0x08, 0x01, 0x00, 0x00, 0x00,
-            0x48, 0x8B, 0xCB, 0xE8,
+            0x49, 0x8D, 0x9F, 0x08, 0x01, 0x00, 0x00, 0x48, 0xC7, 0x43, 0x08, 0x01, 0x00, 0x00,
+            0x00, 0x48, 0x8B, 0xCB, 0xE8,
         ],
         patch_offset: 11,
         replacement: &[0x02],
@@ -390,7 +412,9 @@ mod xemfg_unlock {
         name: "fg_scene_decision_off",
         is_fg: true,
         rva: 0x18A300,
-        verify: &[0x48, 0x83, 0xEC, 0x48, 0xF3, 0x0F, 0x10, 0x6A, 0x08, 0x0F, 0x57, 0xC0],
+        verify: &[
+            0x48, 0x83, 0xEC, 0x48, 0xF3, 0x0F, 0x10, 0x6A, 0x08, 0x0F, 0x57, 0xC0,
+        ],
         patch_offset: 0,
         replacement: &[0x31, 0xC0, 0xC3, 0x90],
     };
@@ -402,17 +426,27 @@ mod xemfg_unlock {
         original: Vec<u8>,
     }
 
-    unsafe fn verify_site(fg: *mut c_void, xell: *mut c_void, site: PatchSite) -> Result<VerifiedSite, String> {
+    unsafe fn verify_site(
+        fg: *mut c_void,
+        xell: *mut c_void,
+        site: PatchSite,
+    ) -> Result<VerifiedSite, String> {
         let module = if site.is_fg { fg } else { xell };
         if module.is_null() {
             return Err(format!("{}: null module", site.name));
         }
         let base = module as usize;
-        let addr = base.checked_add(site.rva).ok_or_else(|| format!("{}: rva overflow", site.name))?;
+        let addr = base
+            .checked_add(site.rva)
+            .ok_or_else(|| format!("{}: rva overflow", site.name))?;
         let mut info = std::mem::MaybeUninit::<MEMORY_BASIC_INFORMATION>::zeroed();
         // SAFETY: `info` is valid writable memory of size `MEMORY_BASIC_INFORMATION`.
         let queried = unsafe {
-            VirtualQuery(addr as *const c_void, info.as_mut_ptr(), size_of::<MEMORY_BASIC_INFORMATION>())
+            VirtualQuery(
+                addr as *const c_void,
+                info.as_mut_ptr(),
+                size_of::<MEMORY_BASIC_INFORMATION>(),
+            )
         };
         if queried != size_of::<MEMORY_BASIC_INFORMATION>() {
             return Err(format!("{}: VirtualQuery failed", site.name));
@@ -434,11 +468,23 @@ mod xemfg_unlock {
             return Err(format!("{}: unexpected bytes", site.name));
         }
         let patch_ptr = (addr + site.patch_offset) as *mut u8;
-        let original = site.verify[site.patch_offset..site.patch_offset + site.replacement.len()].to_vec();
-        Ok(VerifiedSite { site, patch_ptr, prior_protect: info.Protect, original })
+        let original =
+            site.verify[site.patch_offset..site.patch_offset + site.replacement.len()].to_vec();
+        Ok(VerifiedSite {
+            site,
+            patch_ptr,
+            prior_protect: info.Protect,
+            original,
+        })
     }
 
-    unsafe fn write_bytes(ptr: *mut u8, expected: &[u8], replacement: &[u8], prior: u32, name: &str) -> Result<(), String> {
+    unsafe fn write_bytes(
+        ptr: *mut u8,
+        expected: &[u8],
+        replacement: &[u8],
+        prior: u32,
+        name: &str,
+    ) -> Result<(), String> {
         // SAFETY: caller verified committed image memory.
         let cur = unsafe { std::slice::from_raw_parts(ptr, expected.len()) };
         if cur != expected {
@@ -446,19 +492,34 @@ mod xemfg_unlock {
         }
         let mut old_prot = 0u32;
         // SAFETY: modifying protection on a verified image page.
-        if unsafe { VirtualProtect(ptr.cast(), replacement.len(), PAGE_EXECUTE_READWRITE, &mut old_prot) } == 0 {
+        if unsafe {
+            VirtualProtect(
+                ptr.cast(),
+                replacement.len(),
+                PAGE_EXECUTE_READWRITE,
+                &mut old_prot,
+            )
+        } == 0
+        {
             return Err(format!("{name}: VirtualProtect RWX failed"));
         }
         // SAFETY: page is RWX and bounds were verified.
         unsafe { std::ptr::copy_nonoverlapping(replacement.as_ptr(), ptr, replacement.len()) };
         // SAFETY: flush icache for modified instruction bytes.
-        let flushed = unsafe { FlushInstructionCache(GetCurrentProcess(), ptr.cast(), replacement.len()) } != 0;
+        let flushed =
+            unsafe { FlushInstructionCache(GetCurrentProcess(), ptr.cast(), replacement.len()) }
+                != 0;
         let mut tmp = 0u32;
         // SAFETY: restore original page protection.
-        let restored = unsafe { VirtualProtect(ptr.cast(), replacement.len(), old_prot, &mut tmp) } != 0;
+        let restored =
+            unsafe { VirtualProtect(ptr.cast(), replacement.len(), old_prot, &mut tmp) } != 0;
         let mut now = std::mem::MaybeUninit::<MEMORY_BASIC_INFORMATION>::zeroed();
         let queried = unsafe {
-            VirtualQuery(ptr.cast(), now.as_mut_ptr(), size_of::<MEMORY_BASIC_INFORMATION>())
+            VirtualQuery(
+                ptr.cast(),
+                now.as_mut_ptr(),
+                size_of::<MEMORY_BASIC_INFORMATION>(),
+            )
         } == size_of::<MEMORY_BASIC_INFORMATION>();
         let prot_ok = queried && unsafe { now.assume_init().Protect } == prior;
         let readback = unsafe { std::slice::from_raw_parts(ptr, replacement.len()) };
@@ -469,7 +530,9 @@ mod xemfg_unlock {
     }
 
     pub(super) fn apply(fg: *mut c_void, xell: *mut c_void, version: &super::Version) -> bool {
-        if std::env::var("AETOS_XEFG_UNLOCK").is_ok_and(|v| matches!(v.trim(), "0" | "off" | "false")) {
+        if std::env::var("AETOS_XEFG_UNLOCK")
+            .is_ok_and(|v| matches!(v.trim(), "0" | "off" | "false"))
+        {
             tracing::info!("XeMFG unlock disabled via AETOS_XEFG_UNLOCK=0");
             return false;
         }
@@ -486,7 +549,10 @@ mod xemfg_unlock {
             match unsafe { verify_site(fg, xell, site) } {
                 Ok(v) => verified.push(v),
                 Err(why) => {
-                    tracing::warn!(why, "XeMFG unlock: verification failed; keeping stock Intel limits");
+                    tracing::warn!(
+                        why,
+                        "XeMFG unlock: verification failed; keeping stock Intel limits"
+                    );
                     return false;
                 }
             }
@@ -524,7 +590,13 @@ mod xemfg_unlock {
         let ring_ok = if !std::env::var("AETOS_XEFG_RING_DEPTH").is_ok_and(|v| v.trim() == "1") {
             unsafe { verify_site(fg, xell, OUTPUT_RING_FG78) }
                 .and_then(|t| unsafe {
-                    write_bytes(t.patch_ptr, &t.original, t.site.replacement, t.prior_protect, t.site.name)
+                    write_bytes(
+                        t.patch_ptr,
+                        &t.original,
+                        t.site.replacement,
+                        t.prior_protect,
+                        t.site.name,
+                    )
                 })
                 .is_ok()
         } else {
@@ -532,10 +604,18 @@ mod xemfg_unlock {
         };
 
         // Optional fast-turn fix: bypass 45.6-deg scene-cut detector (unless AETOS_XEFG_SCENE_CUT=1).
-        let scene_ok = if !std::env::var("AETOS_XEFG_SCENE_CUT").is_ok_and(|v| matches!(v.trim(), "1" | "on" | "true")) {
+        let scene_ok = if !std::env::var("AETOS_XEFG_SCENE_CUT")
+            .is_ok_and(|v| matches!(v.trim(), "1" | "on" | "true"))
+        {
             unsafe { verify_site(fg, xell, SCENE_DECISION_FG78) }
                 .and_then(|t| unsafe {
-                    write_bytes(t.patch_ptr, &t.original, t.site.replacement, t.prior_protect, t.site.name)
+                    write_bytes(
+                        t.patch_ptr,
+                        &t.original,
+                        t.site.replacement,
+                        t.prior_protect,
+                        t.site.name,
+                    )
                 })
                 .is_ok()
         } else {
@@ -553,21 +633,30 @@ mod xemfg_unlock {
 }
 
 fn load() -> Result<Api, String> {
-    use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LOAD_WITH_ALTERED_SEARCH_PATH, LoadLibraryExW};
+    use windows_sys::Win32::System::LibraryLoader::{
+        GetProcAddress, LOAD_WITH_ALTERED_SEARCH_PATH, LoadLibraryExW,
+    };
     let dir = resolve_xess_dir()?;
     let dir = dir.to_string_lossy();
     let open = |name: &str| -> Result<_, String> {
         let path = format!(r"{}\{name}", dir.trim_end_matches(['\\', '/']));
         let wide: Vec<u16> = path.encode_utf16().chain([0]).collect();
         // SAFETY: a terminated path.
-        let module = unsafe { LoadLibraryExW(wide.as_ptr(), null_mut(), LOAD_WITH_ALTERED_SEARCH_PATH) };
-        if module.is_null() { Err(format!("no {path}")) } else { Ok(module) }
+        let module =
+            unsafe { LoadLibraryExW(wide.as_ptr(), null_mut(), LOAD_WITH_ALTERED_SEARCH_PATH) };
+        if module.is_null() {
+            Err(format!("no {path}"))
+        } else {
+            Ok(module)
+        }
     };
     let xell = open("libxell.dll")?;
     let fg = open("libxess_fg.dll")?;
     let find = |m, name: &CStr| -> Result<usize, String> {
         // SAFETY: a loaded module and a terminated name.
-        unsafe { GetProcAddress(m, name.as_ptr().cast()) }.map(|f| f as usize).ok_or_else(|| format!("no {}", name.to_string_lossy()))
+        unsafe { GetProcAddress(m, name.as_ptr().cast()) }
+            .map(|f| f as usize)
+            .ok_or_else(|| format!("no {}", name.to_string_lossy()))
     };
     macro_rules! f {
         ($m:expr, $n:literal) => {
@@ -611,7 +700,10 @@ fn api() -> Option<&'static Api> {
         Err(why) => {
             static SAID: AtomicBool = AtomicBool::new(false);
             if !SAID.swap(true, Relaxed) {
-                tracing::warn!(why, "XeSS frame generation: not loaded; frames are presented as they are");
+                tracing::warn!(
+                    why,
+                    "XeSS frame generation: not loaded; frames are presented as they are"
+                );
             }
             None
         }
@@ -745,11 +837,21 @@ pub(crate) fn swap_chain(
     // SAFETY: a made XeLL context. Latency reduction on (`bLowLatencyMode`, bit 0): Intel's swap chain generates
     // nothing while it is off ("Frame generation will be disabled if XeLL is not initialized and enabled",
     // xess_fg_developer_guide); each frame id is first given to `xellSleep` ([`sleep`]).
-    unsafe { (api.xell_sleep_mode)(xell, &SleepParams { minimum_interval_us: 0, bits: 1 }) };
+    unsafe {
+        (api.xell_sleep_mode)(
+            xell,
+            &SleepParams {
+                minimum_interval_us: 0,
+                bits: 1,
+            },
+        )
+    };
     let mut fg = null_mut();
     // SAFETY: as above.
     if unsafe { (api.create)(device.as_raw(), &mut fg) } != SUCCESS || fg.is_null() {
-        tracing::warn!("XeSS frame generation: not supported on this device; presenting without it");
+        tracing::warn!(
+            "XeSS frame generation: not supported on this device; presenting without it"
+        );
         return None;
     }
     let flags = INIT_INVERTED_DEPTH;
@@ -777,12 +879,27 @@ pub(crate) fn swap_chain(
         unsafe {
             (api.set_logging)(fg, LOG_WARNING, log, null_mut());
             (api.set_latency)(fg, xell);
-            let code = (api.init_from_desc)(fg, hwnd, desc, null(), queue.as_raw(), factory.as_raw(), &params);
-            if code == SUCCESS { (api.swap_chain_ptr)(fg, &IDXGISwapChain4::IID, &mut chain) } else { code }
+            let code = (api.init_from_desc)(
+                fg,
+                hwnd,
+                desc,
+                null(),
+                queue.as_raw(),
+                factory.as_raw(),
+                &params,
+            );
+            if code == SUCCESS {
+                (api.swap_chain_ptr)(fg, &IDXGISwapChain4::IID, &mut chain)
+            } else {
+                code
+            }
         }
     };
     if code != SUCCESS || chain.is_null() {
-        tracing::warn!(code, "XeSS frame generation: its swap chain could not be made; presenting without it");
+        tracing::warn!(
+            code,
+            "XeSS frame generation: its swap chain could not be made; presenting without it"
+        );
         return None;
     }
     let mut props = Properties::default();
@@ -806,7 +923,11 @@ pub(crate) fn swap_chain(
         version = VERSION.get().map_or("?", String::as_str),
         asked = if initial_gen == 0 { 0 } else { initial_gen + 1 },
         most = max_interpolated + 1,
-        multiplier = if initial_gen == 0 { 0 } else { interpolated + 1 },
+        multiplier = if initial_gen == 0 {
+            0
+        } else {
+            interpolated + 1
+        },
         unlocked = UNLOCKED.load(Relaxed),
         flip_queue_pacer = flip_paced,
         "XeSS frame generation: its swap chain presents"
@@ -836,7 +957,9 @@ fn flat(m: [[f32; 4]; 4]) -> [f32; 16] {
     out
 }
 
-const IDENTITY: [f32; 16] = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0];
+const IDENTITY: [f32; 16] = [
+    1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+];
 
 /// Tags the frame about to be presented, on `list` (the one that copies it into the back buffer): its depth and
 /// motion vectors, `hudless` (the picture before the interface planes, in `hudless_state`, `size`) and constants.
@@ -898,27 +1021,45 @@ pub(crate) fn tag(
         set_enabled(api, r, false);
         return None;
     };
-    let want = (if input.depth_inverted { INIT_INVERTED_DEPTH } else { 0 })
-        | (if input.vectors_jittered { INIT_JITTERED_MV } else { 0 })
-        | (if input.vectors_at_output { INIT_HIGH_RES_MV } else { 0 });
+    let want = (if input.depth_inverted {
+        INIT_INVERTED_DEPTH
+    } else {
+        0
+    }) | (if input.vectors_jittered {
+        INIT_JITTERED_MV
+    } else {
+        0
+    }) | (if input.vectors_at_output {
+        INIT_HIGH_RES_MV
+    } else {
+        0
+    });
     if want != r.flags {
         static SAID: AtomicBool = AtomicBool::new(false);
         if !SAID.swap(true, Relaxed) {
-            tracing::warn!(made = r.flags, frame = want, "XeSS frame generation: the frame's motion vectors or depth are of another kind; presented as they are (said once)");
+            tracing::warn!(
+                made = r.flags,
+                frame = want,
+                "XeSS frame generation: the frame's motion vectors or depth are of another kind; presented as they are (said once)"
+            );
         }
         set_enabled(api, r, false);
         return None;
     }
-    let tag = |kind: u32, res: &ID3D12Resource, size: [u32; 2], state: D3D12_RESOURCE_STATES| ResourceData {
-        kind,
-        validity: RV_ONLY_NOW,
-        base: [0, 0],
-        size,
-        resource: res.as_raw(),
-        incoming_state: state.0,
+    let tag = |kind: u32, res: &ID3D12Resource, size: [u32; 2], state: D3D12_RESOURCE_STATES| {
+        ResourceData {
+            kind,
+            validity: RV_ONLY_NOW,
+            base: [0, 0],
+            size,
+            resource: res.as_raw(),
+            incoming_state: state.0,
+        }
     };
     let rest = crate::dlssfg::XEFG_INPUT_STATE;
-    let (view, projection) = input.camera.map_or((IDENTITY, IDENTITY), |(v, p)| (flat(v), flat(p)));
+    let (view, projection) = input
+        .camera
+        .map_or((IDENTITY, IDENTITY), |(v, p)| (flat(v), flat(p)));
     let constants = FrameConstants {
         view,
         projection,
@@ -931,12 +1072,27 @@ pub(crate) fn tag(
     // SAFETY: a live context and an open list; the resources live until the list has run (the frame's copies are
     // kept by the next frame's dispatch only after this present).
     let code = unsafe {
-        let mut code = (api.tag_resource)(r.fg, raw, id, &tag(RES_DEPTH, &input.depth, input.vectors_size, rest));
+        let mut code = (api.tag_resource)(
+            r.fg,
+            raw,
+            id,
+            &tag(RES_DEPTH, &input.depth, input.vectors_size, rest),
+        );
         if code == SUCCESS {
-            code = (api.tag_resource)(r.fg, raw, id, &tag(RES_MOTION_VECTOR, &input.vectors, input.vectors_size, rest));
+            code = (api.tag_resource)(
+                r.fg,
+                raw,
+                id,
+                &tag(RES_MOTION_VECTOR, &input.vectors, input.vectors_size, rest),
+            );
         }
         if code == SUCCESS {
-            code = (api.tag_resource)(r.fg, raw, id, &tag(RES_HUDLESS_COLOR, hudless, size, hudless_state));
+            code = (api.tag_resource)(
+                r.fg,
+                raw,
+                id,
+                &tag(RES_HUDLESS_COLOR, hudless, size, hudless_state),
+            );
         }
         if code == SUCCESS {
             code = (api.tag_constants)(r.fg, id, &constants);
@@ -946,7 +1102,10 @@ pub(crate) fn tag(
     if code != SUCCESS {
         static SAID: AtomicBool = AtomicBool::new(false);
         if !SAID.swap(true, Relaxed) {
-            tracing::warn!(code, "XeSS frame generation: a frame could not be tagged; presented as it is (said once)");
+            tracing::warn!(
+                code,
+                "XeSS frame generation: a frame could not be tagged; presented as it is (said once)"
+            );
         }
         set_enabled(api, r, false);
         // Some may have been tagged (recorded into the list) before the failure.
@@ -1022,14 +1181,20 @@ pub(crate) fn after_present() {
         // otherwise say it every other frame.
         static SAID: AtomicU32 = AtomicU32::new(0);
         if SAID.fetch_add(1, Relaxed) < 20 {
-            tracing::warn!(result = status.frame_gen_result, "XeSS frame generation: generating failed; paused for this frame");
+            tracing::warn!(
+                result = status.frame_gen_result,
+                "XeSS frame generation: generating failed; paused for this frame"
+            );
         }
         set_enabled(api, r, false);
         return;
     }
     if status.frames_presented > 1 {
         if GENERATED.fetch_add(u64::from(status.frames_presented - 1), Relaxed) == 0 {
-            tracing::info!(shown = status.frames_presented, "XeSS frame generation: generating");
+            tracing::info!(
+                shown = status.frames_presented,
+                "XeSS frame generation: generating"
+            );
         }
         SHOWN_EACH.store(status.frames_presented, Relaxed);
     }
@@ -1041,17 +1206,21 @@ mod tests {
 
     #[test]
     fn xemfg_patch_sites_have_consistent_bounds() {
-        for site in xemfg_unlock::CORE_SITES_FG78
-            .iter()
-            .chain([&xemfg_unlock::OUTPUT_RING_FG78, &xemfg_unlock::SCENE_DECISION_FG78])
-        {
+        for site in xemfg_unlock::CORE_SITES_FG78.iter().chain([
+            &xemfg_unlock::OUTPUT_RING_FG78,
+            &xemfg_unlock::SCENE_DECISION_FG78,
+        ]) {
             assert!(
                 site.patch_offset + site.replacement.len() <= site.verify.len(),
                 "site {} patch exceeds verified bytes",
                 site.name
             );
             let orig = &site.verify[site.patch_offset..site.patch_offset + site.replacement.len()];
-            assert_ne!(orig, site.replacement, "site {} replacement is a no-op", site.name);
+            assert_ne!(
+                orig, site.replacement,
+                "site {} replacement is a no-op",
+                site.name
+            );
         }
         assert_eq!(xemfg_unlock::CORE_SITES_FG78.len(), 6);
     }
