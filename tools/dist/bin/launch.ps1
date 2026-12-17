@@ -145,8 +145,7 @@ $xess = $opt['xess_fg'] -ne 'off' -and (Get-Xess)
 Get-ChildItem env:LARP_* | ForEach-Object { Remove-Item "env:$($_.Name)" }
 # Use the previously stable eight recording threads.
 $env:LARP_SUBRENDER_WORKERS = '8'
-# Experimental test: native DXIL integer operations and queue tracing.
-$env:LARP_NATIVE_BIT_OPS = '1'
+# Queue timing diagnostics only; shader experiments stay off after the GPU hang.
 $env:AETOS_QUEUE_TRACE = '1'
 $env:LARP_CACHE_DIR = Join-Path $here 'cache'
 $env:LARP_DATA_DIR = Join-Path $here 'data'
