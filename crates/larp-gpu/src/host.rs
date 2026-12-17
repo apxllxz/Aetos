@@ -1677,7 +1677,18 @@ fn presents_ahead_line() {
 
 /// For the frame-rate line: [`CARD_CLOCK_US`] per frame, `ms` being the
 /// frame's time. Returns the card's busy share by this count, in percent.
-fn card_clock_line(frames: f64, ms: f64) -> f64 {
+/// Detailed GPU clock breakdown per frame returned by [`card_clock_line`].
+struct CardClockSnapshot {
+    busy_pct: f64,
+    idle_ms: f64,
+    behind_ms: f64,
+    stood_ms: f64,
+    both_ms: f64,
+    graphics_wait_ms: f64,
+    compute_wait_ms: f64,
+}
+
+fn card_clock_line(frames: f64, ms: f64) -> CardClockSnapshot {
     let [idle, behind, stood, both, graphics, compute] =
         CARD_CLOCK_US.each_ref().map(|c| c.swap(0, Ordering::Relaxed) as f64 / 1000.0 / frames);
     let busy = if ms > 0.0 { (100.0 * (1.0 - idle / ms)).clamp(0.0, 100.0) } else { 0.0 };
@@ -1689,7 +1700,15 @@ fn card_clock_line(frames: f64, ms: f64) -> f64 {
          the other queue: the graphics queue {graphics:.1} ms, the compute queue {compute:.1} ms",
         busy
     );
-    busy
+    CardClockSnapshot {
+        busy_pct: busy,
+        idle_ms: idle,
+        behind_ms: behind,
+        stood_ms: stood,
+        both_ms: both,
+        graphics_wait_ms: graphics,
+        compute_wait_ms: compute,
+    }
 }
 
 /// Of the preparing: title memory copies (microseconds, bytes), since the
@@ -13524,7 +13543,8 @@ impl Meter {
         crate::skinstat::line(frames);
         #[cfg(feature = "diagnostics")]
         crate::nullviews::line(frames);
-        crate::overlay::perf::second(card_clock_line(frames, ms), copy_mb);
+        let clk = card_clock_line(frames, ms);
+        crate::overlay::perf::second(clk.busy_pct, copy_mb);
         crate::hostmem::second();
         crate::vramtrace::second();
         crate::heaps::second();
@@ -13697,6 +13717,96 @@ impl Meter {
                  {dropped:.0} without a host pipeline ({making} being made), {indirect:.0} indirect executions",
                 making = crate::pipeline::making(),
             );
+            // Aetos X-Ray bottleneck telemetry: always logged at INFO so play.log
+            // pinpoints GPU vs Layer-CPU vs Title-CPU vs VRAM limits on every run.
+            {
+                let [b_narrow, b_rr, b_glob] = crate::barriers::take_perf_stats();
+                let (bn, br, bg) = (b_narrow as f64 / frames, b_rr as f64 / frames, b_glob as f64 / frames);
+                let title_idle = (clk.idle_ms - clk.behind_ms).max(0.0);
+                let gpu_busy_ms = ms * (clk.busy_pct / 100.0);
+                let cpu_sys = crate::overlay::perf::cpu_usage_pct().unwrap_or(0.0);
+                let (vram_used_mb, vram_budget_mb, vram_shared_mb) = crate::host::host()
+                    .and_then(|h| h.video_memory())
+                    .map_or((0, 0, 0), |[b, u, _, s]| (u >> 20, b >> 20, s >> 20));
+                let vram_tight = vram_budget_mb > 0
+                    && (vram_used_mb + 256 >= vram_budget_mb || vram_shared_mb >= 1536);
+                let bottleneck = if vram_tight {
+                    "VRAM-BOUND"
+                } else if clk.busy_pct >= 88.0 {
+                    "GPU-BOUND"
+                } else if clk.behind_ms >= 4.0 || cpu >= 6.0 {
+                    "LAYER-CPU-BOUND"
+                } else {
+                    "TITLE-CPU/SYNC"
+                };
+                tracing::info!(
+                    "aetos-perf [{bottleneck}]: gpu={:.0}% ({gpu_busy_ms:.1}ms, idle={:.1}ms: layer={:.1}ms title={title_idle:.1}ms; \
+                     submit_wait={:.1}ms, both={:.1}ms, q_wait=g{:.1}/c{:.1}ms) | cpu={cpu_sys:.0}% prep={cpu:.1}ms | \
+                     vram={vram_used_mb}/{vram_budget_mb}MB (shared={vram_shared_mb}MB{}) | \
+                     barriers/f: narrow={bn:.1} rr_drop={br:.1} global={bg:.1}",
+                    clk.busy_pct,
+                    clk.idle_ms,
+                    clk.behind_ms,
+                    clk.stood_ms,
+                    clk.both_ms,
+                    clk.graphics_wait_ms,
+                    clk.compute_wait_ms,
+                    if crate::cardmem::vram_guard_active() { " GUARD" } else { "" },
+                );
+                // Rolling 60s gameplay summary (draws >= 500) for fast bottleneck diagnosis.
+                if draws >= 500.0 {
+                    struct Roll {
+                        windows: u64,
+                        fps_sum: f64,
+                        gpu_sum: f64,
+                        prep_sum: f64,
+                        vram_peak_mb: u64,
+                        gpu_bound: u64,
+                        layer_bound: u64,
+                        title_bound: u64,
+                        vram_bound: u64,
+                    }
+                    static ROLL: Mutex<Roll> = Mutex::new(Roll {
+                        windows: 0,
+                        fps_sum: 0.0,
+                        gpu_sum: 0.0,
+                        prep_sum: 0.0,
+                        vram_peak_mb: 0,
+                        gpu_bound: 0,
+                        layer_bound: 0,
+                        title_bound: 0,
+                        vram_bound: 0,
+                    });
+                    let mut r = ROLL.lock().unwrap_or_else(|e| e.into_inner());
+                    r.windows += 1;
+                    r.fps_sum += fps;
+                    r.gpu_sum += clk.busy_pct;
+                    r.prep_sum += cpu;
+                    r.vram_peak_mb = r.vram_peak_mb.max(vram_used_mb);
+                    match bottleneck {
+                        "VRAM-BOUND" => r.vram_bound += 1,
+                        "GPU-BOUND" => r.gpu_bound += 1,
+                        "LAYER-CPU-BOUND" => r.layer_bound += 1,
+                        _ => r.title_bound += 1,
+                    }
+                    if r.windows % 12 == 0 {
+                        let w = r.windows as f64;
+                        tracing::info!(
+                            "AETOS PERF SUMMARY ({} min gameplay): avg_fps={:.2} | avg_gpu={:.0}% | avg_prep={:.1}ms | \
+                             vram_peak={}MB | split: GPU={:.0}% LayerCPU={:.0}% TitleCPU/Sync={:.0}% VRAM={:.0}%",
+                            r.windows / 12,
+                            r.fps_sum / w,
+                            r.gpu_sum / w,
+                            r.prep_sum / w,
+                            r.vram_peak_mb,
+                            r.gpu_bound as f64 * 100.0 / w,
+                            r.layer_bound as f64 * 100.0 / w,
+                            r.title_bound as f64 * 100.0 / w,
+                            r.vram_bound as f64 * 100.0 / w,
+                        );
+                    }
+                }
+            }
             crate::cardzones::report();
             crate::prof::report(frames);
             crate::shadow::memory_line();

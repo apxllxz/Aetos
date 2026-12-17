@@ -2159,6 +2159,14 @@ impl Shadow {
     /// within one submission: the host is taken to read a buffer's bytes
     /// where they lie.
     ///
+    /// Whether this shadow has any placed `on_element` alias buffers (used by
+    /// narrow buffer barrier resolution to fall back safely to global barriers).
+    pub(crate) fn has_element_aliases(&self) -> bool {
+        self.lines
+            .as_ref()
+            .is_some_and(|l| !l.made.lock().unwrap_or_else(|e| e.into_inner()).is_empty())
+    }
+
     /// A view in the copy's first lines has no line above the copy's start
     /// below it: its buffer starts in the [`LEAD`] lines below the copy,
     /// whose bytes no view reads (a view begins in the copy). Every other
@@ -4823,6 +4831,77 @@ fn cover(windows: impl Iterator<Item = (u64, u64)>) -> u64 {
 }
 
 /// Copies of title memory outside buffers, by (start, length).
+/// Calls `f` for every live host `ID3D12Resource` in `BUFFERS` and `LOOSE`
+/// overlapping `[start, start + size)`. Returns `false` if any overlapping
+/// entry has no shadow copy yet or has `on_element` alias buffers (caller must
+/// fall back to a global barrier).
+pub(crate) fn for_each_overlapping(
+    start: u64,
+    size: u64,
+    mut f: impl FnMut(&ID3D12Resource),
+) -> bool {
+    let Some(end) = start.checked_add(size) else {
+        return false;
+    };
+    {
+        let map = buffers();
+        // Entries starting before `start` that may extend past `start`.
+        for (_, e) in map.range(..=(start, usize::MAX)).rev().take(64) {
+            if e.end <= start {
+                continue;
+            }
+            let Some(s) = &e.shadow else {
+                return false;
+            };
+            if s.has_element_aliases() {
+                return false;
+            }
+            f(&s.buffer);
+        }
+        // Entries starting inside `(start, end)`.
+        for ((k_start, _), e) in map.range((
+            std::ops::Bound::Excluded((start, usize::MAX)),
+            std::ops::Bound::Excluded((end, 0)),
+        )) {
+            if *k_start >= end {
+                break;
+            }
+            let Some(s) = &e.shadow else {
+                return false;
+            };
+            if s.has_element_aliases() {
+                return false;
+            }
+            f(&s.buffer);
+        }
+    }
+    {
+        let loose = LOOSE.read().unwrap_or_else(|e| e.into_inner());
+        for (_, s) in loose.range(..=(start, u64::MAX)).rev().take(32) {
+            if s.start.saturating_add(s.len) <= start {
+                continue;
+            }
+            if s.has_element_aliases() {
+                return false;
+            }
+            f(&s.buffer);
+        }
+        for ((k_start, _), s) in loose.range((
+            std::ops::Bound::Excluded((start, u64::MAX)),
+            std::ops::Bound::Excluded((end, 0)),
+        )) {
+            if *k_start >= end {
+                break;
+            }
+            if s.has_element_aliases() {
+                return false;
+            }
+            f(&s.buffer);
+        }
+    }
+    true
+}
+
 static LOOSE: RwLock<BTreeMap<(u64, u64), Arc<Shadow>>> = RwLock::new(BTreeMap::new());
 
 /// The title memory an ask through a window reads, as (address, bytes):

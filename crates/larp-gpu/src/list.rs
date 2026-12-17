@@ -1036,11 +1036,15 @@ extern "system" fn barrier(this: This, count: u32, barriers: *const Barrier) -> 
             if !transitions.is_empty() {
                 crate::barriers::title_transitions(list, transitions);
             }
-            // Buffers have host copies, not resources the barrier can name:
-            // a barrier on one waits for every shader write before it.
-            if barriers.iter().any(|b| {
-                b.kind != 1 && !b.first.is_null() && crate::resource::buffer_bytes(b.first).is_some()
-            }) {
+            // Buffers have host copies: narrow to per-resource `D3D12_BUFFER_BARRIER`s
+            // when every buffer resolves, falling back to a global `UAV_BARRIER` only if not.
+            let mut buf_resources: Vec<usize> = Vec::new();
+            for b in barriers {
+                if b.kind != 1 && !b.first.is_null() && crate::resource::buffer_bytes(b.first).is_some() {
+                    buf_resources.push(b.first as usize);
+                }
+            }
+            if !buf_resources.is_empty() && !crate::barriers::legacy_buffers_narrow(list, &buf_resources) {
                 host.push(UAV_BARRIER);
                 #[cfg(feature = "diagnostics")]
                 crate::copystat::add(crate::copystat::C::WaitsForBuffers, 1);

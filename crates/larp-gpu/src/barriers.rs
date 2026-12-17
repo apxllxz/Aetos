@@ -80,13 +80,41 @@
 //! With diagnostics each call and each wait of the layer's own is a line of
 //! the frame dump's ops file, and the diagnostics report counts them.
 
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use windows::Win32::Graphics::Direct3D12::{
-    D3D12_BARRIER_GROUP, D3D12_BARRIER_GROUP_0, D3D12_BARRIER_TYPE_GLOBAL, D3D12_BARRIER_TYPE_TEXTURE,
-    D3D12_GLOBAL_BARRIER, D3D12_TEXTURE_BARRIER, ID3D12GraphicsCommandList, ID3D12GraphicsCommandList7, ID3D12Resource,
+    D3D12_BARRIER_GROUP, D3D12_BARRIER_GROUP_0, D3D12_BARRIER_TYPE_BUFFER, D3D12_BARRIER_TYPE_GLOBAL,
+    D3D12_BARRIER_TYPE_TEXTURE, D3D12_BUFFER_BARRIER, D3D12_GLOBAL_BARRIER, D3D12_TEXTURE_BARRIER,
+    ID3D12GraphicsCommandList, ID3D12GraphicsCommandList7, ID3D12Resource,
 };
 use windows::core::Interface;
 
 use crate::host::HostList;
+
+/// Lock-free per-frame barrier optimization telemetry: `[narrowed, rr_dropped, global_kept]`.
+static BARRIER_STATS: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
+const STAT_NARROWED: usize = 0;
+const STAT_RR_DROPPED: usize = 1;
+const STAT_GLOBAL_KEPT: usize = 2;
+
+/// Swaps and returns `[narrowed, rr_dropped, global_kept]` since the last call.
+pub(crate) fn take_perf_stats() -> [u64; 3] {
+    [
+        BARRIER_STATS[STAT_NARROWED].swap(0, Ordering::Relaxed),
+        BARRIER_STATS[STAT_RR_DROPPED].swap(0, Ordering::Relaxed),
+        BARRIER_STATS[STAT_GLOBAL_KEPT].swap(0, Ordering::Relaxed),
+    ]
+}
+
+fn narrow_barriers_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        !matches!(
+            std::env::var("AETOS_NARROW_BARRIERS").as_deref(),
+            Ok("0" | "false" | "off")
+        )
+    })
+}
 
 // D3D12_BARRIER_SYNC bits.
 pub(crate) const SYNC_NONE: u32 = 0;
@@ -186,8 +214,120 @@ const _: () = assert!(size_of::<Group>() == 16);
 const _: () = assert!(size_of::<BufferRecord>() == 40);
 const _: () = assert!(size_of::<TextureRecord>() == 64);
 const _: () = assert!(size_of::<Global>() == size_of::<D3D12_GLOBAL_BARRIER>());
+const _: () = assert!(size_of::<Buffer>() == size_of::<D3D12_BUFFER_BARRIER>());
 const _: () = assert!(size_of::<Texture>() == size_of::<D3D12_TEXTURE_BARRIER>());
 const _: () = assert!(size_of::<Texture>() == size_of::<TextureRecord>());
+
+/// A per-resource buffer barrier (`D3D12_BUFFER_BARRIER`'s exact layout).
+#[repr(C)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) struct Buffer {
+    pub(crate) sync: [u32; 2],
+    pub(crate) access: [u32; 2],
+    pub(crate) resource: usize,
+    pub(crate) offset: u64,
+    pub(crate) size: u64,
+}
+
+// D3D12 buffer write access bits (any write requires synchronization on the host).
+const BUFFER_WRITE_ACCESS: u32 = ACCESS_UNORDERED_ACCESS
+    | ACCESS_COPY_DEST
+    | 0x4000 /* STREAM_OUTPUT */
+    | 0x80000 /* RAYTRACING_ACCELERATION_STRUCTURE_WRITE */;
+
+// Access bits that are only valid on textures, never on `D3D12_BUFFER_BARRIER`.
+const TEXTURE_ONLY_ACCESS: u32 = 0x8 /* RENDER_TARGET */
+    | 0x20 /* DEPTH_STENCIL_WRITE */
+    | 0x40 /* DEPTH_STENCIL_READ */
+    | 0x1000 /* RESOLVE_DEST */
+    | 0x2000 /* RESOLVE_SOURCE */
+    | 0x10000 /* SHADING_RATE_SOURCE */;
+
+// Sync bits that are only valid on textures, never on `D3D12_BUFFER_BARRIER`.
+const TEXTURE_ONLY_SYNC: u32 = 0x20 /* DEPTH_STENCIL */
+    | 0x40 /* RENDER_TARGET */
+    | 0x100 /* RESOLVE */;
+
+#[inline]
+fn normalize_sync(s: u32) -> u32 {
+    if (s & SYNC_ALL) != 0 { SYNC_ALL } else { s }
+}
+
+#[inline]
+fn buffer_sync_valid(sync: [u32; 2]) -> bool {
+    (sync[0] & TEXTURE_ONLY_SYNC) == 0 && (sync[1] & TEXTURE_ONLY_SYNC) == 0
+}
+
+#[inline]
+fn buffer_access_valid(access: [u32; 2]) -> bool {
+    access[0] != ACCESS_NO_ACCESS
+        && access[1] != ACCESS_NO_ACCESS
+        && (access[0] & TEXTURE_ONLY_ACCESS) == 0
+        && (access[1] & TEXTURE_ONLY_ACCESS) == 0
+}
+
+/// Whether a buffer barrier's access pair requires host synchronization (RAW, WAR, WAW, or COMMON).
+/// Pure read->read buffer barriers need no GPU barrier because buffers have no layouts in D3D12.
+#[inline]
+fn buffer_barrier_needs_host(access: [u32; 2]) -> bool {
+    access[0] == ACCESS_COMMON
+        || access[1] == ACCESS_COMMON
+        || access[0] == ACCESS_NO_ACCESS
+        || access[1] == ACCESS_NO_ACCESS
+        || ((access[0] | access[1]) & BUFFER_WRITE_ACCESS) != 0
+}
+
+#[inline]
+fn merge_buffer_access(a: u32, b: u32) -> u32 {
+    if a == ACCESS_COMMON || b == ACCESS_COMMON || a == ACCESS_NO_ACCESS || b == ACCESS_NO_ACCESS {
+        ACCESS_COMMON
+    } else {
+        a | b
+    }
+}
+
+/// Resolves a title buffer `ID3D12Resource*` to every overlapping live host
+/// `ID3D12Resource` across `heapfeed`, `shadow::BUFFERS`, and `shadow::LOOSE`.
+/// Returns `false` if unresolved, empty, inside `pieces`, or aliased (caller falls back to global).
+fn resolve_buffer(resource: usize, out: &mut Vec<ID3D12Resource>) -> bool {
+    out.clear();
+    let res = resource as crate::object::This;
+    if res.is_null() {
+        return false;
+    }
+    let Some((ptr, size)) = crate::resource::buffer_bytes(res) else {
+        return false;
+    };
+    if size == 0 {
+        return false;
+    }
+    let start = ptr as u64;
+    let Some(end) = start.checked_add(size) else {
+        return false;
+    };
+    if crate::pieces::answer(start).is_some() {
+        return false;
+    }
+    let mut push_unique = |buf: &ID3D12Resource| {
+        let raw = buf.as_raw();
+        if !out.iter().any(|existing| existing.as_raw() == raw) {
+            out.push(buf.clone());
+        }
+    };
+    if let Some((fed, hf_start, hf_len)) = crate::heapfeed::card_buffer()
+        && hf_start < end
+        && hf_start.saturating_add(hf_len) > start
+    {
+        if crate::heapfeed::copy_holding(start, size).is_some_and(|s| s.has_element_aliases()) {
+            return false;
+        }
+        push_unique(&fed);
+    }
+    if !crate::shadow::for_each_overlapping(start, size, |buf| push_unique(buf)) {
+        return false;
+    }
+    !out.is_empty()
+}
 
 /// A texture barrier on a host texture (`D3D12_TEXTURE_BARRIER`'s layout):
 /// sync, access and layout before and after, the texture (borrowed: whoever
@@ -413,7 +553,7 @@ pub(crate) fn record_textures(list: &ID3D12GraphicsCommandList, barriers: &[Text
         return;
     }
     match list.cast::<ID3D12GraphicsCommandList7>() {
-        Ok(list7) => record(&list7, &[], barriers),
+        Ok(list7) => record(&list7, &[], &[], barriers),
         Err(e) => crate::host::fail(format_args!("a host list is no ID3D12GraphicsCommandList7 ({e})")),
     }
 }
@@ -602,6 +742,12 @@ fn layout_name(layout: u32) -> String {
 pub(crate) struct Read {
     /// Entries kept, as global barriers, in the title's order.
     pub(crate) kept: Vec<Global>,
+    /// Narrowed per-resource buffer barriers (`AETOS_NARROW_BARRIERS`).
+    buffers: Vec<Buffer>,
+    /// Live host buffer handles retained for `buffers` (handed to `list.keep()`).
+    kept_buffers: Vec<ID3D12Resource>,
+    /// Reusable scratch buffer for [`resolve_buffer`].
+    resolve_scratch: Vec<ID3D12Resource>,
     /// Entries dropped: SyncBefore NONE; SyncAfter NONE (SyncBefore not).
     pub(crate) dropped: [u32; 2],
     /// Whether a kept entry orders execute-indirect after it
@@ -646,6 +792,8 @@ pub(crate) struct Read {
 /// outside the title's mappings, become [`FULL`] (counted).
 pub(crate) fn read(count: u32, groups: *const u8, read: &mut Read) {
     read.kept.clear();
+    read.buffers.clear();
+    read.kept_buffers.clear();
     read.dropped = [0; 2];
     read.orders_indirect = false;
     read.widened = 0;
@@ -690,6 +838,7 @@ pub(crate) fn read(count: u32, groups: *const u8, read: &mut Read) {
                     };
                     #[cfg(feature = "diagnostics")]
                     stats::add(stats::BUFFER_ENTRIES, u64::from(group.count));
+                    let narrow = narrow_barriers_on();
                     for r in records {
                         let g = Global { sync: r.sync, access: r.access };
                         #[cfg(feature = "diagnostics")]
@@ -697,7 +846,12 @@ pub(crate) fn read(count: u32, groups: *const u8, read: &mut Read) {
                             *pairs.entry(g).or_insert(0) += 1;
                             *objects.entry(r.resource).or_insert(0) += 1;
                         }
-                        read.take(g);
+                        if narrow {
+                            read.take_buffer(r.resource, g);
+                        } else {
+                            read.take(g);
+                            BARRIER_STATS[STAT_GLOBAL_KEPT].fetch_add(1, Ordering::Relaxed);
+                        }
                     }
                 }
                 GROUP_TEXTURE => {
@@ -748,6 +902,65 @@ pub(crate) fn read(count: u32, groups: *const u8, read: &mut Read) {
 }
 
 impl Read {
+    /// Processes a `GROUP_BUFFER` entry under `AETOS_NARROW_BARRIERS`:
+    /// drops `SYNC_NONE` and pure read->read no-ops, resolves valid buffer entries
+    /// to per-resource `D3D12_BUFFER_BARRIER`s (coalescing entries targeting the
+    /// same host buffer), and falls back safely to `self.take(g)` otherwise.
+    fn take_buffer(&mut self, resource: usize, mut g: Global) {
+        if !g.known() {
+            self.keep(FULL);
+            BARRIER_STATS[STAT_GLOBAL_KEPT].fetch_add(1, Ordering::Relaxed);
+            return;
+        }
+        if g.sync[0] == 0 {
+            self.dropped[0] += 1;
+            return;
+        }
+        if g.sync[1] == 0 {
+            self.dropped[1] += 1;
+            return;
+        }
+        g.sync = [normalize_sync(g.sync[0]), normalize_sync(g.sync[1])];
+        if !buffer_barrier_needs_host(g.access) {
+            BARRIER_STATS[STAT_RR_DROPPED].fetch_add(1, Ordering::Relaxed);
+            return;
+        }
+        if buffer_sync_valid(g.sync)
+            && buffer_access_valid(g.access)
+            && resolve_buffer(resource, &mut self.resolve_scratch)
+        {
+            if g.orders_indirect() {
+                self.orders_indirect = true;
+            }
+            for res in self.resolve_scratch.drain(..) {
+                let raw = res.as_raw() as usize;
+                if let Some(existing) = self.buffers.iter_mut().find(|b| b.resource == raw) {
+                    existing.sync = [
+                        normalize_sync(existing.sync[0] | g.sync[0]),
+                        normalize_sync(existing.sync[1] | g.sync[1]),
+                    ];
+                    existing.access = [
+                        merge_buffer_access(existing.access[0], g.access[0]),
+                        merge_buffer_access(existing.access[1], g.access[1]),
+                    ];
+                } else {
+                    self.buffers.push(Buffer {
+                        sync: g.sync,
+                        access: g.access,
+                        resource: raw,
+                        offset: 0,
+                        size: u64::MAX,
+                    });
+                    self.kept_buffers.push(res);
+                }
+            }
+            BARRIER_STATS[STAT_NARROWED].fetch_add(1, Ordering::Relaxed);
+            return;
+        }
+        self.take(g);
+        BARRIER_STATS[STAT_GLOBAL_KEPT].fetch_add(1, Ordering::Relaxed);
+    }
+
     /// The kept entries that order execute-indirect after them also order
     /// the clamp's read of the record, a compute shader's (`crate::indirect`)
     /// that stands between them and the fetch: SyncAfter EXECUTE_INDIRECT gets
@@ -757,13 +970,23 @@ impl Read {
     fn widen(&mut self) {
         for g in &mut self.kept {
             let before = *g;
-            if g.sync[1] & SYNC_EXECUTE_INDIRECT != 0 {
+            if g.sync[1] & SYNC_EXECUTE_INDIRECT != 0 && (g.sync[1] & SYNC_ALL) == 0 {
                 g.sync[1] |= SYNC_COMPUTE_SHADING;
             }
             if g.access[1] & ACCESS_INDIRECT_ARGUMENT != 0 {
                 g.access[1] |= ACCESS_SHADER_RESOURCE;
             }
             self.widened += u32::from(*g != before);
+        }
+        for b in &mut self.buffers {
+            let before = *b;
+            if b.sync[1] & SYNC_EXECUTE_INDIRECT != 0 && (b.sync[1] & SYNC_ALL) == 0 {
+                b.sync[1] |= SYNC_COMPUTE_SHADING;
+            }
+            if b.access[1] & ACCESS_INDIRECT_ARGUMENT != 0 {
+                b.access[1] |= ACCESS_SHADER_RESOURCE;
+            }
+            self.widened += u32::from(*b != before);
         }
     }
 
@@ -1059,61 +1282,70 @@ impl Wait {
 #[derive(Default)]
 pub(crate) struct Pending {
     globals: Vec<Global>,
+    buffers: Vec<Buffer>,
     textures: Vec<Texture>,
 }
 
-// SAFETY: `Texture.resource` holds raw `ID3D12Resource*` pointers whose backing
-// `Arc<HostTexture>`s are retained in `HostList::entries` until `HostList::clear()`.
+// SAFETY: `Texture.resource` and `Buffer.resource` hold raw `ID3D12Resource*` pointers
+// whose backing resources are retained in `HostList` until `HostList::clear()`.
 unsafe impl Send for Pending {}
 
 impl Pending {
     pub(crate) fn clear(&mut self) {
         self.globals.clear();
+        self.buffers.clear();
         self.textures.clear();
     }
 
     fn is_empty(&self) -> bool {
-        self.globals.is_empty() && self.textures.is_empty()
+        self.globals.is_empty() && self.buffers.is_empty() && self.textures.is_empty()
     }
 
-    /// Returns true if any incoming texture barrier targets a host resource
-    /// already present in `self.textures` (requiring a flush before appending so
-    /// D3D12 never sees duplicate or out-of-order transitions on one resource in
-    /// the same `Barrier()` call).
-    fn overlaps_textures(&self, incoming: &[Texture]) -> bool {
-        !self.textures.is_empty()
-            && !incoming.is_empty()
-            && incoming
+    /// Returns true if any incoming texture or buffer barrier targets a host
+    /// resource already present in `self`.
+    fn overlaps(&self, incoming_buffers: &[Buffer], incoming_textures: &[Texture]) -> bool {
+        (!self.textures.is_empty()
+            && !incoming_textures.is_empty()
+            && incoming_textures
                 .iter()
-                .any(|t| self.textures.iter().any(|p| p.resource == t.resource))
+                .any(|t| self.textures.iter().any(|p| p.resource == t.resource)))
+            || (!self.buffers.is_empty()
+                && !incoming_buffers.is_empty()
+                && incoming_buffers
+                    .iter()
+                    .any(|b| self.buffers.iter().any(|p| p.resource == b.resource)))
     }
 
-    fn push_batch(&mut self, globals: &[Global], textures: &[Texture]) {
+    fn push_batch(&mut self, globals: &[Global], buffers: &[Buffer], textures: &[Texture]) {
         for &g in globals {
             if !self.globals.contains(&g) {
                 self.globals.push(g);
             }
         }
+        self.buffers.extend_from_slice(buffers);
         self.textures.extend_from_slice(textures);
     }
 }
 
-/// Queues `globals` and `textures` onto `list`'s pending barrier batch,
-/// flushing first if an incoming texture barrier targets a resource already
-/// pending.
+/// Queues `globals`, `buffers`, and `textures` onto `list`'s pending barrier batch,
+/// flushing first if an incoming barrier targets a resource already pending.
 pub(crate) fn enqueue(list: &HostList, globals: &[Global], textures: &[Texture]) {
-    if globals.is_empty() && textures.is_empty() {
+    enqueue_all(list, globals, &[], textures);
+}
+
+fn enqueue_all(list: &HostList, globals: &[Global], buffers: &[Buffer], textures: &[Texture]) {
+    if globals.is_empty() && buffers.is_empty() && textures.is_empty() {
         return;
     }
     let mut pending = list.pending_barriers.lock().unwrap_or_else(|e| e.into_inner());
-    if pending.overlaps_textures(textures) {
+    if pending.overlaps(buffers, textures) {
         {
             let _prof_d3d = crate::prof::scope(crate::prof::Bucket::BarriersD3d12);
-            record(&list.list7, &pending.globals, &pending.textures);
+            record(&list.list7, &pending.globals, &pending.buffers, &pending.textures);
         }
         pending.clear();
     }
-    pending.push_batch(globals, textures);
+    pending.push_batch(globals, buffers, textures);
     list.has_pending_barriers.store(true, std::sync::atomic::Ordering::Relaxed);
 }
 
@@ -1135,7 +1367,7 @@ fn flush_slow(list: &HostList) {
     if !pending.is_empty() {
         {
             let _prof_d3d = crate::prof::scope(crate::prof::Bucket::BarriersD3d12);
-            record(&list.list7, &pending.globals, &pending.textures);
+            record(&list.list7, &pending.globals, &pending.buffers, &pending.textures);
         }
         pending.clear();
     }
@@ -1163,16 +1395,28 @@ pub(crate) fn wait(list: &HostList, wait: Wait) {
     flush(list);
 }
 
-/// One `Barrier` call of the global barriers `globals` and the texture
-/// barriers `textures` (not both empty), a group of each kind there is.
-fn record(list7: &ID3D12GraphicsCommandList7, globals: &[Global], textures: &[Texture]) {
-    let mut groups = [D3D12_BARRIER_GROUP::default(), D3D12_BARRIER_GROUP::default()];
+/// One `Barrier` call of the global, buffer, and texture barriers (not all empty),
+/// a group of each kind there is.
+fn record(list7: &ID3D12GraphicsCommandList7, globals: &[Global], buffers: &[Buffer], textures: &[Texture]) {
+    let mut groups = [
+        D3D12_BARRIER_GROUP::default(),
+        D3D12_BARRIER_GROUP::default(),
+        D3D12_BARRIER_GROUP::default(),
+    ];
     let mut count = 0;
     if !globals.is_empty() {
         groups[count] = D3D12_BARRIER_GROUP {
             Type: D3D12_BARRIER_TYPE_GLOBAL,
             NumBarriers: globals.len() as u32,
             Anonymous: D3D12_BARRIER_GROUP_0 { pGlobalBarriers: globals.as_ptr().cast() },
+        };
+        count += 1;
+    }
+    if !buffers.is_empty() {
+        groups[count] = D3D12_BARRIER_GROUP {
+            Type: D3D12_BARRIER_TYPE_BUFFER,
+            NumBarriers: buffers.len() as u32,
+            Anonymous: D3D12_BARRIER_GROUP_0 { pBufferBarriers: buffers.as_ptr().cast() },
         };
         count += 1;
     }
@@ -1184,10 +1428,53 @@ fn record(list7: &ID3D12GraphicsCommandList7, globals: &[Global], textures: &[Te
         };
         count += 1;
     }
-    // SAFETY: an open list; `Global` has `D3D12_GLOBAL_BARRIER`'s layout
-    // and `Texture` `D3D12_TEXTURE_BARRIER`'s, the barriers outlive the
-    // call, and the textures they borrow are held by the caller.
+    // SAFETY: an open list; `Global`, `Buffer`, and `Texture` match the exact
+    // D3D12 barrier layouts, the slices outlive the call, and referenced
+    // resources are held alive by `HostList`.
     unsafe { list7.Barrier(&groups[..count]) };
+}
+
+/// Narrows legacy buffer `ResourceBarrier` entries into per-resource
+/// `D3D12_BUFFER_BARRIER`s instead of a GPU-wide NULL `UAV_BARRIER`.
+/// Returns `true` if every buffer resolved cleanly, or `false` if the caller
+/// must fall back to a global `UAV_BARRIER`.
+pub(crate) fn legacy_buffers_narrow(list: &HostList, resources: &[usize]) -> bool {
+    if !narrow_barriers_on() {
+        return false;
+    }
+    if resources.is_empty() {
+        return true;
+    }
+    let mut kept: Vec<ID3D12Resource> = Vec::new();
+    let mut scratch: Vec<ID3D12Resource> = Vec::new();
+    let mut barriers: Vec<Buffer> = Vec::new();
+    for &r in resources {
+        if !resolve_buffer(r, &mut scratch) {
+            return false;
+        }
+        for res in scratch.drain(..) {
+            let raw = res.as_raw() as usize;
+            if !barriers.iter().any(|b| b.resource == raw) {
+                barriers.push(Buffer {
+                    sync: [SYNC_ALL, SYNC_ALL],
+                    access: [ACCESS_COMMON, ACCESS_COMMON],
+                    resource: raw,
+                    offset: 0,
+                    size: u64::MAX,
+                });
+                kept.push(res);
+            }
+        }
+    }
+    if barriers.is_empty() {
+        return false;
+    }
+    for res in &kept {
+        list.keep(res);
+    }
+    enqueue_all(list, &[], &barriers, &[]);
+    BARRIER_STATS[STAT_NARROWED].fetch_add(barriers.len() as u64, Ordering::Relaxed);
+    true
 }
 
 /// A title call `(count, groups)` on `list`: read, and recorded as one
@@ -1241,6 +1528,9 @@ pub(crate) fn title_groups(list: &HostList, count: u32, groups: *const u8) -> bo
                 list.stated_batch(&read.copies, buf);
             });
         }
+        for res in &read.kept_buffers {
+            list.keep(res);
+        }
         let has_twins = !read.twins.is_empty();
         if has_twins {
             drop(prof_read);
@@ -1248,12 +1538,12 @@ pub(crate) fn title_groups(list: &HostList, count: u32, groups: *const u8) -> bo
             for (_, at, twin, sub) in read.twins.iter().filter(|t| !t.0) {
                 list.twin_out(&read.copies[*at], twin, *sub);
             }
-            if !(read.kept.is_empty() && read.textures.is_empty()) {
+            if !(read.kept.is_empty() && read.buffers.is_empty() && read.textures.is_empty()) {
                 #[cfg(feature = "diagnostics")]
                 crate::passes::by(stats::SITE_TITLE);
                 {
                     let _prof_d3d = crate::prof::scope(crate::prof::Bucket::BarriersD3d12);
-                    record(&list.list7, &read.kept, &read.textures);
+                    record(&list.list7, &read.kept, &read.buffers, &read.textures);
                 }
                 #[cfg(feature = "diagnostics")]
                 recorded(list, stats::SITE_TITLE);
@@ -1263,15 +1553,17 @@ pub(crate) fn title_groups(list: &HostList, count: u32, groups: *const u8) -> bo
             }
         } else {
             drop(prof_read);
-            if !(read.kept.is_empty() && read.textures.is_empty()) {
+            if !(read.kept.is_empty() && read.buffers.is_empty() && read.textures.is_empty()) {
                 #[cfg(feature = "diagnostics")]
                 crate::passes::by(stats::SITE_TITLE);
-                enqueue(list, &read.kept, &read.textures);
+                enqueue_all(list, &read.kept, &read.buffers, &read.textures);
                 #[cfg(feature = "diagnostics")]
                 recorded(list, stats::SITE_TITLE);
             }
         }
-        // (The list holds the textures from here: `HostList::stated`.)
+        // (The list holds the textures & buffers from here.)
+        read.buffers.clear();
+        read.kept_buffers.clear();
         read.textures.clear();
         read.copies.clear();
         read.twins.clear();
@@ -1334,7 +1626,7 @@ pub(crate) fn sync_wait(list: &HostList) {
 /// `ID3D12GraphicsCommandList7` if that fails (the host device's lists
 /// have the interface, `crate::host` `enhanced_barriers`).
 pub(crate) fn sync_on(list: &ID3D12GraphicsCommandList) -> windows::core::Result<()> {
-    record(&list.cast()?, &[FULL], &[]);
+    record(&list.cast()?, &[FULL], &[], &[]);
     Ok(())
 }
 
@@ -1909,20 +2201,34 @@ mod tests {
         };
 
         let g1 = Global { sync: [SYNC_COMPUTE_SHADING, SYNC_ALL], access: [ACCESS_UNORDERED_ACCESS, ACCESS_SHADER_RESOURCE] };
-        p.push_batch(&[g1, g1], &[t(0x1000)]);
+        p.push_batch(&[g1, g1], &[], &[t(0x1000)]);
         assert_eq!(p.globals.len(), 1);
         assert_eq!(p.textures.len(), 1);
 
         // Disjoint texture does not overlap and coalesces cleanly.
-        assert!(!p.overlaps_textures(&[t(0x2000)]));
-        p.push_batch(&[g1, FULL], &[t(0x2000)]);
+        assert!(!p.overlaps(&[], &[t(0x2000)]));
+        p.push_batch(&[g1, FULL], &[], &[t(0x2000)]);
         assert_eq!(p.globals.len(), 2);
         assert_eq!(p.textures.len(), 2);
 
         // Same resource pointer MUST trigger overlap flush before appending.
-        assert!(p.overlaps_textures(&[t(0x1000)]));
-        assert!(p.overlaps_textures(&[t(0x3000), t(0x2000)]));
+        assert!(p.overlaps(&[], &[t(0x1000)]));
+        assert!(p.overlaps(&[], &[t(0x3000), t(0x2000)]));
         p.clear();
         assert!(p.is_empty());
+
+        // Narrow buffer barrier predicates: pure Read->Read needs no host barrier.
+        assert!(!buffer_barrier_needs_host([ACCESS_SHADER_RESOURCE, ACCESS_COPY_SOURCE]));
+        assert!(!buffer_barrier_needs_host([ACCESS_SHADER_RESOURCE, ACCESS_INDIRECT_ARGUMENT]));
+        assert!(buffer_barrier_needs_host([ACCESS_UNORDERED_ACCESS, ACCESS_SHADER_RESOURCE]));
+        assert!(buffer_barrier_needs_host([ACCESS_SHADER_RESOURCE, ACCESS_UNORDERED_ACCESS]));
+        assert!(buffer_barrier_needs_host([ACCESS_COPY_DEST, ACCESS_INDIRECT_ARGUMENT]));
+        assert!(buffer_barrier_needs_host([ACCESS_COMMON, ACCESS_SHADER_RESOURCE]));
+        assert!(buffer_access_valid([ACCESS_UNORDERED_ACCESS, ACCESS_SHADER_RESOURCE]));
+        assert!(!buffer_access_valid([ACCESS_NO_ACCESS, ACCESS_SHADER_RESOURCE]));
+        assert!(!buffer_access_valid([0x8 /* RENDER_TARGET */, ACCESS_SHADER_RESOURCE]));
+        assert!(buffer_sync_valid([SYNC_COMPUTE_SHADING, SYNC_EXECUTE_INDIRECT]));
+        assert!(!buffer_sync_valid([0x40 /* RENDER_TARGET */, SYNC_COMPUTE_SHADING]));
+        assert_eq!(normalize_sync(SYNC_ALL | SYNC_COMPUTE_SHADING), SYNC_ALL);
     }
 }

@@ -107,7 +107,7 @@ pub(crate) fn second(busy_percent: f64, copied_mb: f64) {
     COPIED.store((copied_mb as f32).to_bits(), Ordering::Relaxed);
 }
 
-pub(crate) use sampler::frame;
+pub(crate) use sampler::{cpu_usage_pct, frame};
 
 mod sampler {
     use std::collections::VecDeque;
@@ -534,7 +534,7 @@ mod sampler {
 
     /// System-wide CPU utilization (0..=100%) via `GetSystemTimes` delta.
     #[cfg(windows)]
-    fn cpu_usage_pct() -> Option<f32> {
+    pub(crate) fn cpu_usage_pct() -> Option<f32> {
         use windows_sys::Win32::Foundation::FILETIME;
         use windows_sys::Win32::System::Threading::GetSystemTimes;
 
@@ -572,7 +572,7 @@ mod sampler {
     }
 
     #[cfg(not(windows))]
-    fn cpu_usage_pct() -> Option<f32> {
+    pub(crate) fn cpu_usage_pct() -> Option<f32> {
         None
     }
 
