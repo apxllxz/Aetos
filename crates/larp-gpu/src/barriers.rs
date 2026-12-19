@@ -816,8 +816,14 @@ pub(crate) struct Read {
     buffers: Vec<Buffer>,
     /// Live host buffer handles retained for `buffers` (handed to `list.keep()`).
     kept_buffers: Vec<ID3D12Resource>,
-    /// Reusable scratch buffer for [`resolve_buffer`].
-    resolve_scratch: Vec<ID3D12Resource>,
+    /// Host buffers resolved for each title resource in this `Barrier` call.
+    /// A title repeats the same resource across its entries, while the
+    /// address lookup and overlap walk behind [`resolve_buffer`] do not
+    /// change during the call.
+    resolved: std::collections::HashMap<usize, Vec<ID3D12Resource>>,
+    /// Index into `buffers` by host resource, so repeated entries do not
+    /// scan every buffer narrowed so far in the same call.
+    buffer_index: std::collections::HashMap<usize, usize>,
     /// Entries dropped: SyncBefore NONE; SyncAfter NONE (SyncBefore not).
     pub(crate) dropped: [u32; 2],
     /// Whether a kept entry orders execute-indirect after it
@@ -863,6 +869,8 @@ pub(crate) struct Read {
 pub(crate) fn read(count: u32, groups: *const u8, read: &mut Read) {
     read.kept.clear();
     read.buffers.clear();
+    read.buffer_index.clear();
+    read.resolved.clear();
     read.kept_buffers.clear();
     read.dropped = [0; 2];
     read.orders_indirect = false;
@@ -1010,16 +1018,27 @@ impl Read {
             BARRIER_STATS[STAT_RR_DROPPED].fetch_add(1, Ordering::Relaxed);
             return;
         }
-        if buffer_sync_valid(g.sync)
-            && buffer_access_valid(g.access)
-            && resolve_buffer(resource, &mut self.resolve_scratch)
-        {
+        if buffer_sync_valid(g.sync) && buffer_access_valid(g.access) {
+            if !self.resolved.contains_key(&resource) {
+                let mut hosts = Vec::new();
+                // An empty result is a negative cache entry: the fallback is
+                // still the global barrier for every entry naming it.
+                resolve_buffer(resource, &mut hosts);
+                self.resolved.insert(resource, hosts);
+            }
+            let hosts = &self.resolved[&resource];
+            if hosts.is_empty() {
+                self.take(g);
+                BARRIER_STATS[STAT_GLOBAL_KEPT].fetch_add(1, Ordering::Relaxed);
+                return;
+            }
             if g.orders_indirect() {
                 self.orders_indirect = true;
             }
-            for res in self.resolve_scratch.drain(..) {
+            for res in hosts.iter().cloned() {
                 let raw = res.as_raw() as usize;
-                if let Some(existing) = self.buffers.iter_mut().find(|b| b.resource == raw) {
+                if let Some(&index) = self.buffer_index.get(&raw) {
+                    let existing = &mut self.buffers[index];
                     existing.sync = [
                         normalize_sync(existing.sync[0] | g.sync[0]),
                         normalize_sync(existing.sync[1] | g.sync[1]),
@@ -1029,6 +1048,7 @@ impl Read {
                         merge_buffer_access(existing.access[1], g.access[1]),
                     ];
                 } else {
+                    let index = self.buffers.len();
                     self.buffers.push(Buffer {
                         sync: g.sync,
                         access: g.access,
@@ -1036,6 +1056,7 @@ impl Read {
                         offset: 0,
                         size: u64::MAX,
                     });
+                    self.buffer_index.insert(raw, index);
                     self.kept_buffers.push(res);
                 }
             }
