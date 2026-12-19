@@ -162,6 +162,8 @@ $env:LARP_SUBRENDER_WORKERS = '8'
 # Keep the normal aetos-perf frame line, but leave both diagnostics off so a
 # validation run measures the delivery path (opt in by setting them to 1).
 $env:AETOS_GPU_PASSES = '0'
+# Experimental A/B: DOM_LOADS + EXTRA only (no WIDE).
+$env:LARP_SHADER_OPT = '0x1FF'
 $env:LARP_CACHE_DIR = Join-Path $here 'cache'
 $env:LARP_DATA_DIR = Join-Path $here 'data'
 if ($opt['frame_rate'] -ne 'default') { $env:LARP_FRAME_RATE = $opt['frame_rate'] }
