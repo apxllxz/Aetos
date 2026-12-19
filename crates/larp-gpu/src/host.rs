@@ -11136,6 +11136,21 @@ impl Host {
             });
         }
         crate::vmcalls::set(crate::vmcalls::Phase::Refresh);
+        // Copy-queue uploads only depend on title events already taken above.
+        // Send them before translating/deferred work of every list: the copy
+        // queue then runs while this thread prepares and closes the graphics
+        // lists instead of making the graphics queue sit at `behind_copies`.
+        // The graphics queue still waits on `copy_fence` before being sent,
+        // so ordering is unchanged. Readback objects are included and stay
+        // ordered by `graphics_send`; with copy batching off, keep the old
+        // interleaving for the three separate send paths.
+        let early_uploads =
+            crate::perf_flags::opt_copy_batch() && crate::perf_flags::opt_early_copy_upload();
+        if early_uploads {
+            crate::submitzones::to(crate::submitzones::Place::SmallSend);
+            self.small_and_heap_send(this_submission);
+            self.signal_copies();
+        }
         let mut noted = PreludeNotes::default();
         // Where groups of `lists` end ([`Host::send_groups`]), and per run
         // the group its list is in.
@@ -11316,16 +11331,16 @@ impl Host {
         // Taken buffers' and buffer objects' bytes
         // (`crate::shadow::owned_sends`): up ahead of everything.
         crate::submitzones::to(crate::submitzones::Place::SmallSend);
-        if crate::perf_flags::opt_copy_batch() {
+        if crate::perf_flags::opt_copy_batch() && !early_uploads {
             self.small_and_heap_send(this_submission);
         } else {
-            if crate::shadow::owned_sends_waiting() {
+            if !crate::perf_flags::opt_copy_batch() && crate::shadow::owned_sends_waiting() {
                 self.small_send(this_submission);
             }
             // The fed heap's copies (`crate::heapfeed`), whichever threads
             // queued them: to the copy queue, and this submission's lists behind
             // them where they are sent ([`Host::behind_copies`]).
-            if crate::heapfeed::queued() {
+            if !crate::perf_flags::opt_copy_batch() && crate::heapfeed::queued() {
                 crate::heapfeed::send(self, this_submission);
             }
         }

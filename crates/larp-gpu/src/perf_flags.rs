@@ -30,6 +30,16 @@ pub(crate) fn opt_copy_batch() -> bool {
 }
 
 #[inline]
+pub(crate) fn opt_early_copy_upload() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    env_bool(
+        &ON,
+        "LARP_OPT_EARLY_COPY_UPLOAD",
+        "send copy-queue uploads before CPU list preparation",
+    )
+}
+
+#[inline]
 pub(crate) fn opt_view_mirror() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     env_bool(

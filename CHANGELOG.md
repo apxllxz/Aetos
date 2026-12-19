@@ -3,6 +3,34 @@
 Changes of this fork (`iceboerg00/larp-amd`) on top of [gamingwithhomie/larp](https://github.com/gamingwithhomie/larp).
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.9.9] – 2026-12-19
+
+Build experimental de desempenho. Os logs da 1.9.8 confirmaram que o jogo estava
+limitado pela GPU, com parte do intervalo entre submissões esperando pela fila de
+cópia. As mudanças abaixo são opcionais; ainda não há medição de FPS desta build.
+
+### Changed
+- Host GPU: quando o agrupamento de uploads está ativo, os uploads da fila de
+  cópia (inclusive readbacks) são enviados logo após a coleta dos eventos do
+  título, antes da preparação das listas de gráficos. A fila de cópia passa a
+  trabalhar durante esse intervalo de CPU; a fila de gráficos continua esperando
+  pelo mesmo fence, preservando a ordem. Desligável com
+  `LARP_OPT_EARLY_COPY_UPLOAD=0`.
+- Launcher: o perfil de teste deixa de forçar o trace pesado por padrão. O
+  `aetos-perf` normal continua ativo; `AETOS_GPU_PASSES=1` e
+  `AETOS_QUEUE_TRACE=1` continuam disponíveis para diagnóstico.
+- FSR: a máquina seleciona FSR 3.1 em vez de 4 quando a opção está em automático.
+  O valor explícito do usuário ainda tem prioridade.
+
+### Validation
+- `cargo test -p larp-gpu --lib`: 168 testes passaram (21 ignorados por
+  exigirem GPU ou cache offline); build release concluído.
+- Versão local e release preliminar; requer teste em jogo para confirmar ganho
+  de desempenho e ausência de regressão visual.
+
+### Tooling
+- Launcher e release atualizados para 1.9.9.
+
 ## [1.9.8] – 2026-12-19
 
 Correções de estabilidade a partir do log da sessão 1.9.7 (sem validação em GPU real

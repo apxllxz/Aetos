@@ -157,8 +157,11 @@ $xess = $opt['xess_fg'] -ne 'off' -and (Get-Xess)
 Get-ChildItem env:LARP_* | ForEach-Object { Remove-Item "env:$($_.Name)" }
 # Use the previously stable eight recording threads.
 $env:LARP_SUBRENDER_WORKERS = '8'
-# Queue timing diagnostics only; shader experiments stay off after the GPU hang.
-$env:AETOS_QUEUE_TRACE = '1'
+# Heavy per-pass and per-call timing is a diagnostic, not a default: on this
+# GPU it measured thousands of timestamp queries and CPU trace records a frame.
+# Keep the normal aetos-perf frame line, but leave both diagnostics off so a
+# validation run measures the delivery path (opt in by setting them to 1).
+$env:AETOS_GPU_PASSES = '0'
 $env:LARP_CACHE_DIR = Join-Path $here 'cache'
 $env:LARP_DATA_DIR = Join-Path $here 'data'
 if ($opt['frame_rate'] -ne 'default') { $env:LARP_FRAME_RATE = $opt['frame_rate'] }
