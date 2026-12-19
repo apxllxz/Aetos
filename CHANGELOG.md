@@ -3,6 +3,23 @@
 Changes of this fork (`iceboerg00/larp-amd`) on top of [gamingwithhomie/larp](https://github.com/gamingwithhomie/larp).
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.9.6] – 2026-12-19
+
+Portes selecionados da Vodka 0.8 para a camada Aetos, atrás das opções experimentais
+já existentes. **Ainda sem validação em GPU real.**
+
+### Changed
+- Shader: reescrita de ramificações AMD com condição `xor i1, true` para trocar os
+  destinos sem inverter a condição; hlsl/f16 substituições e passagens experimentais
+  adicionais permanecem sob `pr1029_*`.
+- GPU: quarentena de slots pequenos do pager até a escrita de armazenamento publicada
+  terminar, evitando reutilizar memória ainda em voo; cache normalizado de layouts de
+  textura em shards limitados; flush de barreiras pendentes antes dos clamps indiretos;
+  três passes de trilha/dispersão acima de 65.535 grupos entram no split indireto.
+
+### Tooling
+- Launcher e versão de release atualizados para 1.9.6.
+
 ## [2026.12.06-amd-4.3-test1] – 2026-12-06 (pre-release)
 
 Test build for AMD Radeon RX 6000 (RDNA 2), on top of 2026.12.05-amd-4.2. Shader recompile: yes.

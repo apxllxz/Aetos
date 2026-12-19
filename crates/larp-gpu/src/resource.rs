@@ -6,8 +6,11 @@
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
 
 use std::alloc::{Layout, alloc_zeroed, dealloc};
+use std::collections::hash_map::DefaultHasher;
 use std::ffi::c_void;
+use std::hash::{Hash, Hasher};
 use std::ptr::NonNull;
+use std::sync::{Arc, OnceLock, RwLock};
 
 use larp_formats::texture;
 
@@ -162,10 +165,7 @@ pub(crate) fn element(format: u32) -> Option<(u64, u64)> {
     })
 }
 
-/// A texture's layout in console memory, as the console's layout library
-/// gives it (`larp-hle`'s `xg` serves the same): the description's
-/// layout field is `0x100 | swizzle mode`, 1 linear, 0 the library's pick.
-pub(crate) fn texture_layout(desc: &ResourceDesc) -> Option<texture::Texture> {
+fn texture_desc(desc: &ResourceDesc) -> Option<texture::TextureDesc> {
     use texture::{Dimension, Swizzle, TextureDesc};
     const TEXTURE_1D: u32 = 2;
     const TEXTURE_2D: u32 = 3;
@@ -186,17 +186,94 @@ pub(crate) fn texture_layout(desc: &ResourceDesc) -> Option<texture::Texture> {
         l if l & !0xff == 0x100 => Swizzle(l & 0xff),
         _ => return None,
     };
-    texture::Texture::new(&TextureDesc {
+    Some(TextureDesc {
         dimension,
         width: u32::try_from(desc.width).ok()?,
         height: desc.height,
         depth_or_array: u32::from(desc.depth_or_array_size),
-        mips: u32::from(desc.mip_levels),
+        // Normalize 0 (the full chain) here so equivalent descriptions share
+        // one cache entry and the same normalized key.
+        mips: mip_count(desc),
         format: desc.format,
         samples: desc.sample_count.max(1),
         swizzle,
     })
-    .ok()
+}
+
+const LAYOUT_SHARDS: usize = 1024;
+const LAYOUTS_PER_SHARD: usize = 4;
+
+struct CachedLayout {
+    key: texture::TextureDesc,
+    // None is a cached construction failure; a repeated bad description is
+    // as cheap as a repeated good one.
+    value: Option<Arc<texture::Texture>>,
+}
+
+#[derive(Default)]
+struct LayoutShard {
+    entries: Vec<CachedLayout>,
+    next: usize,
+}
+
+/// Bounded, shared normalized texture layouts. The returned layouts are
+/// immutable values; each shard is locked only for its lookup/update, never
+/// while the layout is built.
+static LAYOUT_CACHE: OnceLock<Vec<RwLock<LayoutShard>>> = OnceLock::new();
+
+fn layout_hash(desc: &texture::TextureDesc) -> u64 {
+    let mut h = DefaultHasher::new();
+    std::mem::discriminant(&desc.dimension).hash(&mut h);
+    desc.width.hash(&mut h);
+    desc.height.hash(&mut h);
+    desc.depth_or_array.hash(&mut h);
+    desc.mips.hash(&mut h);
+    desc.format.hash(&mut h);
+    desc.samples.hash(&mut h);
+    desc.swizzle.0.hash(&mut h);
+    h.finish()
+}
+
+/// A texture's layout in console memory, as the console's layout library
+/// gives it (`larp-hle`'s `xg` serves the same): the description's
+/// layout field is `0x100 | swizzle mode`, 1 linear, 0 the library's pick.
+///
+/// The normalized construction is cached in a bounded table because
+/// footprints and placed-mip queries ask for the same descriptions many
+/// times while textures are created and streamed in.
+pub(crate) fn texture_layout(desc: &ResourceDesc) -> Option<Arc<texture::Texture>> {
+    let key = texture_desc(desc)?;
+    let shards = LAYOUT_CACHE.get_or_init(|| {
+        (0..LAYOUT_SHARDS)
+            .map(|_| RwLock::new(LayoutShard::default()))
+            .collect()
+    });
+    let shard = &shards[(layout_hash(&key) as usize) % shards.len()];
+    {
+        let cache = shard.read().unwrap_or_else(|e| e.into_inner());
+        if let Some(entry) = cache.entries.iter().find(|entry| entry.key == key) {
+            return entry.value.clone();
+        }
+    }
+    let built = texture::Texture::new(&key).ok().map(Arc::new);
+    let entry = CachedLayout {
+        key,
+        value: built.clone(),
+    };
+    let mut cache = shard.write().unwrap_or_else(|e| e.into_inner());
+    // Another thread may have published this key while the layout was being
+    // built. Prefer its shared value and leave the bounded table untouched.
+    if let Some(hit) = cache.entries.iter().find(|entry| entry.key == key) {
+        return hit.value.clone();
+    }
+    if cache.entries.len() < LAYOUTS_PER_SHARD {
+        cache.entries.push(entry);
+    } else {
+        let at = cache.next % LAYOUTS_PER_SHARD;
+        cache.entries[at] = entry;
+        cache.next = (at + 1) % LAYOUTS_PER_SHARD;
+    }
+    built
 }
 
 /// Bytes and alignment a resource takes: buffers their width (64 KiB
@@ -3670,3 +3747,59 @@ static RESOURCE_FUNCTIONS: Table<32> = {
     f[14] = heap_properties as *const (); // 0x70
     Table(f)
 };
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn desc(width: u64, mips: u16) -> ResourceDesc {
+        ResourceDesc {
+            dimension: 3,
+            alignment: 0,
+            width,
+            height: 512,
+            depth_or_array_size: 1,
+            mip_levels: mips,
+            format: 28,
+            sample_count: 1,
+            sample_quality: 0,
+            layout: 0,
+            flags: 0,
+        }
+    }
+
+    #[test]
+    fn normalized_texture_layouts_are_shared_and_mips_zero_matches_the_full_chain() {
+        let automatic = desc(613, 0);
+        let explicit = desc(613, mip_count(&automatic) as u16);
+        let a = texture_layout(&automatic).expect("valid automatic chain");
+        let b = texture_layout(&explicit).expect("valid explicit chain");
+        let again = texture_layout(&automatic).expect("cached valid chain");
+        assert!(
+            Arc::ptr_eq(&a, &b),
+            "0 and the normalized full chain share a key"
+        );
+        assert!(Arc::ptr_eq(&a, &again), "the same layout is reused");
+        assert_eq!(mip_count(&automatic), 10);
+
+        let direct = texture::Texture::new(&texture_desc(&automatic).unwrap()).unwrap();
+        assert_eq!(*a, direct);
+    }
+
+    #[test]
+    fn layout_cache_keeps_different_dimensions_apart_and_caches_failures() {
+        let first = texture_layout(&desc(613, 7)).unwrap();
+        let other = texture_layout(&desc(619, 7)).unwrap();
+        assert!(!Arc::ptr_eq(&first, &other));
+        assert_ne!(*first, *other);
+
+        let invalid = desc(613, 7);
+        let mut invalid = invalid;
+        invalid.height = 0;
+        assert!(texture_layout(&invalid).is_none());
+        assert!(
+            texture_layout(&invalid).is_none(),
+            "the negative result is cached too"
+        );
+    }
+}

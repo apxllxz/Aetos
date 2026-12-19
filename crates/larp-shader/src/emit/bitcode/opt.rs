@@ -48,6 +48,27 @@ use super::{
 };
 use crate::emit::shader::{ROOT_CBV_SPACE, SLOT_SHIFTS, SLOT_STRIDES, SLOT_TABLES};
 
+/// RDNA's `amdxc64` miscompiles some branches whose condition is a negated
+/// i1 (`xor i1 condition, true`).  Keep the same edges, but swap the branch
+/// destinations and consume one negation instead.  Plain applies to AMD
+/// shaders in general; the existing Skinning program keeps its own lowering.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum AmdBranches {
+    Off,
+    Plain,
+    Skinning,
+}
+
+impl AmdBranches {
+    pub(super) fn for_shader(amd: bool, hash: u64) -> Self {
+        match (amd, hash) {
+            (true, 0xdd24ff46af3ae6ee) => Self::Skinning,
+            (true, _) => Self::Plain,
+            (false, _) => Self::Off,
+        }
+    }
+}
+
 /// Dead-code elimination.
 pub const DEAD: u32 = 1;
 /// Constants folded, identities removed.
@@ -276,6 +297,84 @@ mod extra_wave_tests {
     }
 }
 
+#[cfg(test)]
+mod amd_branch_tests {
+    use super::*;
+
+    fn opaque_bool(m: &mut Module, block: usize) -> V {
+        let i1 = m.int(1);
+        let ty = m.func_ty(i1, vec![]);
+        let _ = m.ptr(ty);
+        let f = m.function("test.opaque_predicate", ty, Some(Attr::ReadOnly), false);
+        m.call(block, f, vec![])
+    }
+
+    #[test]
+    fn plain_branch_rewrite_consumes_one_or_two_negations_and_swaps_targets() {
+        let mut m = Module::default();
+        let entry = m.new_block();
+        let yes = m.new_block();
+        let no = m.new_block();
+        let c = opaque_bool(&mut m, entry);
+        let one = m.bool(true);
+        let negated = m.bin(entry, Bin::Xor, c, one);
+        m.terminate(entry, Term::CondBr(negated, yes, no));
+        assert!(m.branch_on_plain_conditions());
+        assert!(matches!(
+            m.blocks[entry].term,
+            Some(Term::CondBr(cond, t, f)) if cond == c && t == no && f == yes
+        ));
+        assert!(!m.branch_on_plain_conditions(), "already normalized");
+
+        let mut m = Module::default();
+        let entry = m.new_block();
+        let yes = m.new_block();
+        let no = m.new_block();
+        let c = opaque_bool(&mut m, entry);
+        let one = m.bool(true);
+        let once = m.bin(entry, Bin::Xor, c, one);
+        let twice = m.bin(entry, Bin::Xor, once, one);
+        m.terminate(entry, Term::CondBr(twice, yes, no));
+        assert!(m.branch_on_plain_conditions());
+        assert!(matches!(
+            m.blocks[entry].term,
+            Some(Term::CondBr(cond, t, f)) if cond == c && t == yes && f == no
+        ));
+    }
+
+    #[test]
+    fn plain_branch_rewrite_leaves_wide_xor_equal_targets_and_other_hosts_alone() {
+        let mut m = Module::default();
+        let entry = m.new_block();
+        let yes = m.new_block();
+        let no = m.new_block();
+        let wide = m.i32(7);
+        let one = m.i32(1);
+        let xor = m.bin(entry, Bin::Xor, wide, one);
+        m.terminate(entry, Term::CondBr(xor, yes, no));
+        assert!(!m.branch_on_plain_conditions());
+        assert!(matches!(
+            m.blocks[entry].term,
+            Some(Term::CondBr(cond, t, f)) if cond == xor && t == yes && f == no
+        ));
+
+        let mut m = Module::default();
+        let entry = m.new_block();
+        let c = opaque_bool(&mut m, entry);
+        let one = m.bool(true);
+        let negated = m.bin(entry, Bin::Xor, c, one);
+        m.terminate(entry, Term::CondBr(negated, entry, entry));
+        assert!(!m.branch_on_plain_conditions());
+
+        assert_eq!(AmdBranches::for_shader(true, 1), AmdBranches::Plain);
+        assert_eq!(AmdBranches::for_shader(false, 1), AmdBranches::Off);
+        assert_eq!(
+            AmdBranches::for_shader(true, 0xdd24ff46af3ae6ee),
+            AmdBranches::Skinning
+        );
+    }
+}
+
 /// What holds in the block being walked: values that are a known bit there,
 /// and comparisons (by their operands) with a known outcome.
 #[derive(Default)]
@@ -374,8 +473,57 @@ pub(super) fn effect(f: &Func) -> Effect {
 }
 
 impl Module {
+    /// Whether `v` is an i1 negation (`v xor true`) and, if so, the value it
+    /// negates.  Only an i1 constant 1 counts: the same XOR on a wider
+    /// integer is ordinary bit twiddling and must not become a branch swap.
+    pub(super) fn bool_not(&self, v: V) -> Option<V> {
+        let V::Inst(xi) = v else { return None };
+        let Op::Bin(Bin::Xor, x, y) = self.insts[xi as usize].op else {
+            return None;
+        };
+        if self.int_k(y) == Some((1, 1)) {
+            Some(x)
+        } else if self.int_k(x) == Some((1, 1)) {
+            Some(y)
+        } else {
+            None
+        }
+    }
+
+    /// Rewrites `br (xor c, true), t, f` as `br c, f, t` on AMD.  Branch
+    /// targets are the same set of edges, so block-local PHI incoming values
+    /// remain valid; only which predicate takes which edge changes.
+    pub(super) fn branch_on_plain_conditions(&mut self) -> bool {
+        let mut changed = false;
+        for b in 0..self.blocks.len() {
+            let Some(Term::CondBr(mut c, mut t, mut f)) = self.blocks[b].term else {
+                continue;
+            };
+            if t == f {
+                continue;
+            }
+            // Unreachable blocks can contain cyclic definitions.
+            for _ in 0..64 {
+                let Some(inner) = self.bool_not(c) else { break };
+                c = inner;
+                std::mem::swap(&mut t, &mut f);
+                changed = true;
+            }
+            self.blocks[b].term = Some(Term::CondBr(c, t, f));
+        }
+        changed
+    }
+
     /// Runs the clean-up passes named in `passes` ([`ALL`]: every one).
     pub(crate) fn optimise(&mut self, passes: u32) {
+        let branches = AmdBranches::for_shader(
+            crate::emit::host_is_amd_now(),
+            crate::emit::by_hash::current_hash(),
+        );
+        self.optimise_with_branches(passes, branches);
+    }
+
+    fn optimise_with_branches(&mut self, passes: u32, branches: AmdBranches) {
         if passes & (FOLD | REUSE | FACTS | LOADS | FIXED | DOM_LOADS | EXTRA) != 0 {
             // Values merged in one round can make two joins the same in
             // the next (a loop's registers that only go round), and a
@@ -388,6 +536,9 @@ impl Module {
                         changed |= self.fold_uniform_wave_reads();
                     }
                     changed |= self.prune();
+                    if branches == AmdBranches::Plain {
+                        changed |= self.branch_on_plain_conditions();
+                    }
                 }
                 if passes & FIXED != 0 {
                     changed |= self.hoist_loops(passes);
@@ -396,6 +547,11 @@ impl Module {
                     break;
                 }
             }
+        }
+        // Diamond fusion and the final merge can expose a fresh negation.
+        // Normalize before dead-code removal so the XOR can be dropped too.
+        if branches == AmdBranches::Plain && passes & FOLD != 0 {
+            self.branch_on_plain_conditions();
         }
         if passes & DEAD != 0 {
             self.drop_dead();
