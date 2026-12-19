@@ -1726,6 +1726,155 @@ impl Queue {
 static QUEUE: Mutex<Queue> = Mutex::new(Queue::new());
 static AVAILABLE: Condvar = Condvar::new();
 
+// Marks the worker threads that may take jobs from `queued` (the rest, not
+// the first lane or a draw's request). Only they enter the optional heavy
+// admission gate; title threads and urgent workers must never wait behind a
+// background job.
+thread_local! {
+    static REST_WORKER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+struct RestWorker(bool);
+
+impl RestWorker {
+    fn enter(rest: bool) -> Self {
+        REST_WORKER.with(|worker| {
+            let old = worker.replace(rest);
+            Self(old)
+        })
+    }
+}
+
+impl Drop for RestWorker {
+    fn drop(&mut self) {
+        REST_WORKER.with(|worker| worker.set(self.0));
+    }
+}
+
+/// Heuristic size above which a worker's compilation counts as heavy unless
+/// `LARP_PIPELINE_HEAVY_BYTES` overrides it. It is a count of emitted DXIL
+/// bytes, not a SPIR-V word count and not a claim about every driver.
+const HEAVY_BYTES_DEFAULT: usize = 262_144;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct HeavyConfig {
+    cap: usize,
+    bytes: usize,
+}
+
+fn parse_heavy_config(cap: Option<&str>, bytes: Option<&str>) -> Option<HeavyConfig> {
+    let cap = cap?.trim();
+    if cap.is_empty() || matches!(cap.to_ascii_lowercase().as_str(), "0" | "off" | "false") {
+        return None;
+    }
+    let Ok(cap) = cap.parse::<usize>() else {
+        tracing::warn!(
+            value = cap,
+            "pipeline heavy admission: cap is not a number; disabled"
+        );
+        return None;
+    };
+    if cap == 0 {
+        return None;
+    }
+    let cap = cap.clamp(1, 32);
+    let bytes = match bytes.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(raw) => raw.parse::<usize>().unwrap_or_else(|_| {
+            tracing::warn!(
+                value = raw,
+                default = HEAVY_BYTES_DEFAULT,
+                "pipeline heavy admission: LARP_PIPELINE_HEAVY_BYTES is not a number; using the default"
+            );
+            HEAVY_BYTES_DEFAULT
+        }),
+        None => HEAVY_BYTES_DEFAULT,
+    };
+    Some(HeavyConfig { cap, bytes })
+}
+
+struct HeavyAdmission {
+    config: HeavyConfig,
+    active: Mutex<usize>,
+    room: Condvar,
+}
+
+impl HeavyAdmission {
+    fn acquire(&'static self, weight: usize) -> Option<HeavyPermit> {
+        if weight < self.config.bytes {
+            return None;
+        }
+        let mut active = self.active.lock().unwrap_or_else(|e| e.into_inner());
+        let mut waited = false;
+        while *active >= self.config.cap {
+            if !waited {
+                waited = true;
+                tracing::debug!(
+                    weight,
+                    cap = self.config.cap,
+                    "pipeline heavy admission: waiting for room"
+                );
+            }
+            active = self.room.wait(active).unwrap_or_else(|e| e.into_inner());
+        }
+        *active += 1;
+        Some(HeavyPermit { admission: self })
+    }
+}
+
+/// `LARP_PIPELINE_HEAVY_CAP=<1..32>` limits how many of the rest's large
+/// compiles run at once. Off unless set. Heavy means at least
+/// `LARP_PIPELINE_HEAVY_BYTES` emitted DXIL bytes (default [`HEAVY_BYTES_DEFAULT`]).
+static HEAVY_ADMISSION: OnceLock<Option<HeavyAdmission>> = OnceLock::new();
+
+fn heavy_admission() -> Option<&'static HeavyAdmission> {
+    HEAVY_ADMISSION
+        .get_or_init(|| {
+            let cap = std::env::var("LARP_PIPELINE_HEAVY_CAP").ok();
+            let bytes = std::env::var("LARP_PIPELINE_HEAVY_BYTES").ok();
+            let config = parse_heavy_config(cap.as_deref(), bytes.as_deref())?;
+            tracing::info!(
+                cap = config.cap,
+                bytes = config.bytes,
+                "pipeline heavy admission enabled for background compiles (LARP_PIPELINE_HEAVY_CAP)"
+            );
+            Some(HeavyAdmission {
+                config,
+                active: Mutex::new(0),
+                room: Condvar::new(),
+            })
+        })
+        .as_ref()
+}
+
+/// Held while the host loads or creates a large pipeline on a rest worker.
+/// Releases and wakes one waiter before [`Pending::make`] wakes title threads.
+pub(super) struct HeavyPermit {
+    admission: &'static HeavyAdmission,
+}
+
+impl Drop for HeavyPermit {
+    fn drop(&mut self) {
+        let mut active = self
+            .admission
+            .active
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        *active = active.saturating_sub(1);
+        drop(active);
+        self.admission.room.notify_one();
+    }
+}
+
+/// Admits a background compilation of `weight` emitted DXIL bytes. Returns
+/// immediately for small jobs, off-gate calls, title threads and urgent jobs.
+pub(super) fn admit_heavy(weight: usize) -> Option<HeavyPermit> {
+    let admission = heavy_admission()?;
+    if !REST_WORKER.with(std::cell::Cell::get) {
+        return None;
+    }
+    admission.acquire(weight)
+}
+
 /// Queues `p`, or puts it ahead of the queued for a draw that asks. Queue
 /// changes and worker claims happen under the same lock.
 fn start(p: &Arc<Pending>, priority: u8) {
@@ -1897,6 +2046,7 @@ fn workers() -> bool {
                         }
                         let began = Instant::now();
                         BUSY.fetch_add(1, Ordering::Relaxed);
+                        let _rest_worker = RestWorker::enter(of_rest);
                         p.make();
                         BUSY.fetch_sub(1, Ordering::Relaxed);
                         p.maker.store(0, Ordering::Relaxed);
@@ -1955,6 +2105,84 @@ fn say_drained() {
                 super::TRANSLATION_NS[1].load(Ordering::Relaxed) / 1_000_000_000,
             "host pipelines: all made"
         );
+    }
+}
+
+#[cfg(test)]
+mod heavy_tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, Barrier};
+    use std::time::Duration;
+
+    use super::{HEAVY_BYTES_DEFAULT, HeavyAdmission, HeavyConfig, parse_heavy_config};
+
+    #[test]
+    fn heavy_admission_is_opt_in_and_configurable() {
+        assert_eq!(parse_heavy_config(None, None), None);
+        assert_eq!(parse_heavy_config(Some("0"), Some("1")), None);
+        assert_eq!(parse_heavy_config(Some("off"), Some("1")), None);
+        assert_eq!(parse_heavy_config(Some("two"), Some("1")), None);
+        assert_eq!(
+            parse_heavy_config(Some("2"), Some("8192")),
+            Some(HeavyConfig {
+                cap: 2,
+                bytes: 8192
+            })
+        );
+        assert_eq!(
+            parse_heavy_config(Some(" 64 "), None),
+            Some(HeavyConfig {
+                cap: 32,
+                bytes: HEAVY_BYTES_DEFAULT
+            })
+        );
+        assert_eq!(
+            parse_heavy_config(Some("1"), Some("not-a-number")),
+            Some(HeavyConfig {
+                cap: 1,
+                bytes: HEAVY_BYTES_DEFAULT
+            })
+        );
+        assert_eq!(
+            parse_heavy_config(Some("1"), Some("0")),
+            Some(HeavyConfig { cap: 1, bytes: 0 })
+        );
+    }
+
+    #[test]
+    fn heavy_admission_bounds_concurrent_compiles() {
+        let gate: &'static HeavyAdmission = Box::leak(Box::new(HeavyAdmission {
+            config: HeavyConfig {
+                cap: 2,
+                bytes: 1024,
+            },
+            active: super::Mutex::new(0),
+            room: super::Condvar::new(),
+        }));
+        let current = Arc::new(AtomicUsize::new(0));
+        let peak = Arc::new(AtomicUsize::new(0));
+        let start = Barrier::new(8);
+        std::thread::scope(|scope| {
+            for _ in 0..8 {
+                let current = Arc::clone(&current);
+                let peak = Arc::clone(&peak);
+                let start = &start;
+                scope.spawn(move || {
+                    start.wait();
+                    let Some(_permit) = gate.acquire(1024) else {
+                        panic!("a large job was not admitted");
+                    };
+                    let now = current.fetch_add(1, Ordering::AcqRel) + 1;
+                    peak.fetch_max(now, Ordering::AcqRel);
+                    std::thread::sleep(Duration::from_millis(25));
+                    current.fetch_sub(1, Ordering::AcqRel);
+                });
+            }
+        });
+        assert_eq!(peak.load(Ordering::Acquire), 2);
+        assert_eq!(current.load(Ordering::Acquire), 0);
+        assert_eq!(*gate.active.lock().unwrap(), 0);
+        assert!(gate.acquire(1023).is_none());
     }
 }
 

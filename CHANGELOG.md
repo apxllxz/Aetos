@@ -3,6 +3,32 @@
 Changes of this fork (`iceboerg00/larp-amd`) on top of [gamingwithhomie/larp](https://github.com/gamingwithhomie/larp).
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.9.7] – 2026-12-19
+
+Portes experimentais de estabilidade e pacing do PengVIN para Windows, atrás de
+opções desligadas por padrão. **Ainda sem validação em GPU real.**
+
+### Added
+- Pacing: `frame_latency_wait` (`LARP_FRAME_LATENCY_WAIT`) experimental usa
+  `IDXGISwapChain2::GetFrameLatencyWaitableObject` para limitar a 1–3 quadros a
+  fila na GPU, chamando o waitable apenas no evento de flip. O tempo gasto no
+  waitable é descontado do orçamento do wait existente, sem somar um tick extra.
+  É recusado quando há frame generation (XeSS, FSR proxy ou DLSS-G).
+- Pacing: `frame_spin_us` (`LARP_FRAME_SPIN_US`, 0–2000 µs) aplica um tail de spin
+  curto e opcional apenas ao wait bloqueante de flip. O bulk do wait usa timer
+  Win32 de alta resolução, com fallback para o sleep antigo; `0` mantém o sleep
+  original e não altera os waits de origin nem os polls.
+- Compilação: `pipeline_heavy_cap` e `pipeline_heavy_bytes`
+  (`LARP_PIPELINE_HEAVY_CAP`, `LARP_PIPELINE_HEAVY_BYTES`) limitam a
+  concorrência dos pipelines pesados feitos por workers de background. “Pesado”
+  é uma heurística pelo total de bytes de DXIL emitido (padrão 262.144), não uma
+  previsão do tempo do driver; a admissão é desligada por padrão e não bloqueia
+  threads do título nem pedidos urgentes.
+
+### Tooling
+- Launcher e versão de release atualizados para 1.9.7, com validação das novas
+  opções em `options.ini` e documentação das variáveis de ambiente.
+
 ## [1.9.6] – 2026-12-19
 
 Portes selecionados da Vodka 0.8 para a camada Aetos, atrás das opções experimentais

@@ -15006,14 +15006,100 @@ fn buffers() -> u32 {
 static TEARING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static OVERSIZED_SWAPCHAIN: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
+/// The frame-latency the swap chain was made with (`0`: not a waitable one).
+/// Set before the description is made and read again at every resize, whose
+/// flags must be the same.
+static FRAME_LATENCY_MAX: AtomicU32 = AtomicU32::new(0);
+/// The swap chain's frame-latency waitable object, or 0. The lock keeps the
+/// title's flip wait from using the raw handle after the presenter closed it.
+static FRAME_LATENCY_HANDLE: std::sync::Mutex<usize> = std::sync::Mutex::new(0);
+
+/// What a wait on the swap chain's frame-latency object found.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LatencyWait {
+    /// The GPU has finished with a presented frame (or the wait was not armed).
+    Ready,
+    /// The title's own time-out ran out first.
+    TimedOut,
+}
+
+/// `LARP_FRAME_LATENCY_WAIT=1|2|3`: make the swap chain waitable and keep at
+/// most this many frames on the GPU (1 when set to `true`/`on`). Off by
+/// default. The waitable object is only ours: Intel XeSS and AMD's FSR
+/// proxy own their presentation, so the option is refused there.
+fn frame_latency_requested() -> u32 {
+    let Some(raw) = std::env::var("LARP_FRAME_LATENCY_WAIT").ok() else {
+        return 0;
+    };
+    let raw = raw.trim();
+    if raw.is_empty() || raw == "0" {
+        return 0;
+    }
+    let asked = match raw.to_ascii_lowercase().as_str() {
+        "true" | "on" | "yes" => Some(1),
+        _ => raw.parse::<u32>().ok().filter(|n| (1..=3).contains(n)),
+    };
+    let Some(asked) = asked else {
+        tracing::warn!(
+            value = raw,
+            "swap chain: LARP_FRAME_LATENCY_WAIT must be 1 to 3 (or on); ignored"
+        );
+        return 0;
+    };
+    if crate::xefg::on() || crate::fsrfg::proxy_asked() || crate::dlssfg::generated_each() != 0 {
+        tracing::warn!(
+            "swap chain: LARP_FRAME_LATENCY_WAIT conflicts with frame generation; ignored"
+        );
+        return 0;
+    }
+    tracing::info!(
+        max_frames_on_card = asked,
+        "swap chain: frame-latency waitable enabled (LARP_FRAME_LATENCY_WAIT)"
+    );
+    asked
+}
+
+/// Waits for the GPU to finish one presented frame before the title renders
+/// the next. Called only for the display-flip event. With no object armed it
+/// returns at once. A failed wait disarms the object and leaves the old
+/// pacing in place rather than turning a presentation hint into a hang.
+pub(crate) fn wait_frame_latency(timeout_ms: u32) -> LatencyWait {
+    let mut handle = FRAME_LATENCY_HANDLE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let raw = *handle;
+    if raw == 0 {
+        return LatencyWait::Ready;
+    }
+    // SAFETY: `raw` is the live handle kept by the presenter (and cleared
+    // before it is closed); WaitForSingleObject only borrows it.
+    let wait = unsafe { WaitForSingleObject(HANDLE(raw as *mut std::ffi::c_void), timeout_ms) };
+    if wait == windows::Win32::Foundation::WAIT_OBJECT_0 {
+        LatencyWait::Ready
+    } else if wait == windows::Win32::Foundation::WAIT_TIMEOUT {
+        LatencyWait::TimedOut
+    } else {
+        *handle = 0;
+        tracing::warn!(
+            error = ?wait,
+            "swap chain: frame-latency wait failed; continuing with the normal frame pacing"
+        );
+        LatencyWait::Ready
+    }
+}
 
 /// The swap chain's flags, at its making and at every resize (which must
 /// name them again).
 fn swap_chain_flags() -> DXGI_SWAP_CHAIN_FLAG {
-    if TEARING.load(Ordering::Relaxed) {
+    let flags = if TEARING.load(Ordering::Relaxed) {
         DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING
     } else {
         DXGI_SWAP_CHAIN_FLAG(0)
+    };
+    if FRAME_LATENCY_MAX.load(Ordering::Relaxed) != 0 {
+        flags | DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT
+    } else {
+        flags
     }
 }
 
@@ -15038,6 +15124,77 @@ struct Presenter {
     ahead: Vec<(HostList, u64)>,
     hwnd: HWND,
     meter: Meter,
+    /// The waitable object created for this swap chain; its raw value is in
+    /// [`FRAME_LATENCY_HANDLE`] while it is alive.
+    _frame_latency: Option<FrameLatencyHandle>,
+}
+
+struct FrameLatencyHandle(usize);
+
+impl FrameLatencyHandle {
+    fn new(handle: HANDLE) -> Option<Self> {
+        let raw = handle.0 as usize;
+        if raw == 0 {
+            return None;
+        }
+        *FRAME_LATENCY_HANDLE
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = raw;
+        Some(Self(raw))
+    }
+}
+
+impl Drop for FrameLatencyHandle {
+    fn drop(&mut self) {
+        let mut handle = FRAME_LATENCY_HANDLE
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if *handle == self.0 {
+            *handle = 0;
+        }
+        drop(handle);
+        // SAFETY: this is our waitable handle, removed from view above; it
+        // is closed once, here.
+        unsafe {
+            let _ =
+                windows::Win32::Foundation::CloseHandle(HANDLE(self.0 as *mut std::ffi::c_void));
+        }
+    }
+}
+
+/// Makes `swap_chain` a waitable frame-latency swap chain and arms its object
+/// for [`wait_frame_latency`]. Failure leaves the old pacing in place: the
+/// helper is called before any frame is presented or waited on, so a missing
+/// object merely means no additional wait.
+fn arm_frame_latency(swap_chain: &IDXGISwapChain3, max: u32) -> Option<FrameLatencyHandle> {
+    if max == 0 {
+        return None;
+    }
+    let chain = swap_chain.cast::<IDXGISwapChain2>().ok()?;
+    // SAFETY: `chain` is a live swap-chain interface and `max` is already
+    // limited to the range documented by DXGI.
+    if let Err(e) = unsafe { chain.SetMaximumFrameLatency(max) } {
+        tracing::warn!(
+            error = %e,
+            max,
+            "swap chain: SetMaximumFrameLatency failed; continuing with the normal frame pacing"
+        );
+        return None;
+    }
+    // SAFETY: `chain` is live and was made with the WAITABLE_OBJECT flag.
+    let object = unsafe { chain.GetFrameLatencyWaitableObject() };
+    let Some(armed) = FrameLatencyHandle::new(object) else {
+        tracing::warn!(
+            max,
+            "swap chain: no frame-latency waitable object; continuing with the normal frame pacing"
+        );
+        return None;
+    };
+    tracing::info!(
+        max,
+        "swap chain: frame-latency waitable object armed (LARP_FRAME_LATENCY_WAIT)"
+    );
+    Some(armed)
 }
 
 /// The profiler's plots (`larp_tracy`), at each present: the frame's
@@ -16143,6 +16300,8 @@ impl Host {
                 !no_tearing && !oversized && asked.is_ok() && tearing.as_bool(),
                 Ordering::Relaxed,
             );
+            let frame_latency_max = frame_latency_requested();
+            FRAME_LATENCY_MAX.store(frame_latency_max, Ordering::Relaxed);
             let desc = DXGI_SWAP_CHAIN_DESC1 {
                 Width: width,
                 Height: height,
@@ -16194,6 +16353,7 @@ impl Host {
                     }
                 }
             };
+            let frame_latency = arm_frame_latency(&swap_chain, frame_latency_max);
             crate::hdr::apply_swap_chain(&swap_chain, format);
             // DXGI's own Alt+Enter puts the swap chain into its full-screen
             // state, where a flip-model swap chain presents nothing until
@@ -16255,6 +16415,7 @@ impl Host {
                 ahead: Vec::new(),
                 hwnd,
                 meter: Meter::new(),
+                _frame_latency: frame_latency,
             })
         }
     }

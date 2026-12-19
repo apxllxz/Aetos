@@ -19,7 +19,7 @@ if (-not (Test-Path $title)) { throw "no game at ${title}: run configure.cmd aga
 
 # options.ini: `key = value` lines, `;` starts a comment. A key left out keeps the value below.
 $ini = Join-Path $here 'options.ini'
-$opt = @{ frame_rate = 'default'; stream_budget = 'default'; wave_lanes = 'default'; darner_mouse = 'default'; fsr_fg_version = 'default'; gpu_debug = 'on'; mesh_counts = 'default'; heap_first_lane = 'default'; audio_gain = 'default'; audio_reverb = 'on'; byte_views = 'default'; shader_replace = 'on' ; pipeline_wait = 'full'; cpu_cores = 'fast'; compile_threads = 'max'; leave_out = 'none'; fg_hudless = 'on'; heap_nonuniform = 'default'; no_live_quads = 'default'; amd_leave_out = 'default'; defer_discards = 'off'; pipeline_hold = 'all'; fg_proxy = 'off'; antilag2 = 'menu'; xess_fg = 'off'; game_taa = 'auto'; prompts = 'auto'; bindings_only = 'off' }
+$opt = @{ frame_rate = 'default'; stream_budget = 'default'; wave_lanes = 'default'; darner_mouse = 'default'; fsr_fg_version = 'default'; gpu_debug = 'on'; mesh_counts = 'default'; heap_first_lane = 'default'; audio_gain = 'default'; audio_reverb = 'on'; byte_views = 'default'; shader_replace = 'on' ; pipeline_wait = 'full'; cpu_cores = 'fast'; compile_threads = 'max'; leave_out = 'none'; fg_hudless = 'on'; heap_nonuniform = 'default'; no_live_quads = 'default'; amd_leave_out = 'default'; defer_discards = 'off'; pipeline_hold = 'all'; fg_proxy = 'off'; antilag2 = 'menu'; xess_fg = 'off'; game_taa = 'auto'; prompts = 'auto'; bindings_only = 'off'; frame_latency_wait = 'off'; frame_spin_us = '0'; pipeline_heavy_cap = 'off'; pipeline_heavy_bytes = 'default' }
 if (Test-Path $ini) {
     foreach ($line in Get-Content $ini) {
         $t = ($line -replace '[;#].*$', '').Trim()
@@ -82,6 +82,18 @@ if ($opt['prompts'] -notin 'auto', 'keys', 'playstation', 'xbox') {
 }
 if ($opt['bindings_only'] -notin 'off', 'on') {
     throw "${ini}: bindings_only is off or on, not $($opt['bindings_only'])"
+}
+if ($opt['frame_latency_wait'] -notmatch '^(off|on|[1-3])$') {
+    throw "${ini}: frame_latency_wait is off, on or a number from 1 to 3, not $($opt['frame_latency_wait'])"
+}
+if ($opt['frame_spin_us'] -notmatch '^(0|[1-9][0-9]{0,2}|1[0-9]{3}|2000)$') {
+    throw "${ini}: frame_spin_us is a number from 0 to 2000, not $($opt['frame_spin_us'])"
+}
+if ($opt['pipeline_heavy_cap'] -notmatch '^(off|[1-9]|[12][0-9]|3[0-2])$') {
+    throw "${ini}: pipeline_heavy_cap is off or a number from 1 to 32, not $($opt['pipeline_heavy_cap'])"
+}
+if ($opt['pipeline_heavy_bytes'] -notmatch '^(default|[1-9][0-9]{0,8})$') {
+    throw "${ini}: pipeline_heavy_bytes is default or a number of emitted DXIL bytes (as 262144), not $($opt['pipeline_heavy_bytes'])"
 }
 if ($opt['game_taa'] -notin 'auto', 'keep') {
     throw "${ini}: game_taa is auto or keep, not $($opt['game_taa'])"
@@ -189,6 +201,10 @@ if ($opt['heap_first_lane'] -eq 'off') { $env:LARP_HEAP_FIRST_LANE = '0' }
 if ($opt['audio_gain'] -ne 'default') { $env:LARP_DSP_GAIN = $opt['audio_gain'] }
 if ($opt['audio_reverb'] -eq 'off') { $env:LARP_DSP_CONVOLVE = '0' }
 if ($opt['byte_views'] -eq 'off') { $env:LARP_BYTE_VIEWS = '0' }
+if ($opt['frame_latency_wait'] -ne 'off') { $env:LARP_FRAME_LATENCY_WAIT = $opt['frame_latency_wait'] }
+if ($opt['frame_spin_us'] -ne '0') { $env:LARP_FRAME_SPIN_US = $opt['frame_spin_us'] }
+if ($opt['pipeline_heavy_cap'] -ne 'off') { $env:LARP_PIPELINE_HEAVY_CAP = $opt['pipeline_heavy_cap'] }
+if ($opt['pipeline_heavy_bytes'] -ne 'default') { $env:LARP_PIPELINE_HEAVY_BYTES = $opt['pipeline_heavy_bytes'] }
 # No replacement shaders: an empty folder of them (LARP_SHADER_REPLACE names a folder; '0' was read as one and larp quit).
 if ($opt['shader_replace'] -eq 'off') { $none = Join-Path $bin 'shader-replace-none'; New-Item -ItemType Directory -Force $none | Out-Null; $env:LARP_SHADER_REPLACE = $none }
 elseif ($opt['shader_replace'] -eq 'pr1029') { $env:LARP_SHADER_REPLACE = Join-Path $bin 'shader-replace-pr1029' }

@@ -10,8 +10,8 @@
 //! the clock to presentation if a title paces by them.
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
 
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use crate::object::{HRESULT, S_FALSE, S_OK, This};
@@ -20,6 +20,9 @@ use crate::object::{HRESULT, S_FALSE, S_OK, This};
 const TIMEOUT: HRESULT = S_FALSE;
 /// The frame-origin event: the one that starts frames and makes tokens.
 const ORIGIN: u32 = 0;
+/// The display flip event: the one that paces the present and can wait for
+/// the swap chain's frame-latency object.
+const DISPLAY_FLIP: u32 = 2;
 /// Make the frame's token even if the wait times out (the title starts the
 /// frame early).
 const TOKEN_ON_TIMEOUT: u32 = 2;
@@ -48,6 +51,137 @@ fn even_pacing() -> bool {
         }
         on
     })
+}
+
+/// `LARP_FRAME_SPIN_US=<0..=2000>`: spin for this tail of a frame wait instead
+/// of sleeping through it (0 turns it off). This borrows PengVIN's
+/// `SPIN_TAIL_NS` idea. It trades CPU and power for a tighter wakeup, so it
+/// is opt-in and applies only to the flip wait.
+fn spin_tail() -> Duration {
+    static TAIL: OnceLock<Duration> = OnceLock::new();
+    *TAIL.get_or_init(|| {
+        let raw = std::env::var("LARP_FRAME_SPIN_US").ok();
+        match parse_spin_us(raw.as_deref()) {
+            Some(us) => {
+                tracing::info!(
+                    spin_us = us,
+                    "frame pacing: spinning before a flip wait's deadline (LARP_FRAME_SPIN_US)"
+                );
+                Duration::from_micros(u64::from(us))
+            }
+            None => Duration::ZERO,
+        }
+    })
+}
+
+fn parse_spin_us(raw: Option<&str>) -> Option<u32> {
+    let value = raw?.trim().parse::<u32>().ok()?;
+    if value <= 2000 {
+        Some(value)
+    } else {
+        tracing::warn!(
+            value,
+            "frame pacing: LARP_FRAME_SPIN_US must be 0 to 2000; disabled"
+        );
+        None
+    }
+}
+
+/// One high-resolution timer per frame-waiting thread. `std::thread::sleep`
+/// can wake at the system timer tick, which would make a small spin tail
+/// ineffective; the Win32 timer has the sub-millisecond resolution PengVIN
+/// uses for its own frame pacing. A thread that never waits never creates one.
+struct FrameWaitTimer(windows::Win32::Foundation::HANDLE);
+
+impl Drop for FrameWaitTimer {
+    fn drop(&mut self) {
+        // SAFETY: this is the handle returned by CreateWaitableTimerExW and
+        // it is owned only by this wrapper.
+        unsafe {
+            let _ = windows::Win32::Foundation::CloseHandle(self.0);
+        }
+    }
+}
+
+thread_local! {
+    static FRAME_WAIT_TIMER: std::cell::OnceCell<Option<FrameWaitTimer>> =
+        const { std::cell::OnceCell::new() };
+}
+
+/// Arms the thread's high-resolution timer for `bulk`. Returns `false` when
+/// the timer is unavailable so the caller can keep the old coarse sleep.
+fn sleep_high_resolution(bulk: Duration) -> bool {
+    use windows::Win32::System::Threading::{
+        CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, CreateWaitableTimerExW, SetWaitableTimer,
+        TIMER_ALL_ACCESS, WaitForSingleObject,
+    };
+
+    FRAME_WAIT_TIMER.with(|slot| {
+        let timer = slot.get_or_init(|| {
+            // SAFETY: no name or completion routine; the returned handle is
+            // owned by FrameWaitTimer (or is null when creation fails).
+            // Win10 2004+/Win11 provides the high-resolution flag.
+            unsafe {
+                CreateWaitableTimerExW(
+                    None,
+                    None,
+                    CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+                    TIMER_ALL_ACCESS.0,
+                )
+            }
+            .ok()
+            .map(FrameWaitTimer)
+        });
+        let Some(timer) = timer else {
+            return false;
+        };
+        // SetWaitableTimer uses relative time in 100 ns units; negative means
+        // relative. Clamp instead of overflowing on an absurd call timeout.
+        let due = i64::try_from(bulk.as_nanos().saturating_add(99) / 100)
+            .unwrap_or(i64::MAX)
+            .max(1)
+            .saturating_neg();
+        // SAFETY: timer stays alive for the wait; no APC routine is passed.
+        if unsafe { SetWaitableTimer(timer.0, &due, 0, None, None, false) }.is_err() {
+            return false;
+        }
+        // SAFETY: the current thread's timer was armed above. The caller's
+        // remaining spin bounds a premature wakeup; a late one returns late.
+        unsafe {
+            let _ = WaitForSingleObject(timer.0, u32::MAX);
+        }
+        true
+    })
+}
+
+/// Sleeps for the bulk of `wait` with the high-resolution timer, then spins
+/// out its tail. Falling back to the old coarse sleep keeps this safe on
+/// systems where the high-resolution timer cannot be created or armed.
+fn sleep_for(wait: Duration) {
+    let tail = spin_tail().min(wait);
+    if tail.is_zero() {
+        std::thread::sleep(wait);
+        return;
+    }
+    let begin = Instant::now();
+    if let Some(bulk) = wait.checked_sub(tail)
+        && !bulk.is_zero()
+    {
+        // A successful timer wait is followed by the remaining spin loop:
+        // even a premature wakeup cannot return before `wait`; a late one
+        // spins not at all.
+        if !sleep_high_resolution(bulk) {
+            std::thread::sleep(bulk);
+        }
+    }
+    while begin.elapsed() < wait {
+        std::hint::spin_loop();
+    }
+}
+
+fn consume_elapsed(wait: &mut Duration, limit: &mut Duration, elapsed: Duration) {
+    *wait = wait.saturating_sub(elapsed);
+    *limit = limit.saturating_sub(elapsed);
 }
 
 fn clock() -> std::sync::MutexGuard<'static, Option<Clock>> {
@@ -147,15 +281,43 @@ pub(crate) extern "system" fn wait(
 ) -> HRESULT {
     larp_tracy::title_thread_name("title: waits for frame events");
     let _zones = crate::submitzones::enter(crate::submitzones::Place::FrameWait);
+    let wait_began = Instant::now();
     let origin = kind == ORIGIN;
     let (mut tick, mut wait) = next_tick(kind);
-    let limit = Duration::from_millis(u64::from(timeout_ms));
+    let mut limit = Duration::from_millis(u64::from(timeout_ms));
+    let original_limit = limit;
+    let planned_wait = wait.min(limit);
     // A poll: its time is up before the clock's next tick can come.
     let _timed = crate::framewaits::call(if limit < clock_interval() {
         crate::framewaits::Call::EventPoll
     } else {
         crate::framewaits::Call::EventWait
     });
+    // The flip event waits for the title's paced present. With the swap
+    // chain's waitable object armed, wait for one presented frame after the
+    // GPU has finished with it. This is the Windows presentation-throttle
+    // counterpart of PengVIN's flip wait: do not queue more work behind a
+    // busy GPU. The title's timeout still bounds the wait, and an unavailable
+    // object leaves the old pacing untouched.
+    if kind == DISPLAY_FLIP && original_limit >= clock_interval() {
+        let remaining = if timeout_ms == u32::MAX {
+            u32::MAX
+        } else {
+            timeout_ms.saturating_sub(
+                u32::try_from(wait_began.elapsed().as_millis().min(u128::from(u32::MAX)))
+                    .unwrap_or(u32::MAX),
+            )
+        };
+        if crate::host::wait_frame_latency(remaining) == crate::host::LatencyWait::TimedOut {
+            tracing::trace!(kind, timeout_ms, "frame wait: frame-latency wait timed out");
+            return TIMEOUT;
+        }
+    }
+    // The optional latency wait is part of the title's wait budget, not an
+    // extra sleep in front of it. The original wait could be a full 60 Hz
+    // tick; keeping it unchanged here would wait once for the GPU and then
+    // sleep another tick before the title could render.
+    consume_elapsed(&mut wait, &mut limit, wait_began.elapsed());
     // A blocking wait for an event that has happened since the last wait
     // for it ended (a frame took longer than a tick) ends at once, on the
     // tick that passed: sleeping on to the next one cost 17 ms of every
@@ -176,12 +338,19 @@ pub(crate) extern "system" fn wait(
         tick -= 1;
         wait = Duration::ZERO;
     }
-    crate::framewaits::slept(wait.min(limit).as_micros() as u64);
+    crate::framewaits::slept(planned_wait.as_micros() as u64);
     let hr = if wait > limit {
         std::thread::sleep(limit);
         TIMEOUT
     } else {
-        std::thread::sleep(wait);
+        // Only a blocking flip wait opts into the high-resolution timer and
+        // spin tail. Origin waits and polls keep the original coarse sleep
+        // even when the spin option is set.
+        if kind == DISPLAY_FLIP && original_limit >= clock_interval() {
+            sleep_for(wait);
+        } else {
+            std::thread::sleep(wait);
+        }
         last(kind).fetch_max(tick, Ordering::Relaxed);
         if even {
             // The begin kept on the even schedule when on time (the sleep's few hundred
@@ -246,4 +415,33 @@ pub(crate) extern "system" fn statistics(
         unsafe { count.write(0) };
     }
     S_OK
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::{consume_elapsed, parse_spin_us};
+
+    #[test]
+    fn spin_tail_is_opt_in_and_bounded() {
+        assert_eq!(parse_spin_us(None), None);
+        assert_eq!(parse_spin_us(Some("0")), Some(0));
+        assert_eq!(parse_spin_us(Some(" 250 ")), Some(250));
+        assert_eq!(parse_spin_us(Some("2000")), Some(2000));
+        assert_eq!(parse_spin_us(Some("2001")), None);
+        assert_eq!(parse_spin_us(Some("fast")), None);
+    }
+
+    #[test]
+    fn a_latency_wait_consumes_the_original_sleep_budget() {
+        let mut tick_wait = Duration::from_micros(16_666);
+        let mut timeout = Duration::from_millis(16);
+        consume_elapsed(&mut tick_wait, &mut timeout, Duration::from_millis(10));
+        assert_eq!(tick_wait, Duration::from_micros(6_666));
+        assert_eq!(timeout, Duration::from_millis(6));
+        consume_elapsed(&mut tick_wait, &mut timeout, Duration::from_millis(20));
+        assert_eq!(tick_wait, Duration::ZERO);
+        assert_eq!(timeout, Duration::ZERO);
+    }
 }

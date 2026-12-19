@@ -665,6 +665,15 @@ impl HostPipeline {
         for &(s, _, quad) in &stages {
             translation(s, quad)?;
         }
+        // Count the DXIL actually passed to the host, not the console
+        // container. This is an advisory admission threshold, measured in
+        // bytes of our emitted code; it is not a driver-time prediction.
+        let heavy_bytes = stages.iter().fold(0usize, |total, &(s, _, quad)| {
+            total.saturating_add(
+                translation(s, quad).map_or(0, |translated| translated.host.dxil.len()),
+            )
+        });
+        let _heavy = super::make::admit_heavy(heavy_bytes);
         let host = host()?;
 
         // The root signature the translated shaders' bindings define.
