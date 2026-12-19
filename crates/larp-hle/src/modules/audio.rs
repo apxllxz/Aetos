@@ -626,7 +626,9 @@ fn tuning() -> &'static Tuning {
         };
         let t = Tuning {
             priority: enabled("LARP_AUDIO_PRIORITY"),
-            lead_ms: millis("LARP_AUDIO_BUFFER_MS", 60, 500),
+            // 60 ms ficou justo demais nos picos de CPU/GPU desta máquina; 120 ms
+            // absorve o atraso do worker sem mudar a qualidade ou o mixer.
+            lead_ms: millis("LARP_AUDIO_BUFFER_MS", 120, 500),
             hold: Duration::from_millis(u64::from(millis("LARP_XMA_HOLD_MS", 50, 1000))),
             refill: enabled("LARP_XMA_REFILL"),
         };
@@ -2500,7 +2502,7 @@ mod tests {
             context.set_field(1, 0, 12, 2);
             context.set_field(0, 21, 1, 1);
             // Make sure the ring has room and decode a single frame first so
-            // we observe the cleared exhaustion flags before the 60 ms lead
+            // we observe the cleared exhaustion flags before the decoded-ahead lead
             // buffer consumes the entire 2-packet (64 ms) input.
             context.set_field(1, 31, 1, 1);
         }

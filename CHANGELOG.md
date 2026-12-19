@@ -3,6 +3,27 @@
 Changes of this fork (`iceboerg00/larp-amd`) on top of [gamingwithhomie/larp](https://github.com/gamingwithhomie/larp).
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.9.8] – 2026-12-19
+
+Correções de estabilidade a partir do log da sessão 1.9.7 (sem validação em GPU real
+da nova build). O stutter e o crackling desta máquina não eram causados por um único
+ponto: o pacer perdia o prazo em picos de entrega nativa, o guard de VRAM ficava
+travado no primeiro corte e o buffer de áudio tinha só 60 ms de margem. Esta build
+corrige os dois últimos; o pacer continua opcional e observável pelos contadores.
+
+### Changed
+- Áudio: o lead decodificado do XMA passa de 60 ms para 120 ms por padrão
+  (`LARP_AUDIO_BUFFER_MS` continua aceitando 0–500 ms). Não altera o mixer nem a
+  qualidade; dá mais folga ao worker de áudio durante picos de CPU/GPU.
+- VRAM: o guard automático agora escala de 1 para 2 bandas de queda de textura se
+  o uso continuar na faixa de alerta por 6 s depois do primeiro corte (que também
+  força novo flush do cache de mips). A recuperação continua exigindo 15 s
+  confortavelmente abaixo do target; um alívio real do primeiro corte evita a
+  escalada. Continua desligável com `AETOS_VRAM_GUARD=0`.
+
+### Tooling
+- Launcher e release atualizados para 1.9.8.
+
 ## [1.9.7] – 2026-12-19
 
 Portes experimentais de estabilidade e pacing do PengVIN para Windows, atrás de

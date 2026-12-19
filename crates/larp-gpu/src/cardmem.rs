@@ -281,20 +281,25 @@ const GUARD_SHARED_HIGH_BYTES: u64 = 2 << 30;
 const GUARD_SHARED_LOW_BYTES: u64 = 1536 << 20;
 const GUARD_RECOVER_HEADROOM: u64 = 768 << 20;
 const GUARD_ENGAGE_SECS: Duration = Duration::from_secs(3);
+/// Se o primeiro corte de um mip não tirar o uso da faixa de alerta, corta um segundo mip.
+/// O log real ficou 27 minutos acima do orçamento com `AUTO_DROP=1`.
+const GUARD_ESCALATE_SECS: Duration = Duration::from_secs(6);
 const GUARD_RECOVER_SECS: Duration = Duration::from_secs(15);
 
 #[derive(Debug, Default)]
 struct VramGuard {
     active: bool,
+    level: u32,
     high_since: Option<Instant>,
+    escalate_since: Option<Instant>,
     low_since: Option<Instant>,
 }
 
 impl VramGuard {
-    /// Returns `(changed, active)` where `changed` is true on a state transition.
-    fn update(&mut self, now: Instant, f: Figures, shared_used: u64) -> (bool, bool) {
+    /// Returns `(changed, active, level)`; `level` é o número de bandas automáticas.
+    fn update(&mut self, now: Instant, f: Figures, shared_used: u64) -> (bool, bool, u32) {
         if f.budget == 0 {
-            return (false, self.active);
+            return (false, self.active, self.level);
         }
         let high = f.used >= f.budget.saturating_sub(GUARD_MARGIN_BYTES)
             || shared_used >= GUARD_SHARED_HIGH_BYTES;
@@ -303,30 +308,48 @@ impl VramGuard {
 
         if !self.active {
             self.low_since = None;
+            self.escalate_since = None;
             if high {
                 let since = *self.high_since.get_or_insert(now);
                 if now.duration_since(since) >= GUARD_ENGAGE_SECS {
                     self.active = true;
+                    self.level = 1;
                     self.high_since = None;
-                    return (true, true);
+                    return (true, true, 1);
                 }
             } else {
                 self.high_since = None;
             }
         } else {
             self.high_since = None;
+            // O primeiro corte (flush + -1 banda) não é suficiente se o uso continuar
+            // colado no orçamento. Só escala com pressão sustentada, não num pico curto.
+            if self.level < 2 {
+                if high {
+                    let since = *self.escalate_since.get_or_insert(now);
+                    if now.duration_since(since) >= GUARD_ESCALATE_SECS {
+                        self.level = 2;
+                        self.escalate_since = None;
+                        return (true, true, self.level);
+                    }
+                } else {
+                    self.escalate_since = None;
+                }
+            }
             if low {
                 let since = *self.low_since.get_or_insert(now);
                 if now.duration_since(since) >= GUARD_RECOVER_SECS {
                     self.active = false;
+                    self.level = 0;
                     self.low_since = None;
-                    return (true, false);
+                    self.escalate_since = None;
+                    return (true, false, 0);
                 }
             } else {
                 self.low_since = None;
             }
         }
-        (false, self.active)
+        (false, self.active, self.level)
     }
 }
 
@@ -346,10 +369,12 @@ fn vram_guard_tick(now: Instant, f: Figures, shared_used: u64) {
     }
     static GUARD: Mutex<VramGuard> = Mutex::new(VramGuard {
         active: false,
+        level: 0,
         high_since: None,
+        escalate_since: None,
         low_since: None,
     });
-    let (changed, active) = {
+    let (changed, active, level) = {
         let mut g = GUARD
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -357,13 +382,14 @@ fn vram_guard_tick(now: Instant, f: Figures, shared_used: u64) {
     };
     if changed {
         if active {
-            AUTO_DROP.store(1, Relaxed);
+            AUTO_DROP.store(u64::from(level), Relaxed);
             EMERGENCY_TRIM.store(true, Relaxed);
             tracing::warn!(
                 local_mb = f.used >> 20,
                 budget_mb = f.budget >> 20,
                 shared_mb = shared_used >> 20,
-                "card memory: VRAM guard engaged (flushing mip cache + stepping streamed textures -1 band)"
+                auto_drop = level,
+                "card memory: VRAM guard relief (flushing mip cache + stepping streamed textures)"
             );
         } else {
             AUTO_DROP.store(0, Relaxed);
@@ -600,7 +626,7 @@ mod placement_budget_tests {
             system: budget,
             used: 10 << 30,
         };
-        assert_eq!(g.update(t0, ok, 256 << 20), (false, false));
+        assert_eq!(g.update(t0, ok, 256 << 20), (false, false, 0));
 
         // Spike near budget (< 3s): does not engage prematurely
         let high = Figures {
@@ -610,17 +636,17 @@ mod placement_budget_tests {
         };
         assert_eq!(
             g.update(t0 + Duration::from_secs(1), high, 512 << 20),
-            (false, false)
+            (false, false, 0)
         );
         assert_eq!(
             g.update(t0 + Duration::from_secs(3), high, 512 << 20),
-            (false, false)
+            (false, false, 0)
         );
 
         // Sustained >= 3s: engages
         assert_eq!(
             g.update(t0 + Duration::from_secs(4), high, 512 << 20),
-            (true, true)
+            (true, true, 1)
         );
 
         // Brief dip below target (< 15s): stays active (no flicker)
@@ -631,17 +657,67 @@ mod placement_budget_tests {
         };
         assert_eq!(
             g.update(t0 + Duration::from_secs(5), low, 512 << 20),
-            (false, true)
+            (false, true, 1)
         );
         assert_eq!(
             g.update(t0 + Duration::from_secs(19), low, 512 << 20),
-            (false, true)
+            (false, true, 1)
         );
 
         // Sustained low >= 15s: recovers cleanly
         assert_eq!(
             g.update(t0 + Duration::from_secs(20), low, 512 << 20),
-            (true, false)
+            (true, false, 0)
         );
+    }
+
+    #[test]
+    fn vram_guard_escalates_if_one_band_does_not_relieve_pressure() {
+        let t0 = Instant::now();
+        let budget = 12 << 30;
+        let mut g = VramGuard::default();
+        let high = Figures {
+            budget,
+            system: budget,
+            used: 12_100 << 20,
+        };
+        assert_eq!(g.update(t0, high, 834 << 20), (false, false, 0));
+        assert_eq!(
+            g.update(t0 + Duration::from_secs(3), high, 834 << 20),
+            (true, true, 1)
+        );
+        // Um segundo mip só depois de seis segundos de pressão continuada.
+        assert_eq!(
+            g.update(t0 + Duration::from_secs(4), high, 834 << 20),
+            (false, true, 1)
+        );
+        assert_eq!(
+            g.update(t0 + Duration::from_secs(9), high, 834 << 20),
+            (false, true, 1)
+        );
+        assert_eq!(
+            g.update(t0 + Duration::from_secs(10), high, 834 << 20),
+            (true, true, 2)
+        );
+        assert!(!g.update(t0 + Duration::from_secs(11), high, 834 << 20).0);
+        // Uso elevado sem pressão de orçamento também não escala.
+        let mut relaxed = VramGuard::default();
+        assert_eq!(relaxed.update(t0, high, 834 << 20), (false, false, 0));
+        assert_eq!(
+            relaxed.update(t0 + Duration::from_secs(3), high, 834 << 20),
+            (true, true, 1)
+        );
+        let below_high = Figures {
+            used: budget - (512 << 20),
+            ..high
+        };
+        for s in 4..20 {
+            assert_eq!(
+                relaxed
+                    .update(t0 + Duration::from_secs(s), below_high, 834 << 20)
+                    .2,
+                1
+            );
+        }
     }
 }
