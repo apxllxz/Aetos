@@ -32,6 +32,19 @@ Copy-Item "tools\dist\bin\*.ps1" $stageBin -Force
 Copy-Item "tools\launcher.ps1" (Join-Path $stageBin "launcher.ps1") -Force
 Copy-Item "assets\aetos-logo.png" (Join-Path $stageBin "aetos-logo.png") -Force
 Copy-Item "assets\aetos-logo.ico" (Join-Path $stageBin "aetos-logo.ico") -Force
+
+# launcher.cmd runs Windows PowerShell 5.1, which reads BOM-less scripts using
+# the system ANSI code page. Keep the UTF-8 BOM and reject a build whose UI
+# strings were accidentally saved as mojibake.
+$launcherPath = Join-Path $stageBin "launcher.ps1"
+$launcherBytes = [IO.File]::ReadAllBytes($launcherPath)
+if ($launcherBytes.Length -lt 3 -or $launcherBytes[0] -ne 0xEF -or $launcherBytes[1] -ne 0xBB -or $launcherBytes[2] -ne 0xBF) {
+    throw "launcher.ps1 must be UTF-8 with BOM (required by Windows PowerShell 5.1)"
+}
+$launcherText = [Text.Encoding]::UTF8.GetString($launcherBytes, 3, $launcherBytes.Length - 3)
+if ($launcherText.IndexOf([char]0xFFFD) -ge 0 -or -not $launcherText.Contains("Content=`"$([char]0x25B6)  Play Game`"")) {
+    throw "launcher.ps1 has invalid UI text (check UTF-8 encoding)"
+}
 if (Test-Path "assets\achievements") {
     Copy-Item "assets\achievements" (Join-Path $stageBin "achievements") -Recurse -Force
 }

@@ -3,6 +3,32 @@
 Changes of this fork (`iceboerg00/larp-amd`) on top of [gamingwithhomie/larp](https://github.com/gamingwithhomie/larp).
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.9.10] – 2026-12-20
+
+Correção visual do launcher e retorno à base de desempenho validada.
+
+### Fixed
+- Launcher: as strings Unicode foram restauradas e o script voltou a ser salvo
+  em UTF-8 com BOM. O atalho executa Windows PowerShell 5.1, que sem o BOM lia
+  os acentos, o separador `·`, as setas e o troféu como ANSI (texto corrompido
+  e botões com largura incorreta). O empacotamento agora recusa um launcher sem
+  BOM ou com texto de interface inválido.
+- Versão da interface e título do atalho atualizados para 1.9.10.
+
+### Changed
+- Revertidas as duas otimizações experimentais de cache de barreiras da build
+  de teste de 19/12. O teste real em 20/12 mostrou piora: nas amostras pesadas
+  comparáveis, a mediana caiu de 29,3 para 24,2 FPS e o custo medido por chamada
+  de barreira subiu. A base volta a ser a 1.9.9 sem os caches experimentais.
+- A build de teste não foi publicada como release nem mantida instalada.
+
+### Validation
+- Launcher 1.9.10 iniciado pelo Windows PowerShell 5.1: renderização validada
+  visualmente (acentos, ícones, botões e status corretos).
+- `cargo test -p larp-gpu --lib`: 168 testes passaram antes das alterações de
+  UI; o binário desta versão apenas reverte código já testado. Ainda sem ganho
+  comprovado de FPS; a meta de 35 FPS permanece em investigação.
+
 ## [1.9.9] – 2026-12-19
 
 Build experimental de desempenho. Os logs da 1.9.8 confirmaram que o jogo estava
