@@ -824,21 +824,6 @@ pub(crate) struct Read {
     /// Index into `buffers` by host resource, so repeated entries do not
     /// scan every buffer narrowed so far in the same call.
     buffer_index: std::collections::HashMap<usize, usize>,
-    /// Host sides of title textures already looked up in this call, including
-    /// refusals, with whether the title also asks unordered access for a
-    /// depth texture. As with buffers, the answer cannot change while the
-    /// call's records are being read.
-    texture_hosts: std::collections::HashMap<
-        usize,
-        Option<(
-            std::sync::Arc<crate::resource::HostTexture>,
-            Option<std::sync::Arc<crate::resource::Twin>>,
-            bool,
-        )>,
-    >,
-    /// Index into `copies` by `Arc` identity, replacing a linear pointer
-    /// search for every texture entry in the call.
-    copy_index: std::collections::HashMap<usize, usize>,
     /// Entries dropped: SyncBefore NONE; SyncAfter NONE (SyncBefore not).
     pub(crate) dropped: [u32; 2],
     /// Whether a kept entry orders execute-indirect after it
@@ -886,8 +871,6 @@ pub(crate) fn read(count: u32, groups: *const u8, read: &mut Read) {
     read.buffers.clear();
     read.buffer_index.clear();
     read.resolved.clear();
-    read.texture_hosts.clear();
-    read.copy_index.clear();
     read.kept_buffers.clear();
     read.dropped = [0; 2];
     read.orders_indirect = false;
@@ -1180,18 +1163,11 @@ impl Read {
     /// says to the list and to the texture's twin.
     fn texture(&mut self, r: &TextureRecord) {
         use windows::core::Interface;
-        if !self.texture_hosts.contains_key(&r.resource) {
-            let resource = r.resource as crate::object::This;
-            let host = (!resource.is_null())
-                .then(|| crate::resource::host_side(resource))
-                .flatten()
-                .map(|(copy, twin)| {
-                    let depth_unordered = crate::resource::depth_and_unordered(resource);
-                    (copy, twin, depth_unordered)
-                });
-            self.texture_hosts.insert(r.resource, host);
-        }
-        let Some((copy, twin, depth_unordered)) = self.texture_hosts[&r.resource].clone() else {
+        let resource = r.resource as crate::object::This;
+        let Some((copy, twin)) = (!resource.is_null())
+            .then(|| crate::resource::host_side(resource))
+            .flatten()
+        else {
             self.refused += 1;
             return;
         };
@@ -1200,16 +1176,18 @@ impl Read {
         if copy.rest().is_some() {
             return;
         }
+        let depth_unordered = crate::resource::depth_and_unordered(resource);
         let [before, after] =
             [0, 1].map(|i| side(r.layout[i], r.access[i], r.sync[i], depth_unordered));
-        let identity = std::sync::Arc::as_ptr(&copy) as usize;
-        let at = match self.copy_index.get(&identity).copied() {
+        let at = match self
+            .copies
+            .iter()
+            .position(|c| std::sync::Arc::ptr_eq(c, &copy))
+        {
             Some(at) => at,
             None => {
                 self.copies.push(copy.clone());
-                let at = self.copies.len() - 1;
-                self.copy_index.insert(identity, at);
-                at
+                self.copies.len() - 1
             }
         };
         if let Some(twin) = twin {
