@@ -3,6 +3,18 @@
 Changes of this fork (`iceboerg00/larp-amd`) on top of [gamingwithhomie/larp](https://github.com/gamingwithhomie/larp).
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.9.11] – 2026-12-20
+
+Candidata de correção para engasgos com XeSS Frame Generation 4x ativo. A geração de quadros continua habilitada; esta versão ainda precisa de confirmação em uma nova sessão de jogo.
+
+### Fixed
+- XeSS FG: o pacer da fila de flip agora reage aos primeiros quadros de cada lote que chegam depois da janela prevista. Cada janela perdida aumenta gradualmente uma reserva de apresentação (`late_boost`), limitada a 20% do período do lote e aplicada somente antes do primeiro quadro do lote seguinte. A reserva é devolvida após 60 primeiros quadros consecutivos no prazo. O intervalo intra-lote não muda. O log de cinco segundos passa a mostrar a reserva e o alvo com ela (`cushion target` / `late boost`) para permitir confirmar o efeito em jogo.
+- VRAM: quando o uso já ultrapassa o orçamento reportado pelo DXGI (ou o descarregamento para RAM compartilhada atinge o limite alto), o guard aplica no mesmo tick o alívio que antes podia esperar até três segundos adicionais: descarta o cache de mips mantidos e reduz uma banda de texturas. Aproximar-se do orçamento sem ultrapassá-lo conserva a histerese de três segundos. O log do guard inclui o cache de mips mantido e o nível já aplicado.
+
+### Validation
+- `cargo test -p larp-gpu --lib`: 170 testes passaram, 21 ignorados por exigirem GPU/caches offline; nenhum falhou. Novos testes cobrem a histerese do guard e a criação/relaxamento gradual da reserva do pacer.
+- Evidência da sessão real de 1.9.10: em ~33 minutos, `late_firsts` e `hitches` subiram durante toda a jogabilidade, antes do único `OVER BUDGET` às 16:40:09; não foi um problema exclusivo do fim da sessão. Ainda não há medição de engasgos ou FPS da build 1.9.11 em jogo.
+
 ## [1.9.10] – 2026-12-20
 
 Correção visual do launcher e retorno à base de desempenho validada.

@@ -220,6 +220,8 @@ fn look() -> (Option<Figures>, u64) {
                     target_mb = f.target() >> 20,
                     shared_mb = shared_used >> 20,
                     texheaps_mb = l.heaps >> 20,
+                    kept_mips_mb = crate::mips::kept_bytes() >> 20,
+                    auto_drop = AUTO_DROP.load(Relaxed),
                     "card memory: OVER BUDGET (VRAM spilling to shared RAM)"
                 );
             } else {
@@ -229,6 +231,8 @@ fn look() -> (Option<Figures>, u64) {
                     target_mb = f.target() >> 20,
                     shared_mb = shared_used >> 20,
                     texheaps_mb = l.heaps >> 20,
+                    kept_mips_mb = crate::mips::kept_bytes() >> 20,
+                    auto_drop = AUTO_DROP.load(Relaxed),
                     "card memory: telemetry"
                 );
             }
@@ -309,9 +313,15 @@ impl VramGuard {
         if !self.active {
             self.low_since = None;
             self.escalate_since = None;
+            let over_budget = f.used > f.budget || shared_used >= GUARD_SHARED_HIGH_BYTES;
             if high {
                 let since = *self.high_since.get_or_insert(now);
-                if now.duration_since(since) >= GUARD_ENGAGE_SECS {
+                // Once the spill has begun every frame is read from host RAM.
+                // Waiting another three seconds before the first cache flush /
+                // mip step guarantees a long visible stall. A card still
+                // *approaching* the budget keeps the three-second hysteresis so
+                // a short allocation burst does not change streamed detail.
+                if over_budget || now.duration_since(since) >= GUARD_ENGAGE_SECS {
                     self.active = true;
                     self.level = 1;
                     self.high_since = None;
@@ -719,5 +729,43 @@ mod placement_budget_tests {
                 1
             );
         }
+    }
+
+    #[test]
+    fn vram_guard_relieves_same_tick_once_spill_starts() {
+        let t0 = Instant::now();
+        let budget = 12 << 30;
+        let mut g = VramGuard::default();
+        let over = Figures {
+            budget,
+            system: budget,
+            used: budget + (16 << 20),
+        };
+        // No 3-second grace while the card is already reading from host RAM.
+        assert_eq!(g.update(t0, over, 700 << 20), (true, true, 1));
+        // Sustained pressure still escalates only after the hysteresis.
+        assert_eq!(
+            g.update(t0 + Duration::from_secs(5), over, 700 << 20),
+            (false, true, 1)
+        );
+        assert_eq!(
+            g.update(t0 + Duration::from_secs(6), over, 700 << 20),
+            (false, true, 1)
+        );
+        assert_eq!(
+            g.update(t0 + Duration::from_secs(11), over, 700 << 20),
+            (true, true, 2)
+        );
+        // Nearing, but not over, the budget keeps the short-spike filter.
+        let mut near = VramGuard::default();
+        let high_not_over = Figures {
+            used: budget - (128 << 20),
+            ..over
+        };
+        assert_eq!(near.update(t0, high_not_over, 700 << 20), (false, false, 0));
+        assert_eq!(
+            near.update(t0 + Duration::from_millis(500), high_not_over, 700 << 20),
+            (false, false, 0)
+        );
     }
 }

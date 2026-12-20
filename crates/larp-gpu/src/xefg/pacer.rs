@@ -164,6 +164,11 @@ pub(crate) struct JitterBufferClock {
     since_hitch: u32,
     late_firsts: u64,
     hitches: u64,
+    /// Extra display-ahead time earned by first outputs that missed their slot.
+    /// The p90 production estimate ignores the tail that actually makes a
+    /// frame late; this reacts to that tail and relaxes after a clean run.
+    late_boost_ns: i64,
+    clean_firsts: u32,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -188,6 +193,10 @@ impl JitterBufferClock {
     pub const HITCH_RUN: u32 = 3;
     pub const HITCH_SPACING: u32 = 8;
     pub const CADENCE_CLAMP: f64 = 2.0;
+    pub const LATE_BOOST_MIN_NS: i64 = 500_000;
+    pub const LATE_BOOST_MAX_NS: i64 = 1_000_000;
+    pub const LATE_BOOST_MAX_FRAC: f64 = 0.20;
+    pub const CLEAN_FIRSTS_TO_RELAX: u32 = 60;
 
     pub fn new() -> Self {
         let buffer_override = std::env::var("AETOS_XEFG_BUFFER_FRAC")
@@ -211,6 +220,8 @@ impl JitterBufferClock {
             since_hitch: Self::HITCH_SPACING,
             late_firsts: 0,
             hitches: 0,
+            late_boost_ns: 0,
+            clean_firsts: 0,
         }
     }
 
@@ -248,12 +259,20 @@ impl JitterBufferClock {
 
     /// Target display slot for the next output BEFORE its GPU copy completes (gate-ahead).
     /// Returns `0` when the clock has not learned a cadence yet.
-    pub fn slot(&self, _first: bool) -> i64 {
+    pub fn slot(&self, first: bool) -> i64 {
         if !self.released || self.effective_ns <= 0 {
             return 0;
         }
-        self.last_flip_ns
-            .saturating_add(self.effective_ns.max(self.floor_ns))
+        let natural = self
+            .last_flip_ns
+            .saturating_add(self.effective_ns.max(self.floor_ns));
+        // The cushion is an inter-batch hold, not a gap between every output
+        // of the batch. Insert it only before output 0.
+        if first {
+            natural.saturating_add(self.late_boost_ns)
+        } else {
+            natural
+        }
     }
 
     #[allow(dead_code)]
@@ -363,7 +382,10 @@ impl JitterBufferClock {
                 let base_target = (frac * batch_ns) as i64;
                 let prod_need = self.prod_p90().saturating_add(Self::PROD_MARGIN_NS);
                 let ceiling = (0.50 * batch_ns) as i64;
-                self.target_ns = base_target.max(prod_need).min(ceiling);
+                self.target_ns = base_target
+                    .max(prod_need)
+                    .saturating_add(self.late_boost_ns)
+                    .min(ceiling);
 
                 if !out.hitch
                     && self.released
@@ -373,7 +395,8 @@ impl JitterBufferClock {
                 {
                     let next_slot = self
                         .last_flip_ns
-                        .saturating_add(self.interval.round() as i64);
+                        .saturating_add(self.interval.round() as i64)
+                        .saturating_add(self.late_boost_ns);
                     let latency = next_slot.saturating_sub(submit_ns);
                     let error = ((latency - self.target_ns) as f64 / batch_ns).clamp(-1.0, 1.0);
                     let correction = (Self::PHASE_GAIN * error)
@@ -406,6 +429,27 @@ impl JitterBufferClock {
         } else {
             ready_ns
         };
+
+        // A late first output cannot be hidden retroactively. Learn from it:
+        // add some display-ahead room for the next batches, bounded by the
+        // same half-batch ceiling as `target_ns`. A run of clean firsts hands
+        // the added latency back gradually instead of leaving it forever.
+        if first && self.interval > 0.0 {
+            let batch_ns = self.interval * f64::from(outputs);
+            let ceiling = (Self::LATE_BOOST_MAX_FRAC * batch_ns) as i64;
+            let step =
+                ((batch_ns / 48.0) as i64).clamp(Self::LATE_BOOST_MIN_NS, Self::LATE_BOOST_MAX_NS);
+            if out.late {
+                self.late_boost_ns = self.late_boost_ns.saturating_add(step).min(ceiling);
+                self.clean_firsts = 0;
+            } else if target > 0 {
+                self.clean_firsts = self.clean_firsts.saturating_add(1);
+                if self.clean_firsts >= Self::CLEAN_FIRSTS_TO_RELAX {
+                    self.late_boost_ns = self.late_boost_ns.saturating_sub(step).max(0);
+                    self.clean_firsts = 0;
+                }
+            }
+        }
 
         self.last_flip_ns = planned;
         self.released = true;
@@ -828,10 +872,12 @@ fn meter_thread(owner: Arc<Owner>) {
                 }
             };
             tracing::info!(
-                "XeMFG flip queue pacer: {:.1} outputs/s ({}x), target slot {:.2} ms; flip gap median {:.2} ms, p95 {:.2} ms, max {:.2} ms; late_firsts={}, hitches={}",
+                "XeMFG flip queue pacer: {:.1} outputs/s ({}x), target slot {:.2} ms; cushion target {:.2} ms (late boost {:.2} ms); flip gap median {:.2} ms, p95 {:.2} ms, max {:.2} ms; late_firsts={}, hitches={}",
                 f64::from(stat_outputs) / secs,
                 item.outputs,
                 release.interval_ns as f64 / 1e6,
+                clock.target_ns as f64 / 1e6,
+                clock.late_boost_ns as f64 / 1e6,
                 pct(50),
                 pct(95),
                 pct(100),
@@ -1653,6 +1699,87 @@ mod tests {
                 gap as f64 / 1e6
             );
         }
+    }
+
+    #[test]
+    fn clock_adds_cushion_after_late_firsts_and_relaxes_after_clean_run() {
+        let mut clock = JitterBufferClock::new();
+        let batch = 33_333_333i64;
+        let mut t = 1_000_000_000i64;
+
+        // A normal 30 FPS base feeding a 4x cadence. Drive all four outputs of
+        // each batch, as the pacer's meter thread does.
+        for _ in 0..160 {
+            let first = clock.plan(t + 2_000_000, t, true, 4, clock.slot(true));
+            let mut prev = first.ns;
+            for _ in 1..4 {
+                prev = clock
+                    .plan(prev + 300_000, 0, false, 4, clock.slot(false))
+                    .ns;
+            }
+            t += batch;
+        }
+        assert_eq!(
+            clock.late_boost_ns, 0,
+            "steady batches must not add latency"
+        );
+        let baseline_target = clock.target_ns;
+        assert!(baseline_target > 0);
+
+        // A regularly recurring tail beyond the p90 cue (the first ready time
+        // gets later each batch) keeps missing the slot. Misses must earn
+        // extra display-ahead room, then stop once the cushion covers it.
+        let mut misses = 0u32;
+        let mut extra_latency = 12_000_000i64;
+        for _ in 0..12 {
+            let first = clock.plan(t + extra_latency, t, true, 4, clock.slot(true));
+            if first.late {
+                misses += 1;
+            }
+            let mut prev = first.ns;
+            for _ in 1..4 {
+                prev = clock
+                    .plan(prev + 300_000, 0, false, 4, clock.slot(false))
+                    .ns;
+            }
+            t += batch;
+            extra_latency += 4_000_000;
+        }
+        assert!(
+            misses >= 2,
+            "the increasing tail should miss twice, got {misses}"
+        );
+        assert!(clock.late_boost_ns > 0);
+        assert!(clock.target_ns > baseline_target);
+        let batch_ns = clock.interval * 4.0;
+        let boost_ceiling = (JitterBufferClock::LATE_BOOST_MAX_FRAC * batch_ns) as i64;
+        assert!(clock.late_boost_ns <= boost_ceiling);
+        assert!(clock.target_ns <= (0.5 * batch_ns) as i64);
+
+        // Put the clock's cursor where an on-time first can meet the boosted
+        // slot, then feed clean batches. The extra is handed back only after
+        // the full clean run, not after one isolated clean frame.
+        clock.last_flip_ns = t + 2_000_000 - clock.effective_ns;
+        clock.clean_firsts = 0;
+        let before = clock.late_boost_ns;
+        for i in 0..JitterBufferClock::CLEAN_FIRSTS_TO_RELAX + 2 {
+            let first = clock.plan(t + 2_000_000, t, true, 4, clock.slot(true));
+            assert!(!first.late, "clean batch {i} was late");
+            let mut prev = first.ns;
+            for _ in 1..4 {
+                prev = clock
+                    .plan(prev + 300_000, 0, false, 4, clock.slot(false))
+                    .ns;
+            }
+            t += batch;
+            if i + 1 == JitterBufferClock::CLEAN_FIRSTS_TO_RELAX - 1 {
+                assert_eq!(
+                    clock.late_boost_ns, before,
+                    "one clean frame must not release the cushion"
+                );
+            }
+        }
+        assert!(clock.late_boost_ns < before);
     }
 
     #[test]
