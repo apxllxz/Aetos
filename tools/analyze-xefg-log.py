@@ -95,7 +95,24 @@ def count_increments(values: list[int]) -> tuple[int, int]:
     return total, resets
 
 
-def parse_text(text: str) -> dict:
+def increment_series(values: list[int]) -> tuple[list[int], int]:
+    """Per-window increments; a decreasing cumulative counter is a reset."""
+    increments: list[int] = []
+    resets = 0
+    previous: int | None = None
+    for value in values:
+        if previous is None:
+            increments.append(value)
+        elif value >= previous:
+            increments.append(value - previous)
+        else:
+            resets += 1
+            increments.append(value)
+        previous = value
+    return increments, resets
+
+
+def parse_text(text: str, skip_warmup_seconds: float = 0.0) -> dict:
     samples: list[dict] = []
     xess_active: list[dict] = []
     guard_over: list[str] = []
@@ -155,14 +172,20 @@ def parse_text(text: str) -> dict:
     # The meter publishes a window every ~5 s.  Use its actual timestamp spacing
     # to estimate the number of presented outputs represented by the samples.
     estimated_outputs = 0.0
+    window_outputs: list[float] = []
     for index, sample in enumerate(samples):
         if index == 0 or not valid_times[index - 1 : index + 1]:
+            window_outputs.append(0.0)
             continue
         left = datetime.fromisoformat(sample["timestamp"])
         right = datetime.fromisoformat(samples[index - 1]["timestamp"])
         dt = (left - right).total_seconds()
         if 0.0 < dt <= 10.0:
-            estimated_outputs += float(sample["outputs_per_s"]) * dt
+            estimated = float(sample["outputs_per_s"]) * dt
+            estimated_outputs += estimated
+            window_outputs.append(estimated)
+        else:
+            window_outputs.append(0.0)
 
     boosts = [float(s["late_boost_ms"]) for s in samples if "late_boost_ms" in s]
     cushions = [float(s["cushion_target_ms"]) for s in samples if "cushion_target_ms" in s]
@@ -200,6 +223,45 @@ def parse_text(text: str) -> dict:
         "guard_event_lines": guard_over + guard_relief,
         "xma_tuning_lines": xma_tuning,
     }
+    if skip_warmup_seconds > 0 and len(valid_times) == len(samples) and valid_times:
+        # The game spawns workers and loads its shaders at startup.  Those
+        # one-off hitches must not hide or inflate the steady-state comparison.
+        late_steps, _ = increment_series([int(s["late_firsts"]) for s in samples])
+        hitch_steps, _ = increment_series([int(s["hitches"]) for s in samples])
+        cutoff = valid_times[0].timestamp() + skip_warmup_seconds
+        selected = [i for i, stamp in enumerate(valid_times) if stamp.timestamp() >= cutoff]
+        if len(selected) >= 2:
+            steady_span = valid_times[selected[-1]].timestamp() - cutoff
+            steady_late = sum(late_steps[i] for i in selected)
+            steady_hitches = sum(hitch_steps[i] for i in selected)
+            steady_outputs = sum(window_outputs[i] for i in selected)
+            steady_rates = [outputs[i] for i in selected if outputs[i] > 0.0]
+            report["steady_state"] = {
+                "skip_warmup_seconds": skip_warmup_seconds,
+                "pacer_samples": len(selected),
+                "covered_seconds": round(steady_span, 2),
+                "outputs_per_s": summarize_distribution(steady_rates),
+                "late_firsts_delta": steady_late,
+                "hitches_delta": steady_hitches,
+                "late_firsts_per_min": rounded(steady_late * 60.0 / steady_span)
+                if steady_span > 0
+                else None,
+                "hitches_per_min": rounded(steady_hitches * 60.0 / steady_span)
+                if steady_span > 0
+                else None,
+                "estimated_outputs": round(steady_outputs),
+                "late_firsts_per_1k_outputs": rounded(
+                    steady_late * 1000.0 / steady_outputs
+                )
+                if steady_outputs > 0
+                else None,
+                "windows_with_late_first": sum(late_steps[i] > 0 for i in selected),
+                "windows_with_hitch": sum(hitch_steps[i] > 0 for i in selected),
+                "windows_late_but_no_hitch": sum(
+                    late_steps[i] > 0 and hitch_steps[i] == 0 for i in selected
+                ),
+                "windows_without_late_first": sum(late_steps[i] == 0 for i in selected),
+            }
     return report
 
 
@@ -235,6 +297,41 @@ def to_markdown(reports: list[tuple[str, dict]]) -> str:
     add("cushion target — mediana", lambda r: fmt(r["cushion_target_ms"]["median"] if r["cushion_target_ms"] else None, " ms"))
     add("Eventos OVER BUDGET", lambda r: str(r["guard_over_budget_events"]))
     add("Eventos de alívio do guard", lambda r: str(r["guard_relief_events"]))
+    if any("steady_state" in r for _, r in reports):
+        add(
+            "Após aquecimento — amostras",
+            lambda r: str(r["steady_state"]["pacer_samples"]) if "steady_state" in r else "—",
+        )
+        add(
+            "Após aquecimento — saídas/s (mediana)",
+            lambda r: fmt(r["steady_state"]["outputs_per_s"]["median"])
+            if "steady_state" in r
+            else "—",
+        )
+        add(
+            "Após aquecimento — primeiros atrasados/min",
+            lambda r: fmt(r["steady_state"]["late_firsts_per_min"])
+            if "steady_state" in r
+            else "—",
+        )
+        add(
+            "Após aquecimento — hitches/min",
+            lambda r: fmt(r["steady_state"]["hitches_per_min"])
+            if "steady_state" in r
+            else "—",
+        )
+        add(
+            "Após aquecimento — primeiros atrasados/1000 saídas",
+            lambda r: fmt(r["steady_state"]["late_firsts_per_1k_outputs"])
+            if "steady_state" in r
+            else "—",
+        )
+        add(
+            "Após aquecimento — janelas com atraso, sem hitch",
+            lambda r: f"{r['steady_state']['windows_late_but_no_hitch']} / {r['steady_state']['pacer_samples']}"
+            if "steady_state" in r
+            else "—",
+        )
     return "\n".join(rows)
 
 
@@ -264,15 +361,37 @@ def self_test() -> None:
     assert len(report["guard_event_lines"]) == 1
     assert report["estimated_outputs"] == 100 * 5 + 120 * 5 + 119 * 5
     assert "late boost" in to_markdown([("sintético", report)])
+    steady = parse_text(sample, skip_warmup_seconds=10)
+    values = steady["steady_state"]
+    assert values["pacer_samples"] == 2
+    assert values["late_firsts_delta"] == 4  # reset delta 2, then unchanged
+    assert values["hitches_delta"] == 2  # reset delta 0, then +6-4
+    assert values["estimated_outputs"] == 120 * 5 + 119 * 5
+    assert values["windows_without_late_first"] == 0
+    assert values["windows_late_but_no_hitch"] == 1
+    assert "Após aquecimento" in to_markdown([("sintético", steady)])
     print("self-test: OK")
 
 
 def main() -> int:
+    # O relatório usa acentos e o símbolo Δ; não dependa da code page do console.
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
+    if hasattr(sys.stderr, "reconfigure"):
+        sys.stderr.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("logs", nargs="*", type=Path)
     parser.add_argument("--json", type=Path, help="grava também um relatório JSON")
     parser.add_argument("--self-test", action="store_true")
+    parser.add_argument(
+        "--skip-warmup-seconds",
+        type=float,
+        default=0.0,
+        help="também mostra as métricas do trecho após N segundos (ex.: 120)",
+    )
     args = parser.parse_args()
+    if args.skip_warmup_seconds < 0:
+        parser.error("--skip-warmup-seconds não pode ser negativo")
     if args.self_test:
         self_test()
         return 0
@@ -280,7 +399,15 @@ def main() -> int:
         parser.error("informe ao menos um play.log (ou use --self-test)")
     reports: list[tuple[str, dict]] = []
     for path in args.logs:
-        reports.append((path.name, parse_text(path.read_text(encoding="utf-8", errors="replace"))))
+        reports.append(
+            (
+                path.name,
+                parse_text(
+                    path.read_text(encoding="utf-8", errors="replace"),
+                    args.skip_warmup_seconds,
+                ),
+            )
+        )
     print(to_markdown(reports))
     for name, report in reports:
         if not report["pacer_samples"]:
