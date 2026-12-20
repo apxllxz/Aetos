@@ -36,12 +36,13 @@ fn main() {
         println!("cargo:rustc-link-arg-bins=/DELAYLOAD:winmm.dll");
         println!("cargo:rustc-link-arg-bins=delayimp.lib");
     }
-    // The build the command line and `zip-logs` name: the tag the checkout is
-    // at, with -dirty for local changes (`git describe`);
-    // LARP_RELEASE_VERSION for a build whose sources have no git (a release
-    // zip); and nothing, read as "source", otherwise. A rebuild picks up a
-    // new tag: cargo watches .git/HEAD, not the tags.
+    // The build the command line and `zip-logs` name. version.txt is the
+    // authoritative checked-in version, so a binary built before its release
+    // tag exists never reports the previous tag with a -dirty suffix.
+    // Explicit AETOS_VERSION/LARP_RELEASE_VERSION still override it; git
+    // describe remains the fallback for older checkouts without version.txt.
     println!("cargo:rerun-if-changed=../../.git/HEAD");
+    println!("cargo:rerun-if-changed=../../version.txt");
     println!("cargo:rerun-if-env-changed=AETOS_VERSION");
     println!("cargo:rerun-if-env-changed=LARP_RELEASE_VERSION");
     let repo_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
@@ -50,11 +51,16 @@ fn main() {
     {
         println!("cargo:rerun-if-changed=../../.git/{r}");
     }
+    let declared = std::fs::read_to_string(repo_root.join("version.txt"))
+        .ok()
+        .map(|v| v.trim().to_owned())
+        .filter(|v| !v.is_empty());
     let version = std::env::var("AETOS_VERSION")
         .or_else(|_| std::env::var("LARP_RELEASE_VERSION"))
         .ok()
         .map(|v| v.trim().to_owned())
         .filter(|v| !v.is_empty())
+        .or(declared)
         .or_else(|| {
             let out = std::process::Command::new("git")
                 .args(["describe", "--tags", "--always", "--dirty"])

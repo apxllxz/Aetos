@@ -14,6 +14,7 @@ Correção visual do launcher e retorno à base de desempenho validada.
   e botões com largura incorreta). O empacotamento agora recusa um launcher sem
   BOM ou com texto de interface inválido.
 - Versão da interface e título do atalho atualizados para 1.9.10.
+- F10/F9: o binário 1.9.10 havia sido compilado antes da tag `aetos-1.9.10` e herdava o nome da tag anterior via `git describe`. A versão embutida agora vem de `version.txt`, fonte única verificada pelo empacotamento; o painel no jogo e o launcher passam a informar 1.9.10.
 
 ### Changed
 - Revertidas as duas otimizações experimentais de cache de barreiras da build
@@ -21,6 +22,7 @@ Correção visual do launcher e retorno à base de desempenho validada.
   comparáveis, a mediana caiu de 29,3 para 24,2 FPS e o custo medido por chamada
   de barreira subiu. A base volta a ser a 1.9.9 sem os caches experimentais.
 - A build de teste não foi publicada como release nem mantida instalada.
+- Perfil local de 20/12: o log mostrou que o jogo rodava com geração de quadros XeSS 4x, contrariamente ao perfil nativo, e a VRAM chegou a 11951/11924 MB, acionando o VRAM guard e um watchdog de apresentação. O perfil instalado voltou a FSR 4 Quality com geração de quadros desligada; a RAM de vídeo agora tem margem para não acionar o guard.
 
 ### Validation
 - Launcher 1.9.10 iniciado pelo Windows PowerShell 5.1: renderização validada
@@ -28,6 +30,7 @@ Correção visual do launcher e retorno à base de desempenho validada.
 - `cargo test -p larp-gpu --lib`: 168 testes passaram antes das alterações de
   UI; o binário desta versão apenas reverte código já testado. Ainda sem ganho
   comprovado de FPS; a meta de 35 FPS permanece em investigação.
+- Sessão real de 20/12 (1.9.10, 34 min): 448 amostras de desempenho; GPU limitada, com VRAM perto do orçamento e, no fim, queda para 8,9 e 4,4 FPS com dois alívios do VRAM guard. Não houve aviso explícito de underrun de áudio; o engasgo auditivo coincide com os engasgos de apresentação. O perfil pesado com XeSS 4x será retestado sem geração de quadros.
 
 ## [1.9.9] – 2026-12-19
 

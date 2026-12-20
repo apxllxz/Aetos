@@ -19,6 +19,14 @@ if (-not (Test-Path $BinaryPath)) {
 if (-not (Test-Path $RuntimeBinDir)) {
     throw "RuntimeBinDir not found: $RuntimeBinDir"
 }
+$declaredVersion = (Get-Content -Raw "version.txt").Trim()
+if ($declaredVersion -ne $Version) {
+    throw "version.txt says '$declaredVersion' but packaging was asked for '$Version'"
+}
+$binaryText = [Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes($BinaryPath))
+if (-not $binaryText.Contains($Version) -or $binaryText.Contains("aetos-$Version-")) {
+    throw "larp.exe does not cleanly embed version '$Version' (rebuild both version build scripts after updating version.txt)"
+}
 
 $stage = Join-Path $OutDir "Aetos-$Version-win64"
 $stageBin = Join-Path $stage "bin"
