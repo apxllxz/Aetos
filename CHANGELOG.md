@@ -3,6 +3,18 @@
 Changes of this fork (`iceboerg00/larp-amd`) on top of [gamingwithhomie/larp](https://github.com/gamingwithhomie/larp).
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.9.20] – 2026-12-21
+
+Porta a remoção completa de vinheta do `skuza-oss/vodka` (commit `16cf2f16`, originado de Darner v2026.12.04.01 / VIda / ZiZc3 VI-Patch), configurável pelo menu F10, `settings.ini`, variáveis de ambiente e Launcher.
+
+### Added
+- **`vignette` (`LARP_VIGNETTE=0` / `settings.ini` `vignette = off`):** remove a vinheta fixa nos cantos da tela em `PS_Composite*` e `PS_LateComposite` (`crates/larp-shader/src/emit/postfx.rs`), ignorando automaticamente o replacement pré-compilado (`7c649c422f6208e4`) quando o efeito é removido e isolando a chave do cache de shaders apenas para os programas modificados.
+- **`aim_vignette` (`LARP_AIM_VIGNETTE=0` / `settings.ini` `aim_vignette = off`):** patch seguro `jne -> jmp` em `SPOTMETER_aiming` (`title+0x49_6aaf`) e `SPOTMETER_fast` (`title+0x49_6b47`) na build `1.0.2.1` para remover o escurecimento/vinheta dinâmica ao mirar ou dirigir em alta velocidade.
+- Controles **Vignette** e **Aim/speed vignette** adicionados no menu F10 (`Picture`) e no Launcher (`tools/launcher.ps1`).
+
+### Note
+- Como `crates/larp-shader/` recebeu o módulo `emit/postfx.rs`, o primeiro boot da `1.9.20` recompilará o cache de shaders uma única vez. Os padrões (`on`) preservam 100% do visual original.
+
 ## [1.9.19] – 2026-12-21
 
 Corrige a regressão de FPS da `1.9.16–1.9.18` (`~17,7 FPS` vs `~24,0–24,5 FPS` na `1.9.10` com a mesma cena e configurações), restaurando a fila de hardware `D3D12_COMMAND_LIST_TYPE_COMPUTE` da `1.9.9/1.9.10` mesmo com `async_compute = off`. Não altera `crates/larp-shader/` nem `shaders/replace/` (0% recompilação de shaders).

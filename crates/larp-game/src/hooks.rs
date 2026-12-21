@@ -1308,6 +1308,8 @@ pub struct Hooks {
     /// earlier is followed by a new one. With 100h the constants lie on
     /// 256 bytes, which a constant buffer view on the PC must.
     pub constant_alignments: &'static [usize],
+    /// The aim and speed vignette's two blocks (`apps/larp` `hooks.rs` `aim_vignette`).
+    pub aim_vignette: Option<AimVignette>,
 }
 
 const HOOKS: &[Hooks] = &[Hooks {
@@ -2312,6 +2314,22 @@ const HOOKS: &[Hooks] = &[Hooks {
             rip_relative: &[],
         },
     }),
+    aim_vignette: Some(AimVignette {
+        guards: [
+            // cmp byte [rip+7700FF6h], 1; jne +27h: SPOTMETER_aiming's block.
+            (
+                0x49_6aaf,
+                &[0x80, 0x3d, 0xf6, 0x0f, 0x70, 0x07, 0x01, 0x75, 0x27],
+            ),
+            // test al, 40h; sete cl; or cl, bl; test cl, 1; jne +43h: SPOTMETER_fast's block.
+            (
+                0x49_6b47,
+                &[
+                    0xa8, 0x40, 0x0f, 0x94, 0xc1, 0x08, 0xd9, 0xf6, 0xc1, 0x01, 0x75, 0x43,
+                ],
+            ),
+        ],
+    }),
     audio_mix_unlock: Some(AudioMixUnlock {
         // je title+0x526_7CFB (the epilogue and ret that skip the unlock).
         rva: 0x526_7747,
@@ -2469,5 +2487,36 @@ mod tests {
             .and_then(|h| h.audio_mix_unlock)
             .expect("the build's entry");
         assert_eq!(p.patched(), Some([0x0F, 0x84, 0x32, 0x05, 0x00, 0x00]));
+    }
+
+    #[test]
+    fn the_aim_vignette_guards_end_in_a_short_jne() {
+        let p = hooks("b99f876b74d4a77f03af5f878223b27bd647b5c35a79d5decd9f716504239e93")
+            .and_then(|h| h.aim_vignette)
+            .expect("the build's entry");
+        assert_eq!(p.jumps(), [0x49_6ab6, 0x49_6b51]);
+        for ((rva, bytes), jump) in p.guards.into_iter().zip(p.jumps()) {
+            assert_eq!(bytes[bytes.len() - 2], 0x75, "a jne rel8");
+            assert!(bytes[bytes.len() - 1] < 0x80, "a jump forward, over the block");
+            assert_eq!(rva + bytes.len() - 2, jump);
+        }
+    }
+}
+
+/// The darker vignette when aiming or moving fast (`aim_vignette` option,
+/// `apps/larp` `hooks.rs` `aim_vignette`). Ported from Darner's `vi_patch`
+/// (GPL-3.0, release v2026.12.04.01) via `skuza-oss/vodka` commit `16cf2f16`.
+#[derive(Debug, Clone, Copy)]
+pub struct AimVignette {
+    /// Offsets in the image of the two blocks' guards, with their bytes, each ending
+    /// in the `jne rel8` (`75 xx`) that skips its block when not taken.
+    pub guards: [(usize, &'static [u8]); 2],
+}
+
+impl AimVignette {
+    /// Offsets in the image of the two guards' `jne rel8`.
+    pub const fn jumps(&self) -> [usize; 2] {
+        let [(aim, a), (fast, f)] = self.guards;
+        [aim + a.len() - 2, fast + f.len() - 2]
     }
 }

@@ -27,7 +27,8 @@ use std::sync::{Mutex, OnceLock};
 
 use larp_game::hooks::SettingsManager;
 use larp_game::settings::{
-    BLOCK_SIZE, DISCORD_TEXT_KEYS, Kind, Page, SETTINGS, Setting, Target, When, size, size_of,
+    BLOCK_SIZE, DISCORD_TEXT_KEYS, Kind, Page, SETTINGS, ScreenEffect, Setting, Target, When, size,
+    size_of,
 };
 
 pub use menu::{
@@ -335,6 +336,11 @@ fn env(s: &Setting) -> Option<(String, f64)> {
                 .find(|c| c.text.eq_ignore_ascii_case(t))
                 .map(|c| c.value),
         },
+        Target::ScreenEffect(_) => match text.trim().to_ascii_lowercase().as_str() {
+            "0" | "off" | "false" | "no" => Some(0.0),
+            "1" | "on" | "true" | "yes" => Some(1.0),
+            _ => None,
+        },
         Target::Language => {
             let trimmed = text.trim();
             if trimmed.eq_ignore_ascii_case("auto") || trimmed.eq_ignore_ascii_case("system") {
@@ -377,6 +383,14 @@ fn ours(target: Target, value: Option<f64>) {
         Target::Borderless => larp_gpu::ask_borderless(value.map(|v| v >= 0.5)),
         Target::FrameGenerator => larp_gpu::dlssfg::ask_generator(value.map(|v| v as u32)),
         Target::TextureDetail => larp_gpu::cardmem::ask_texture_drop(value.unwrap_or(0.0) as u32),
+        // Read once, at the first translation; aim_vignette is read before title code runs.
+        Target::ScreenEffect(effect) => {
+            let kept = value.is_none_or(|v| v >= 0.5);
+            match effect {
+                ScreenEffect::Vignette => larp_gpu::shader_cache::ask_vignette(kept),
+                ScreenEffect::AimVignette => {}
+            }
+        }
         Target::FirstPerson => crate::firstperson::set(value == Some(1.0)),
         Target::DarnerMouse => crate::modules::gameinput::mnk::set_enabled(value == Some(1.0)),
         Target::DiscordRpc => crate::discord::set_enabled(value != Some(0.0)),
@@ -458,6 +472,7 @@ fn ours_status(target: Target) -> String {
         | Target::Language
         | Target::FirstPerson
         | Target::DarnerMouse
+        | Target::ScreenEffect(_)
         | Target::Field { .. }
         | Target::OutputSize { .. } => String::new(),
     }
@@ -723,6 +738,18 @@ pub(crate) fn discord_texts_changed() {
     }
 }
 
+/// Whether this run keeps one of the title's screen effects (the environment
+/// variable's value, else the file's at start; kept by default).
+pub fn screen_effect_kept(effect: ScreenEffect) -> bool {
+    let guard = state();
+    let Some(s) = guard.as_ref() else { return true };
+    s.opts
+        .iter()
+        .find(|o| o.def.target == Target::ScreenEffect(effect))
+        .and_then(Opt::written)
+        .is_none_or(|v| v >= 0.5)
+}
+
 /// The title's settings manager is hooked: its apply always, its update's
 /// condition if `live` (else every change waits for the next start).
 pub fn hooked(manager: &'static SettingsManager, live: bool) {
@@ -882,6 +909,7 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
             | Target::FrameGeneration
             | Target::FrameGenerator
             | Target::TextureDetail
+            | Target::ScreenEffect(_)
             | Target::FirstPerson
             | Target::DarnerMouse
             | Target::Language
@@ -936,6 +964,7 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
             | Target::FrameGeneration
             | Target::FrameGenerator
             | Target::TextureDetail
+            | Target::ScreenEffect(_)
             | Target::FirstPerson
             | Target::DarnerMouse
             | Target::Language

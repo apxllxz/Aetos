@@ -25,7 +25,7 @@ use std::sync::{Mutex, OnceLock};
 
 use larp_pipeline::{Cache, Converter};
 use larp_shader::emit::key::Manifest;
-use larp_shader::emit::{HostShader, StaticSampler, UserData};
+use larp_shader::emit::{HostShader, StaticSampler, Strips, UserData};
 use larp_shader::resource::RootIndexedView;
 use larp_shader::{HwStage, RootType};
 
@@ -437,18 +437,100 @@ fn translation(
     id: &'static str,
     translate: impl Fn(&[u8]) -> Result<HostShader, String> + Send + Sync,
 ) -> Result<HostShader, String> {
-    match CACHE.get() {
+    let strips = postfx_strips(container);
+    let translate = |c: &[u8]| larp_shader::emit::with_postfx_strips(strips, || translate(c));
+    let out = match CACHE.get() {
         Some(cache) => cached(
             cache,
             id,
             build(),
             larp_shader::emit::host_uses_wave32(),
             larp_shader::emit::differs_by_diagnostics(container),
-            &larp_shader::emit::rules_for(container),
+            &postfx_key(larp_shader::emit::rules_for(container), strips),
             container,
             translate,
         ),
         None => translate(container),
+    };
+    if strips.any() {
+        stripped(container, id, strips, &out);
+    }
+    out
+}
+
+/// Whether each screen effect is kept (`ask_vignette`); kept unless asked otherwise.
+static KEEP_VIGNETTE: AtomicBool = AtomicBool::new(true);
+
+/// The screen effects left out, as they were asked at the first translation.
+static ASKED: OnceLock<Strips> = OnceLock::new();
+
+/// Keeps the vignette of the title's final composite (`kept`) or leaves it out
+/// (`vignette = off`, `LARP_VIGNETTE=0`). Read once at the first translation.
+pub fn ask_vignette(kept: bool) {
+    KEEP_VIGNETTE.store(kept, Ordering::Relaxed);
+    if let Some(&asked) = ASKED.get()
+        && asked.vignette == kept
+    {
+        tracing::warn!(
+            row = "vignette",
+            kept,
+            "screen effects: asked after the first translation, it takes effect at the next start"
+        );
+    }
+}
+
+fn strips_of(vignette: bool) -> Strips {
+    Strips {
+        vignette: !vignette,
+    }
+}
+
+fn postfx_asked() -> Strips {
+    *ASKED.get_or_init(|| {
+        let strips = strips_of(KEEP_VIGNETTE.load(Ordering::Relaxed));
+        if strips.vignette {
+            tracing::info!(
+                vignette = !strips.vignette,
+                "screen effects: vignette left out of composite shader translations"
+            );
+        }
+        strips
+    })
+}
+
+/// The screen effects left out of `container`'s program.
+pub(crate) fn postfx_strips(container: &[u8]) -> Strips {
+    larp_shader::emit::postfx_strips_for(container, postfx_asked())
+}
+
+/// Mixes `strips` into `rules` only when an effect is actually left out, so
+/// shaders unaffected by the toggle keep their existing cache keys.
+fn postfx_key(rules: [u8; 32], strips: Strips) -> [u8; 32] {
+    if !strips.any() {
+        return rules;
+    }
+    let mut h = blake3::Hasher::new();
+    h.update(b"postfx");
+    h.update(&rules);
+    h.update(&[u8::from(strips.vignette)]);
+    *h.finalize().as_bytes()
+}
+
+fn stripped(container: &[u8], id: &'static str, strips: Strips, out: &Result<HostShader, String>) {
+    let hash = larp_shader::emit::code_key(container);
+    match out {
+        Ok(_) => tracing::info!(
+            hash = %format!("{hash:016x}"),
+            variant = id,
+            vignette = !strips.vignette,
+            "screen effects: shader translated with vignette removed"
+        ),
+        Err(e) => tracing::warn!(
+            hash = %format!("{hash:016x}"),
+            variant = id,
+            error = %e,
+            "screen effects: shader with vignette removed failed to translate"
+        ),
     }
 }
 
@@ -828,5 +910,21 @@ mod tests {
         assert_eq!(due.len() as u64, SPOT_CHECKS);
         assert_eq!(due[..3], [10, 1010, 2010]);
         assert_eq!(*due.last().unwrap(), 15_010);
+    }
+
+    #[test]
+    fn postfx_key_only_changes_when_a_strip_is_active() {
+        let none = Strips::default();
+        assert_eq!(postfx_key([7; 32], none), [7; 32]);
+        assert_eq!(postfx_key([0; 32], none), [0; 32]);
+        let stripped_key = postfx_key([7; 32], Strips { vignette: true });
+        assert_ne!(stripped_key, [7; 32]);
+        assert_ne!(postfx_key([8; 32], Strips { vignette: true }), stripped_key);
+    }
+
+    #[test]
+    fn strips_of_maps_vignette_toggle() {
+        assert!(!strips_of(true).any());
+        assert_eq!(strips_of(false), Strips { vignette: true });
     }
 }

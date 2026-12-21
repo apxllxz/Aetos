@@ -1109,4 +1109,17 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn screen_effect_settings_have_valid_labels_and_about() {
+        for key in ["vignette", "aim_vignette"] {
+            let def = larp_game::settings::SETTINGS
+                .iter()
+                .find(|s| s.key == key)
+                .expect(key);
+            assert!(def.about.starts_with("Experimental"), "{key}");
+            assert!(def.label.chars().count() <= 24, "{key}: {}", def.label);
+            assert!(def.about.chars().count() <= 140, "{key}: {}", def.about);
+        }
+    }
 }

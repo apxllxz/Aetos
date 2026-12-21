@@ -53,7 +53,10 @@ pub const SOURCES: &str = env!("LARP_SHADER_SOURCES");
 pub const SOURCE_FILES: &str = env!("LARP_SHADER_SOURCE_FILES");
 
 /// The switches the translation of a shader reads (`LARP_...`): part of
-/// what a kept translation was made with.
+/// what a kept translation was made with. `LARP_VIGNETTE` (and its `F10` row)
+/// is not among them: the translator reads none of it, `larp-gpu`'s
+/// `shader_cache` reads it from settings and keys only the programs it changes
+/// ([`emit::with_postfx_strips`]).
 pub const SWITCHES: &[&str] = &[
     "LARP_BVH_FENCES",
     "LARP_DEFER_DISCARDS",

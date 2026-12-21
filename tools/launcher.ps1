@@ -10,7 +10,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$AetosVersion     = '1.9.19'
+$AetosVersion     = '1.9.20'
 $AetosRepo        = 'apxllxz/Aetos'
 $AetosReleasesApi = "https://api.github.com/repos/$AetosRepo/releases/latest"
 Add-Type -AssemblyName PresentationFramework
@@ -215,6 +215,8 @@ $lowLagsRaw  = @(
 $lowLags     = Only-For-Card $lowLagsRaw $notHere $lagNow
 $textures    = @(@('Full (default)', 'full'), @('1 level down (8 GB VRAM)', '1 level down'), @('2 levels down', '2 levels down'))
 $blurs       = @(@('Game default', 'default'), @('Off', 'off'), @('On', 'on'))
+$vignettes   = @(@('On (default)', 'on'), @('Off (remove vignette)', 'off'))
+$aimVignettes = @(@('On (default)', 'on'), @('Off (no aim/speed vignette)', 'off'))
 $mouseChoices = @(@('Off (gamepad)', 'off'), @('On (1:1 mouse & keyboard)', 'on'))
 $mouseNow    = if ((Get-Opt 'darner_mouse' 'default') -in 'on', 'off') { Get-Opt 'darner_mouse' 'off' } else { Get-Set 'darner_mouse' 'off' }
 $prompts     = @(@('Auto (follows last device)', 'auto'), @('Keyboard key caps', 'keys'), @('PlayStation symbols', 'playstation'), @('Xbox (default)', 'xbox'))
@@ -826,7 +828,7 @@ function Discover-Mods {
                             <Image Name="LogoImg" Width="38" Height="26" Stretch="Uniform" VerticalAlignment="Center" Margin="2,0,10,0"/>
                             <TextBlock Text="AETOS" FontSize="17" FontWeight="SemiBold" Foreground="#F6F8FC" VerticalAlignment="Center"/>
                             <Border DockPanel.Dock="Right" HorizontalAlignment="Right" CornerRadius="6" Background="#16FFFFFF" BorderBrush="#24FFFFFF" BorderThickness="1" Padding="7,2" VerticalAlignment="Center">
-                                <TextBlock Name="TxtVersionBadge" Text="1.9.19" FontSize="11" FontWeight="SemiBold" Foreground="#D4DAE6"/>
+                                <TextBlock Name="TxtVersionBadge" Text="1.9.20" FontSize="11" FontWeight="SemiBold" Foreground="#D4DAE6"/>
                             </Border>
                         </DockPanel>
                     </Border>
@@ -920,7 +922,7 @@ function Discover-Mods {
                                     </Grid.ColumnDefinitions>
                                     <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,16,0">
                                         <Border HorizontalAlignment="Left" CornerRadius="5" Background="#16FFFFFF" BorderBrush="#26FFFFFF" BorderThickness="1" Padding="8,2" Margin="0,0,0,8">
-                                            <TextBlock Text="AETOS 1.9.19 · XBOX SERIES LAYER" FontSize="10" FontWeight="SemiBold" Foreground="#B8C4D8"/>
+                                            <TextBlock Text="AETOS 1.9.20 · XBOX SERIES LAYER" FontSize="10" FontWeight="SemiBold" Foreground="#B8C4D8"/>
                                         </Border>
                                         <TextBlock Text="Grand Theft Auto VI" FontSize="22" FontWeight="Bold" Foreground="#F8FAFC"/>
                                         <TextBlock Name="TxtGpuInfo" FontSize="12" Foreground="#9EA8B8" Margin="0,4,0,12" TextWrapping="Wrap"/>
@@ -1361,6 +1363,8 @@ $cFrameGen = Add-WpfChoice $pUpscale 'Frame generation'  $fgs         (Index-Of 
 $cLag      = Add-WpfChoice $pUpscale 'Low latency'       $lowLags     (Index-Of $lowLags $lagNow) 'AMD Anti-Lag 2 or NVIDIA Reflex.'
 $cTex      = Add-WpfChoice $pDetail  'Texture detail'    $textures    (Index-Of $textures (Get-Set 'texture_detail' 'full')) 'Lower only on 8 GB VRAM cards.'
 $cBlur     = Add-WpfChoice $pDetail  'Motion blur'       $blurs       (Index-Of $blurs ($(if ($gameSet.ContainsKey('motion_blur')) { $gameSet['motion_blur'] } else { 'default' }))) 'Camera motion blur.'
+$cVignette = Add-WpfChoice $pDetail  'Vignette'          $vignettes   (Index-Of $vignettes (Get-Set 'vignette' 'on')) 'Removes fixed corner vignette from the composite shader (requires shader re-translation once).'
+$cAimVig   = Add-WpfChoice $pDetail  'Aim/speed vignette' $aimVignettes (Index-Of $aimVignettes (Get-Set 'aim_vignette' 'on')) 'Removes dark vignette while aiming or driving fast (build 1.0.2.1).'
 
 # --- Populate Controls page ---
 $pCtrlTop = $win.FindName('PanelCtrlTop')
@@ -1794,6 +1798,8 @@ function Save-Choices {
         reflex              = $(if ($lag -eq 'reflex') { 'on' } elseif ($lag -eq 'boost') { 'boost' } else { 'off' })
         texture_detail      = $textures[$cTex.SelectedIndex][1]
         motion_blur         = $blurs[$cBlur.SelectedIndex][1]
+        vignette            = $vignettes[$cVignette.SelectedIndex][1]
+        aim_vignette        = $aimVignettes[$cAimVig.SelectedIndex][1]
         first_person        = $firsts[$cFirst.SelectedIndex][1]
         darner_mouse        = $mouseChoices[$cMouse.SelectedIndex][1]
         language            = $languages[$cLang.SelectedIndex][1]
