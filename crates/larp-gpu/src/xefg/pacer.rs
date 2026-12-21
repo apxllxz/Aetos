@@ -195,7 +195,10 @@ impl JitterBufferClock {
     pub const CADENCE_CLAMP: f64 = 2.0;
     pub const LATE_BOOST_MIN_NS: i64 = 500_000;
     pub const LATE_BOOST_MAX_NS: i64 = 1_000_000;
-    pub const LATE_BOOST_MAX_FRAC: f64 = 0.20;
+    pub const LATE_BOOST_MAX_FRAC: f64 = 0.08;
+    pub const LATE_BOOST_ABS_MAX_NS: i64 = 2_000_000; // 2.0 ms hard cap
+    pub const HIGH_MULT_CUSHION_MAX_FRAC: f64 = 0.30;
+    pub const HIGH_MULT_CUSHION_ABS_MAX_NS: i64 = 20_000_000; // 20 ms cap for 3x-6x FG
     pub const CLEAN_FIRSTS_TO_RELAX: u32 = 60;
 
     pub fn new() -> Self {
@@ -381,7 +384,12 @@ impl JitterBufferClock {
                 let frac = self.buffer_fraction(outputs);
                 let base_target = (frac * batch_ns) as i64;
                 let prod_need = self.prod_p90().saturating_add(Self::PROD_MARGIN_NS);
-                let ceiling = (0.50 * batch_ns) as i64;
+                let ceiling = if outputs >= 3 {
+                    ((Self::HIGH_MULT_CUSHION_MAX_FRAC * batch_ns) as i64)
+                        .min(Self::HIGH_MULT_CUSHION_ABS_MAX_NS)
+                } else {
+                    (0.50 * batch_ns) as i64
+                };
                 self.target_ns = base_target
                     .max(prod_need)
                     .saturating_add(self.late_boost_ns)
@@ -436,11 +444,15 @@ impl JitterBufferClock {
         // the added latency back gradually instead of leaving it forever.
         if first && self.interval > 0.0 {
             let batch_ns = self.interval * f64::from(outputs);
-            let ceiling = (Self::LATE_BOOST_MAX_FRAC * batch_ns) as i64;
+            let boost_ceiling = ((Self::LATE_BOOST_MAX_FRAC * batch_ns) as i64)
+                .min(Self::LATE_BOOST_ABS_MAX_NS);
             let step =
                 ((batch_ns / 48.0) as i64).clamp(Self::LATE_BOOST_MIN_NS, Self::LATE_BOOST_MAX_NS);
-            if out.late {
-                self.late_boost_ns = self.late_boost_ns.saturating_add(step).min(ceiling);
+            if out.hitch {
+                self.late_boost_ns = self.late_boost_ns.saturating_sub(step).max(0);
+                self.clean_firsts = 0;
+            } else if out.late {
+                self.late_boost_ns = self.late_boost_ns.saturating_add(step).min(boost_ceiling);
                 self.clean_firsts = 0;
             } else if target > 0 {
                 self.clean_firsts = self.clean_firsts.saturating_add(1);
@@ -1752,9 +1764,12 @@ mod tests {
         assert!(clock.late_boost_ns > 0);
         assert!(clock.target_ns > baseline_target);
         let batch_ns = clock.interval * 4.0;
-        let boost_ceiling = (JitterBufferClock::LATE_BOOST_MAX_FRAC * batch_ns) as i64;
+        let boost_ceiling = ((JitterBufferClock::LATE_BOOST_MAX_FRAC * batch_ns) as i64)
+            .min(JitterBufferClock::LATE_BOOST_ABS_MAX_NS);
+        let target_ceiling = ((JitterBufferClock::HIGH_MULT_CUSHION_MAX_FRAC * batch_ns) as i64)
+            .min(JitterBufferClock::HIGH_MULT_CUSHION_ABS_MAX_NS);
         assert!(clock.late_boost_ns <= boost_ceiling);
-        assert!(clock.target_ns <= (0.5 * batch_ns) as i64);
+        assert!(clock.target_ns <= target_ceiling);
 
         // Put the clock's cursor where an on-time first can meet the boosted
         // slot, then feed clean batches. The extra is handed back only after
@@ -1780,6 +1795,27 @@ mod tests {
             }
         }
         assert!(clock.late_boost_ns < before);
+
+        // During a hitch storm, late_boost_ns must decay instead of growing.
+        let before_hitch = boost_ceiling;
+        clock.late_boost_ns = before_hitch;
+        let mut h_t = t;
+        for _ in 0..5 {
+            let first = clock.plan(h_t + 30_000_000, h_t, true, 4, clock.slot(true));
+            let mut prev = first.ns;
+            for _ in 1..4 {
+                prev = clock
+                    .plan(prev + 300_000, 0, false, 4, clock.slot(false))
+                    .ns;
+            }
+            h_t += batch * 3;
+        }
+        assert!(
+            clock.late_boost_ns <= before_hitch,
+            "hitch storm must not grow late_boost_ns ({} > {})",
+            clock.late_boost_ns,
+            before_hitch
+        );
     }
 
     #[test]

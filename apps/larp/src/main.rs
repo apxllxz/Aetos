@@ -8,6 +8,7 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 mod advisor;
 mod agility;
+mod aim_selection;
 mod census;
 mod copyback;
 mod first_person_fov;

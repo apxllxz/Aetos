@@ -338,10 +338,12 @@ fn resolve_buffer(resource: usize, out: &mut Vec<ID3D12Resource>) -> bool {
         && hf_start < end
         && hf_start.saturating_add(hf_len) > start
     {
-        if crate::heapfeed::copy_holding(start, size).is_some_and(|s| s.has_element_aliases()) {
+        push_unique(&fed);
+        if let Some(copy) = crate::heapfeed::copy_holding(start, size)
+            && !copy.for_each_element_alias(&mut push_unique)
+        {
             return false;
         }
-        push_unique(&fed);
     }
     if !crate::shadow::for_each_overlapping(start, size, |buf| push_unique(buf)) {
         return false;

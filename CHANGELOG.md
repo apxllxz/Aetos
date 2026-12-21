@@ -3,6 +3,17 @@
 Changes of this fork (`iceboerg00/larp-amd`) on top of [gamingwithhomie/larp](https://github.com/gamingwithhomie/larp).
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.9.22] – 2026-12-21
+
+Corrige as quedas rápidas e frequentes de FPS identificadas no `play.log` da `1.9.21` (explosão de 4,5× nas barreiras `global` e oscilação de contrapressão no pacer XeMFG 4x), e porta o PR #5190 do `skuza-oss/vodka`. Sem alterações em `crates/larp-shader/` ou `shaders/replace/` (zero recompilação de shaders).
+
+### Fixed
+- **Barreiras `global` de 662/f → narrow buffer barriers (`crates/larp-gpu/src/shadow.rs`, `crates/larp-gpu/src/barriers.rs`):** `Shadow::fed_copy` (`heapfeed`) cria aliases `on_element` em `lines.made` (tipicamente 1–3 buffers), e o antigo `has_element_aliases()` fazia TODA barreira de buffer que tocava o `heapfeed` (650–950/f) cair para `D3D12_GLOBAL_BARRIER` (vs. 148/f na `1.9.10`), drenando os 72 CUs da RX 6800 XT. Agora `for_each_element_alias` inclui diretamente o buffer principal e seus aliases (até limite de segurança de 8) em `D3D12_BUFFER_BARRIER` direcionadas.
+- **Oscilação de backpressure do XeMFG 4x (`crates/larp-gpu/src/xefg/pacer.rs`):** `late_boost` podia subir até `3,77 ms` e `cushion target` até `37,5 ms` (`0.50 * batch_ns`), saturando a swap chain de 8 buffers e alternando frames de `3 ms` e `128 ms` (`hitches` 13 → 86 em 40 s). Limitado `late_boost` a `min(8% batch, 2,0 ms)`, teto do cushion em 3x–6x FG a `min(30% batch, 20 ms)`, e decaimento de `late_boost` durante tempestades de hitch.
+
+### Added
+- **Porte de `skuza-oss/vodka` PR #5190 (`apps/larp/src/aim_selection.rs`):** limita a margem temporária e escala de seleção de cena ao mirar e durante o retorno do zoom de 35° (até 400 ms ou recuperação nativa), evitando picos de streaming e frame time.
+
 ## [1.9.21] – 2026-12-21
 
 Porta 5 controles ao vivo de gameplay e desempenho do `skuza-oss/vodka` (build `1.0.2.1`), acessíveis no menu **F10** (`Picture`), `settings.ini` e **Launcher**, sem alterar `crates/larp-shader/` nem `shaders/replace/`.

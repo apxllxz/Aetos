@@ -218,6 +218,8 @@ pub fn run(
     dlss(&hash, &image)?;
     crate::hooks::view_pool_free(&hash, image.base());
     crate::hooks::stream_band_choice(&hash, image.base());
+    // SAFETY: this is the image for the verified hash, before spawn_main.
+    unsafe { crate::aim_selection::install(&hash, image.base()) };
     crate::hooks::settings(&hash, image.base());
     crate::hooks::aim_vignette(&hash, image.base());
     crate::hooks::first_person(&hash, image.base());
