@@ -3,6 +3,17 @@
 Changes of this fork (`iceboerg00/larp-amd`) on top of [gamingwithhomie/larp](https://github.com/gamingwithhomie/larp).
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.9.14] – 2026-12-21
+
+Hotfix crítico para o congelamento da compilação de pipelines na 1.9.13 e correção do hook `GateStore`.
+
+### Fixed
+- **Panic em `remap_mesh_sig_ids` matando os 16 workers `larp-pipelines-*` (`bitcode.rs:429`):** após `opt::drop_unused_functions()` encolher `self.funcs`, `Module::remap_mesh_sig_ids` (usado por `MeshOutputPruning`) percorria todo `self.insts`, incluindo instruções mortas já removidas dos blocos com índices de função obsoletos (`index out of bounds: the len is 14 but the index is 14`). Agora percorre apenas instruções vivas em `self.blocks` com checagem segura via `.get(...)` e `usize::try_from`.
+- **Hook `GateStore` recusado (`0x44_B6B0`):** `entry` em `crates/larp-game/src/hooks.rs` foi reduzido de 23 bytes (acima do limite de 19 bytes de `larp_loader::detour` e contendo `jz +10`) para apenas a primeira instrução completa (`mov rax, [rip+0x0719bf19]`, 7 bytes, `rip_relative: &[3]`), ativando o despertar imediato via `Condvar`.
+
+### Validation
+- `cargo test --workspace`: 0 falhas em todas as crates e doc-tests (incluindo o novo teste de regressão `remap_mesh_sig_ids_skips_dead_insts_with_stale_func_indices`; `larp-shader` 65/65).
+
 ## [1.9.13] – 2026-12-21
 
 Promoção do conjunto completo de 94 shaders HLSL SM 6.6 de substituição (`replace-pr1029`) para o caminho padrão `shader-replace/`, motor dual-variant `.w64.dxil` com seleção automática de Wave64 para RDNA 2+ e 6 upgrades nativos `AETOS_WAVE64`.

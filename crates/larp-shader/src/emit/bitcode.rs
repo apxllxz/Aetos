@@ -419,26 +419,33 @@ impl Module {
         prim_map: &[Option<u32>],
     ) {
         let mut updates: Vec<(usize, u32)> = Vec::new();
-        for (idx, inst) in self.insts.iter().enumerate() {
-            let Op::Call(func, args) = &inst.op else {
-                continue;
-            };
-            if args.len() < 2 {
-                continue;
-            }
-            let name = self.funcs[*func as usize].name.as_str();
-            let map = if name.starts_with("dx.op.storeVertexOutput.") {
-                vertex_map
-            } else if name.starts_with("dx.op.storePrimitiveOutput.") {
-                prim_map
-            } else {
-                continue;
-            };
-            if let Some(old_id) = self.int_value(args[1])
-                && let Some(Some(new_id)) = map.get(old_id as usize)
-                && *new_id != old_id as u32
-            {
-                updates.push((idx, *new_id));
+        for blk in &self.blocks {
+            for &id in &blk.body {
+                let idx = id as usize;
+                let Op::Call(func, args) = &self.insts[idx].op else {
+                    continue;
+                };
+                if args.len() < 2 {
+                    continue;
+                }
+                let Some(f) = self.funcs.get(*func as usize) else {
+                    continue;
+                };
+                let name = f.name.as_str();
+                let map = if name.starts_with("dx.op.storeVertexOutput.") {
+                    vertex_map
+                } else if name.starts_with("dx.op.storePrimitiveOutput.") {
+                    prim_map
+                } else {
+                    continue;
+                };
+                if let Some(old_id) = self.int_value(args[1])
+                    && let Ok(old_idx) = usize::try_from(old_id)
+                    && let Some(Some(new_id)) = map.get(old_idx)
+                    && *new_id != old_id as u32
+                {
+                    updates.push((idx, *new_id));
+                }
             }
         }
         for (idx, new_id) in updates {
@@ -1880,6 +1887,46 @@ mod declaration_cache_tests {
             let existing = m.int_const(word, i64::from(value as i32));
             assert_eq!(m.i32(value), existing);
             assert_eq!(m.i32(value), existing);
+        }
+    }
+
+    #[test]
+    fn remap_mesh_sig_ids_skips_dead_insts_with_stale_func_indices() {
+        let mut m = Module::default();
+        let void = m.void();
+        let i32_ty = m.int(32);
+        let main_ty = m.func_ty(void, vec![]);
+        m.function("main", main_ty, None, true);
+        let store_ty = m.func_ty(void, vec![i32_ty, i32_ty]);
+        let store_vtx = m.function("dx.op.storeVertexOutput.f32", store_ty, None, false);
+        let dead_ty = m.func_ty(void, vec![i32_ty, i32_ty]);
+        let dead_fn = m.function("dx.op.storePrimitiveOutput.f32", dead_ty, None, false);
+
+        let entry = m.new_block();
+        let op = m.i32(169);
+        let old_sig = m.i32(1);
+        let live_call = m.call(entry, store_vtx, vec![op, old_sig]);
+        let dead_call = m.call(entry, dead_fn, vec![op, old_sig]);
+        m.terminate(entry, Term::Ret);
+
+        // Simulate optimization removing the dead call from its block while
+        // leaving the orphaned Op::Call in self.insts, then shrinking self.funcs
+        // (as `opt::drop_unused_functions` does).
+        let V::Inst(dead_id) = dead_call else {
+            panic!("expected inst");
+        };
+        m.blocks[entry].body.retain(|&id| id != dead_id);
+        m.funcs.pop();
+        assert_eq!(m.funcs.len(), 2);
+        assert!(matches!(m.insts[dead_id as usize].op, Op::Call(2, _)));
+
+        m.remap_mesh_sig_ids(&[None, Some(0)], &[]);
+        let V::Inst(live_id) = live_call else {
+            panic!("expected inst");
+        };
+        match &m.insts[live_id as usize].op {
+            Op::Call(_, args) => assert_eq!(m.int_value(args[1]), Some(0)),
+            other => panic!("expected Op::Call, got {other:?}"),
         }
     }
 }
