@@ -125,8 +125,8 @@ if ($opt['byte_views'] -notin 'default', 'off') {
 if ($opt['shader_replace'] -notin 'on', 'off', 'pr1029') {
     throw "${ini}: shader_replace is on, off or pr1029, not $($opt['shader_replace'])"
 }
-if ($opt['async_compute'] -notin 'on', 'off') {
-    throw "${ini}: async_compute is on or off, not $($opt['async_compute'])"
+if ($opt['async_compute'] -notin 'on', 'off', 'direct') {
+    throw "${ini}: async_compute is on, off or direct, not $($opt['async_compute'])"
 }
 
 # Intel XeSS frame generation: Intel's own SDK release, fetched once into bin\xess when xess_fg asks for it
@@ -158,14 +158,22 @@ $xess = $opt['xess_fg'] -ne 'off' -and (Get-Xess)
 
 # Only these switches: none taken over from the shell this is started in.
 Get-ChildItem env:LARP_* | ForEach-Object { Remove-Item "env:$($_.Name)" }
-# Hardware Async Compute (5 workers keeps title async compute ON inside the 12
-# context track slots; set async_compute = off in options.ini for 8 workers).
+Get-ChildItem env:AETOS_* -ErrorAction SilentlyContinue | ForEach-Object { Remove-Item "env:$($_.Name)" }
+# Host hardware Async Compute queue (D3D12_COMMAND_LIST_TYPE_COMPUTE) stays ON
+# by default as in Aetos 1.9.9/1.9.10 so the title's compute queues run on RDNA
+# ACEs even while title-side subrender async compute is off (8 safe workers).
+# - off (default): 8 workers + host D3D12 COMPUTE queue ON (1.9.9/1.9.10 validated baseline)
+# - on:            5 workers (title async compute ON) + host D3D12 COMPUTE queue ON
+# - direct:        8 workers + host COMPUTE queue forced back to DIRECT (diagnostic fallback)
 if ($opt['async_compute'] -eq 'on') {
     $env:LARP_SUBRENDER_WORKERS = '5'
     $env:AETOS_ASYNC_COMPUTE = '1'
-} else {
+} elseif ($opt['async_compute'] -eq 'direct') {
     $env:LARP_SUBRENDER_WORKERS = '8'
     $env:AETOS_ASYNC_COMPUTE = '0'
+} else {
+    $env:LARP_SUBRENDER_WORKERS = '8'
+    $env:AETOS_ASYNC_COMPUTE = '1'
 }
 # Heavy per-pass and per-call timing is a diagnostic, not a default: on this
 # GPU it measured thousands of timestamp queries and CPU trace records a frame.

@@ -3,6 +3,27 @@
 Changes of this fork (`iceboerg00/larp-amd`) on top of [gamingwithhomie/larp](https://github.com/gamingwithhomie/larp).
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.9.19] – 2026-12-21
+
+Corrige a regressão de FPS da `1.9.16–1.9.18` (`~17,7 FPS` vs `~24,0–24,5 FPS` na `1.9.10` com a mesma cena e configurações), restaurando a fila de hardware `D3D12_COMMAND_LIST_TYPE_COMPUTE` da `1.9.9/1.9.10` mesmo com `async_compute = off`. Não altera `crates/larp-shader/` nem `shaders/replace/` (0% recompilação de shaders).
+
+### Fixed
+- **Restaurada a fila de hardware `D3D12_COMMAND_LIST_TYPE_COMPUTE` do host (`tools/dist/bin/launch.ps1`):** desde a `1.9.16`, `async_compute = off` definia `AETOS_ASYNC_COMPUTE=0` junto com `LARP_SUBRENDER_WORKERS=8`, desligando não apenas o async compute interno do título, mas também a fila `COMPUTE` de hardware nos ACEs da RX 6800 XT (rebaixando as 4 compute queues do jogo para uma fila `DIRECT` serializada). Agora:
+  - `off` (padrão): `8` workers estáveis + `AETOS_ASYNC_COMPUTE=1` (baseline validado da `1.9.9/1.9.10`, sem os 16 warnings de value wait não atendidos na fila compute e sem os picos de `XeLL waited` de `20–32 ms`).
+  - `on`: `5` workers (async compute interno do título ligado) + `AETOS_ASYNC_COMPUTE=1`.
+  - `direct`: novo fallback diagnóstico (`8` workers + `AETOS_ASYNC_COMPUTE=0`, forçando fila `DIRECT`).
+- **Limpeza de variáveis `AETOS_*` no launcher (`tools/dist/bin/launch.ps1`):** evita vazamento de flags `AETOS_*` do ambiente do shell.
+
+### Kept
+- Todas as correções de VRAM da `1.9.17` (`KEPT_CEILING_BELOW = 14 GiB`, trim contínuo, guard responsivo com recuperação `2 → 1 → 0`, liberação de heaps vazios sob pressão).
+- Todas as otimizações seguras do Vodka v0.8.0 + PR #3431 da `1.9.18` (`watch.rs`, `dstorage.rs`, `mips.rs`).
+- `LARP_SHADER_OPT=0x1FF` inalterado (cache de shaders 100% reaproveitado).
+
+### Validation
+- `git diff aetos-1.9.10..HEAD -- crates/larp-shader shaders/replace` vazio.
+- Validação de sintaxe PowerShell (`launch.ps1` e `launcher.ps1` com BOM UTF-8).
+- `cargo test --workspace` e `cargo build --release -p larp`.
+
 ## [1.9.18] – 2026-12-21
 
 Remove todos os resíduos experimentais do PengVIn, reverte o ajuste de `4 MiB` committed no `shim.cpp` (que dobrou o `avg_prep` na `1.9.17`) e porta otimizações seguras de CPU e streaming do `skuza-oss/vodka` (v0.8.0 e PR #3431). Não altera `crates/larp-shader/` nem `shaders/replace/` (0% recompilação de shaders).
