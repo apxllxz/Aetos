@@ -117,7 +117,12 @@ static HRESULT place(Heaps* heaps, ID3D12Device* device, const D3D12_RESOURCE_DE
     const int target = (desc->Flags & (D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL)) != 0;
     D3D12MA::Allocation* piece = nullptr;
     HRESULT hr;
-    const UINT64 committed_over = target ? heaps->block : (heaps->block < XLARGE_MOST ? heaps->block : XLARGE_MOST);
+    // Keep at least 4 textures per pool block so a single large non-RT streamed
+    // texture never pins a mostly-empty 16 MiB block in VRAM when mip0 drops.
+    const UINT64 quarter_block = heaps->block / 4;
+    const UINT64 non_rt_committed_over =
+        quarter_block <= LARGE_MOST ? LARGE_MOST : (quarter_block < XLARGE_MOST ? quarter_block : XLARGE_MOST);
+    const UINT64 committed_over = target ? heaps->block : non_rt_committed_over;
     if (info->SizeInBytes > committed_over) {
         D3D12MA::ALLOCATION_DESC own = {};
         own.HeapType = D3D12_HEAP_TYPE_DEFAULT;

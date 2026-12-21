@@ -190,6 +190,7 @@ fn look() -> (Option<Figures>, u64) {
     let (figures, heaps) = (l.figures, l.heaps);
     drop(l);
     if let (Some(f), Some([_, _, _, shared_used])) = (figures, vm) {
+        OVER_TARGET.store(f.used >= f.target(), Relaxed);
         if f.used > f.target() {
             add(LOOKS_OVER, 1);
         }
@@ -277,20 +278,24 @@ const MOST_TEXTURE_DROP: u32 = 2;
 
 /// Automatic VRAM overflow relief (`AETOS_VRAM_GUARD`, on by default; set to
 /// `0` to disable). When local VRAM nears or exceeds DXGI budget (or shared
-/// system RAM spill climbs past 2 GiB) for 3 seconds, temporarily steps
+/// system RAM spill climbs past 2 GiB) for 2 seconds, temporarily steps
 /// streamed textures down by 1 mip band and signals `crate::mips` to flush
-/// kept-texture cache. Recovers after 15 seconds comfortably below target.
+/// kept-texture cache. Escalates to 2 bands after 4 seconds of sustained
+/// pressure or immediately once usage exceeds budget by 128 MiB. Recovers
+/// gradually (2 -> 1 -> 0) after 15 seconds comfortably below target per step.
 static AUTO_DROP: AtomicU64 = AtomicU64::new(0);
+static OVER_TARGET: AtomicBool = AtomicBool::new(false);
 static EMERGENCY_TRIM: AtomicBool = AtomicBool::new(false);
 
-const GUARD_MARGIN_BYTES: u64 = 256 << 20;
+const GUARD_MARGIN_BYTES: u64 = 512 << 20;
+const GUARD_SEVERE_OVER_BYTES: u64 = 128 << 20;
 const GUARD_SHARED_HIGH_BYTES: u64 = 2 << 30;
 const GUARD_SHARED_LOW_BYTES: u64 = 1536 << 20;
 const GUARD_RECOVER_HEADROOM: u64 = 768 << 20;
-const GUARD_ENGAGE_SECS: Duration = Duration::from_secs(3);
+const GUARD_ENGAGE_SECS: Duration = Duration::from_secs(2);
 /// Se o primeiro corte de um mip não tirar o uso da faixa de alerta, corta um segundo mip.
 /// O log real ficou 27 minutos acima do orçamento com `AUTO_DROP=1`.
-const GUARD_ESCALATE_SECS: Duration = Duration::from_secs(6);
+const GUARD_ESCALATE_SECS: Duration = Duration::from_secs(4);
 const GUARD_RECOVER_SECS: Duration = Duration::from_secs(15);
 
 #[derive(Debug, Default)]
@@ -336,13 +341,16 @@ impl VramGuard {
         } else {
             self.high_since = None;
             // O primeiro corte (flush + -1 banda) não é suficiente se o uso continuar
-            // colado no orçamento. Só escala com pressão sustentada, não num pico curto.
+            // colado no orçamento. Só escala com pressão sustentada (ou estouro severo).
             if self.level < 2 {
                 if high {
+                    let severe_over =
+                        f.used > f.budget.saturating_add(GUARD_SEVERE_OVER_BYTES);
                     let since = *self.escalate_since.get_or_insert(now);
-                    if now.duration_since(since) >= GUARD_ESCALATE_SECS {
+                    if severe_over || now.duration_since(since) >= GUARD_ESCALATE_SECS {
                         self.level = 2;
                         self.escalate_since = None;
+                        self.low_since = None;
                         return (true, true, self.level);
                     }
                 } else {
@@ -352,10 +360,14 @@ impl VramGuard {
             if low {
                 let since = *self.low_since.get_or_insert(now);
                 if now.duration_since(since) >= GUARD_RECOVER_SECS {
-                    self.active = false;
-                    self.level = 0;
                     self.low_since = None;
                     self.escalate_since = None;
+                    if self.level > 1 {
+                        self.level -= 1;
+                        return (true, true, self.level);
+                    }
+                    self.active = false;
+                    self.level = 0;
                     return (true, false, 0);
                 }
             } else {
@@ -395,15 +407,25 @@ fn vram_guard_tick(now: Instant, f: Figures, shared_used: u64) {
     };
     if changed {
         if active {
-            AUTO_DROP.store(u64::from(level), Relaxed);
-            EMERGENCY_TRIM.store(true, Relaxed);
-            tracing::warn!(
-                local_mb = f.used >> 20,
-                budget_mb = f.budget >> 20,
-                shared_mb = shared_used >> 20,
-                auto_drop = level,
-                "card memory: VRAM guard relief (flushing mip cache + stepping streamed textures)"
-            );
+            let prev = AUTO_DROP.swap(u64::from(level), Relaxed);
+            if u64::from(level) > prev {
+                EMERGENCY_TRIM.store(true, Relaxed);
+                tracing::warn!(
+                    local_mb = f.used >> 20,
+                    budget_mb = f.budget >> 20,
+                    shared_mb = shared_used >> 20,
+                    auto_drop = level,
+                    "card memory: VRAM guard relief (flushing mip cache + stepping streamed textures)"
+                );
+            } else {
+                tracing::info!(
+                    local_mb = f.used >> 20,
+                    budget_mb = f.budget >> 20,
+                    shared_mb = shared_used >> 20,
+                    auto_drop = level,
+                    "card memory: VRAM guard stepping down (restoring one mip band)"
+                );
+            }
         } else {
             AUTO_DROP.store(0, Relaxed);
             tracing::info!(
@@ -419,6 +441,16 @@ fn vram_guard_tick(now: Instant, f: Figures, shared_used: u64) {
 /// Whether the automatic VRAM overflow guard is currently active.
 pub fn vram_guard_active() -> bool {
     AUTO_DROP.load(Relaxed) > 0
+}
+
+/// Current automatic VRAM overflow guard level (0 = inactive, 1..=2 = mip bands dropped).
+pub fn vram_guard_level() -> u32 {
+    AUTO_DROP.load(Relaxed) as u32
+}
+
+/// Whether local card memory is currently at/above target or the VRAM guard is active.
+pub(crate) fn under_pressure() -> bool {
+    AUTO_DROP.load(Relaxed) > 0 || OVER_TARGET.load(Relaxed)
 }
 
 /// Returns true once when VRAM guard asks `crate::mips` to drop its kept cache.
@@ -641,24 +673,24 @@ mod placement_budget_tests {
         };
         assert_eq!(g.update(t0, ok, 256 << 20), (false, false, 0));
 
-        // Spike near budget (< 3s): does not engage prematurely
+        // Spike near budget (< 2s): does not engage prematurely
         let high = Figures {
             budget,
             system: budget,
-            used: budget - (128 << 20),
+            used: budget - (256 << 20),
         };
         assert_eq!(
             g.update(t0 + Duration::from_secs(1), high, 512 << 20),
             (false, false, 0)
         );
         assert_eq!(
-            g.update(t0 + Duration::from_secs(3), high, 512 << 20),
+            g.update(t0 + Duration::from_secs(2), high, 512 << 20),
             (false, false, 0)
         );
 
-        // Sustained >= 3s: engages
+        // Sustained >= 2s: engages
         assert_eq!(
-            g.update(t0 + Duration::from_secs(4), high, 512 << 20),
+            g.update(t0 + Duration::from_secs(3), high, 512 << 20),
             (true, true, 1)
         );
 
@@ -669,17 +701,17 @@ mod placement_budget_tests {
             used: 10 << 30,
         };
         assert_eq!(
-            g.update(t0 + Duration::from_secs(5), low, 512 << 20),
+            g.update(t0 + Duration::from_secs(4), low, 512 << 20),
             (false, true, 1)
         );
         assert_eq!(
-            g.update(t0 + Duration::from_secs(19), low, 512 << 20),
+            g.update(t0 + Duration::from_secs(18), low, 512 << 20),
             (false, true, 1)
         );
 
         // Sustained low >= 15s: recovers cleanly
         assert_eq!(
-            g.update(t0 + Duration::from_secs(20), low, 512 << 20),
+            g.update(t0 + Duration::from_secs(19), low, 512 << 20),
             (true, false, 0)
         );
     }
@@ -696,35 +728,35 @@ mod placement_budget_tests {
         };
         assert_eq!(g.update(t0, high, 834 << 20), (false, false, 0));
         assert_eq!(
-            g.update(t0 + Duration::from_secs(3), high, 834 << 20),
+            g.update(t0 + Duration::from_secs(2), high, 834 << 20),
             (true, true, 1)
         );
-        // Um segundo mip só depois de seis segundos de pressão continuada.
+        // Um segundo mip só depois de quatro segundos de pressão continuada.
         assert_eq!(
-            g.update(t0 + Duration::from_secs(4), high, 834 << 20),
+            g.update(t0 + Duration::from_secs(3), high, 834 << 20),
             (false, true, 1)
         );
         assert_eq!(
-            g.update(t0 + Duration::from_secs(9), high, 834 << 20),
+            g.update(t0 + Duration::from_secs(6), high, 834 << 20),
             (false, true, 1)
         );
         assert_eq!(
-            g.update(t0 + Duration::from_secs(10), high, 834 << 20),
+            g.update(t0 + Duration::from_secs(7), high, 834 << 20),
             (true, true, 2)
         );
-        assert!(!g.update(t0 + Duration::from_secs(11), high, 834 << 20).0);
+        assert!(!g.update(t0 + Duration::from_secs(8), high, 834 << 20).0);
         // Uso elevado sem pressão de orçamento também não escala.
         let mut relaxed = VramGuard::default();
         assert_eq!(relaxed.update(t0, high, 834 << 20), (false, false, 0));
         assert_eq!(
-            relaxed.update(t0 + Duration::from_secs(3), high, 834 << 20),
+            relaxed.update(t0 + Duration::from_secs(2), high, 834 << 20),
             (true, true, 1)
         );
         let below_high = Figures {
-            used: budget - (512 << 20),
+            used: budget - (768 << 20),
             ..high
         };
-        for s in 4..20 {
+        for s in 3..20 {
             assert_eq!(
                 relaxed
                     .update(t0 + Duration::from_secs(s), below_high, 834 << 20)
@@ -744,25 +776,57 @@ mod placement_budget_tests {
             system: budget,
             used: budget + (16 << 20),
         };
-        // No 3-second grace while the card is already reading from host RAM.
+        // No 2-second grace while the card is already reading from host RAM.
         assert_eq!(g.update(t0, over, 700 << 20), (true, true, 1));
-        // Sustained pressure still escalates only after the hysteresis.
+        // Sustained mild over-budget still escalates only after the 4s hysteresis.
         assert_eq!(
-            g.update(t0 + Duration::from_secs(5), over, 700 << 20),
+            g.update(t0 + Duration::from_secs(3), over, 700 << 20),
             (false, true, 1)
         );
         assert_eq!(
-            g.update(t0 + Duration::from_secs(6), over, 700 << 20),
+            g.update(t0 + Duration::from_secs(4), over, 700 << 20),
             (false, true, 1)
         );
         assert_eq!(
-            g.update(t0 + Duration::from_secs(11), over, 700 << 20),
+            g.update(t0 + Duration::from_secs(7), over, 700 << 20),
             (true, true, 2)
+        );
+        // Severe over-budget (> budget + 128 MiB) escalates immediately to level 2.
+        let mut severe = VramGuard::default();
+        let way_over = Figures {
+            used: budget + (200 << 20),
+            ..over
+        };
+        assert_eq!(severe.update(t0, way_over, 700 << 20), (true, true, 1));
+        assert_eq!(
+            severe.update(t0 + Duration::from_millis(100), way_over, 700 << 20),
+            (true, true, 2)
+        );
+        // Recovery steps down gradually (2 -> 1 -> 0), 15s per step.
+        let low = Figures {
+            used: 9 << 30,
+            ..over
+        };
+        assert_eq!(
+            severe.update(t0 + Duration::from_secs(1), low, 512 << 20),
+            (false, true, 2)
+        );
+        assert_eq!(
+            severe.update(t0 + Duration::from_secs(16), low, 512 << 20),
+            (true, true, 1)
+        );
+        assert_eq!(
+            severe.update(t0 + Duration::from_secs(17), low, 512 << 20),
+            (false, true, 1)
+        );
+        assert_eq!(
+            severe.update(t0 + Duration::from_secs(32), low, 512 << 20),
+            (true, false, 0)
         );
         // Nearing, but not over, the budget keeps the short-spike filter.
         let mut near = VramGuard::default();
         let high_not_over = Figures {
-            used: budget - (128 << 20),
+            used: budget - (256 << 20),
             ..over
         };
         assert_eq!(near.update(t0, high_not_over, 700 << 20), (false, false, 0));

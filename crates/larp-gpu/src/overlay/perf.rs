@@ -1186,8 +1186,14 @@ mod sampler {
                     Tone::Fixed,
                 ));
             }
-            if crate::cardmem::vram_guard_active() {
-                rows.push(line("VRAM guard", "active (-1 mip band)", Tone::Fixed));
+            let guard_level = crate::cardmem::vram_guard_level();
+            if guard_level > 0 {
+                let label = if guard_level == 1 {
+                    "active (-1 mip band)".to_owned()
+                } else {
+                    format!("active (-{guard_level} mip bands)")
+                };
+                rows.push(line("VRAM guard", label, Tone::Fixed));
             }
             Panel {
                 columns: COLUMNS,

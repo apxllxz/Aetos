@@ -459,7 +459,9 @@ fn put_back(kind: usize, heap: usize, mut at: u64, mut len: u64) {
                 .enumerate()
                 .any(|(i, h)| i != heap && h.as_ref().is_some_and(Heap::empty))
         };
-        if pool.heaps[heap].as_ref().is_some_and(Heap::empty) && other_empty() {
+        let pressure_card =
+            KIND_OF[kind].place() == crate::hostmem::Place::Card && crate::cardmem::under_pressure();
+        if pool.heaps[heap].as_ref().is_some_and(Heap::empty) && (other_empty() || pressure_card) {
             let h = pool.heaps[heap].take();
             if let Some(h) = &h {
                 pool.less_free(h.size);
@@ -493,16 +495,22 @@ fn release(kind: usize, h: Heap) {
 /// [`spare_secs`] (module comment, "Heaps go back").
 pub(crate) fn second() {
     let secs = spare_secs();
-    if secs == 0 {
+    let pressure = crate::cardmem::under_pressure();
+    if secs == 0 && !pressure {
         return;
     }
     let mut released = Vec::new();
     {
         let mut pools = pools();
         for (kind, pool) in pools.iter_mut().enumerate() {
+            let pressure_card =
+                pressure && KIND_OF[kind].place() == crate::hostmem::Place::Card;
             for i in 0..pool.heaps.len() {
                 let old = pool.heaps[i].as_ref().is_some_and(|h| {
-                    h.empty() && h.empty_since.is_some_and(|t| t.elapsed().as_secs() >= secs)
+                    h.empty()
+                        && (pressure_card
+                            || (secs > 0
+                                && h.empty_since.is_some_and(|t| t.elapsed().as_secs() >= secs)))
                 });
                 if old && let Some(h) = pool.heaps[i].take() {
                     pool.less_free(h.size);

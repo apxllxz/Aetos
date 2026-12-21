@@ -2128,6 +2128,12 @@ impl Store {
             return;
         }
         let frame = crate::frame::current();
+        if crate::cardmem::take_emergency_trim() || crate::cardmem::vram_guard_active() {
+            self.looked = Some(frame);
+            self.limit = 0;
+            self.trim_to_limit(frame);
+            return;
+        }
         if self.looked == Some(frame) {
             self.trim_to_limit(frame);
             return;
@@ -2144,8 +2150,9 @@ impl Store {
             self.trim_to_limit(frame);
             return;
         };
-        if crate::cardmem::take_emergency_trim() {
-            while self.drop_oldest(frame).is_some() {}
+        if f.used >= f.target() {
+            self.limit = 0;
+            self.trim_to_limit(frame);
             return;
         }
         self.limit = kept_limit(f.target(), kept_cap());
@@ -2195,10 +2202,10 @@ impl Store {
 }
 
 /// Budget threshold below which [`kept_limit`] enforces the tight 128–512 MiB
-/// kept-mip ceiling: protects 8–12 GB cards (~7.5–11.2 GiB target) without
-/// guillotining the mip cache on 16+ GB cards when Windows dynamically dips
-/// DXGI budget from ~15.5 GiB down to ~13.2 GiB (target ~12.4 GiB).
-const KEPT_CEILING_BELOW: u64 = 11 << 30;
+/// kept-mip ceiling: protects 8–16 GB cards (~7.5–14 GiB target, ≈ 15 GiB DXGI
+/// budget) from hitting a discontinuous `u64::MAX` cliff when DXGI budget dips
+/// around 12 GiB (target ~11.3 GiB), while leaving 20–24 GB cards uncapped.
+const KEPT_CEILING_BELOW: u64 = 14 << 30;
 
 /// An explicit launch limit takes precedence over the target-based ceiling.
 fn kept_limit(target: u64, cap: Option<u64>) -> u64 {
@@ -2354,8 +2361,8 @@ mod kept_cap_tests {
         assert_eq!(kept_limit(0, None), 128 << 20);
         assert_eq!(kept_limit(7680 << 20, None), 320 << 20);
         assert_eq!(kept_limit(10 << 30, None), (10 << 30) / 24);
-        assert_eq!(kept_limit(11 << 30, None), u64::MAX);
-        assert_eq!(kept_limit(12 << 30, None), u64::MAX);
+        assert_eq!(kept_limit(11 << 30, None), (11 << 30) / 24);
+        assert_eq!(kept_limit(12 << 30, None), 512 << 20);
         assert_eq!(kept_limit(14 << 30, None), u64::MAX);
         assert_eq!(kept_limit(u64::MAX, None), u64::MAX);
         assert_eq!(kept_limit(7680 << 20, Some(0)), 0);

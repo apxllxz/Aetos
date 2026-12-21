@@ -3,6 +3,22 @@
 Changes of this fork (`iceboerg00/larp-amd`) on top of [gamingwithhomie/larp](https://github.com/gamingwithhomie/larp).
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.9.17] – 2026-12-21
+
+Corrige o estouro rápido de VRAM e a queda abrupta para ~8–10 FPS observada na `1.9.16` (`12.543 MB` / `budget=12.299 MB`, `heaps' free space = 1,5 GB`, `shared = 723–915 MB`). Não altera `crates/larp-shader/` nem `shaders/replace/`, preservando 100% da fidelidade visual e do cache de shaders existente.
+
+### Fixed
+- **Degrau de `kept_limit()` elevado de 11 GiB para 14 GiB (`crates/larp-gpu/src/mips.rs`):** na `1.9.16`, quando o orçamento DXGI subiu para `12.094–12.300 MB` (`target = 11.339–11.531 MB >= 11 GiB`), o cache `kept_mips` deixou de ser limitado em `~460 MB` e saltou para `u64::MAX` (`986 MB`, elevando `texheaps_mb` para `2.368 MB` contra `1.648–1.968 MB` na `1.9.10`). Com `KEPT_CEILING_BELOW = 14 GiB`, placas de 8–16 GB mantêm o cache contido em `128–512 MiB` sem perder qualidade visual.
+- **Trim contínuo e imediato em pressão de VRAM (`crates/larp-gpu/src/mips.rs`):** `Store::trim()` agora checa `take_emergency_trim() || vram_guard_active()` *antes* do retorno rápido do mesmo frame (`self.looked == Some(frame)`), mantém `limit = 0` enquanto o VRAM guard estiver ativo e limpa o cache `kept_mips` proativamente sempre que `f.used >= f.target()`.
+- **VRAM guard mais responsivo e recuperação gradual (`crates/larp-gpu/src/cardmem.rs`):** margem antecipada de `256 MiB` para `512 MiB`, engajamento em `2 s` (em vez de `3 s`), escalada para `-2` bandas em `4 s` (ou imediata acima de `budget + 128 MiB`), e recuperação gradual `2 → 1 → 0` (`15 s` por degrau). Adiciona `vram_guard_level()` e `under_pressure()`.
+- **Menos fragmentação de blocos 16 MiB no D3D12MA (`crates/larp-gpu/d3d12ma/shim.cpp`):** texturas streaming não-RT `> 4 MiB` (com bloco padrão de `16 MiB`) passam a ser alocadas como committed, devolvendo 100% da VRAM imediatamente ao liberar em vez de prender blocos inteiros de `16 MiB` em `heaps' free space`.
+- **Liberação de heaps vazios sob pressão (`crates/larp-gpu/src/heaps.rs`):** `put_back()` e `second()` deixam de reter heaps sobressalentes vazios (`Card`, `Brief`, `Zeroed`) por 30 s enquanto `cardmem::under_pressure()` estiver ativo.
+- **HUD F9 exibe o nível real do VRAM guard (`crates/larp-gpu/src/overlay/perf.rs`):** mostra `active (-2 mip bands)` quando `auto_drop == 2` em vez de fixar `active (-1 mip band)`.
+
+### Validation
+- Cache de shaders e `shaders/replace/` inalterados (`git diff crates/larp-shader/ shaders/replace/` vazio).
+- `cargo test --workspace` e `cargo build --release -p larp`.
+
 ## [1.9.16] – 2026-12-21
 
 Restaura 100% da fidelidade visual e do desempenho base da `1.9.10`/`1.9.11` (reaproveitando o cache de shaders existente), mantendo todas as correções seguras de crash e otimizações de CPU.
