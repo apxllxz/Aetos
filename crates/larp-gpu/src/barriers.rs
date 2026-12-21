@@ -1953,6 +1953,21 @@ fn sanitize_compute_global(g: Global) -> Option<Global> {
     Some(out)
 }
 
+/// Sanitizes a raw `(sync_before, sync_after, access_before, access_after)`
+/// global barrier for `D3D12_COMMAND_LIST_TYPE_COMPUTE` (used by `rt::global_barrier`).
+pub(crate) fn sanitize_compute_global_parts(
+    sync_before: u32,
+    sync_after: u32,
+    access_before: u32,
+    access_after: u32,
+) -> Option<(u32, u32, u32, u32)> {
+    let g = sanitize_compute_global(Global {
+        sync: [sync_before, sync_after],
+        access: [access_before, access_after],
+    })?;
+    Some((g.sync[0], g.sync[1], g.access[0], g.access[1]))
+}
+
 fn sanitize_compute_buffer(b: Buffer) -> Option<Buffer> {
     const RTAS_ACCESS: u32 = ACCESS_RTAS_READ | ACCESS_RTAS_WRITE;
     const RTAS_SYNC: u32 = SYNC_BUILD_RTAS | SYNC_COPY_RTAS | SYNC_EMIT_RTAS_POSTBUILD;
@@ -3212,6 +3227,74 @@ mod tests {
                 sync: [SYNC_COMPUTE_SHADING, SYNC_COMPUTE_SHADING],
                 access: [ACCESS_COMMON, ACCESS_SHADER_RESOURCE],
             },
+            // All 7 rt.rs::global_barrier patterns:
+            Global {
+                sync: [
+                    SYNC_BUILD_RTAS | SYNC_COPY_RTAS | SYNC_COMPUTE_SHADING | SYNC_PIXEL_SHADING,
+                    SYNC_COPY_RTAS | SYNC_COMPUTE_SHADING,
+                ],
+                access: [
+                    ACCESS_RTAS_WRITE | ACCESS_UNORDERED_ACCESS | ACCESS_SHADER_RESOURCE,
+                    ACCESS_RTAS_READ | ACCESS_UNORDERED_ACCESS,
+                ],
+            },
+            Global {
+                sync: [
+                    SYNC_COPY_RTAS | SYNC_COMPUTE_SHADING,
+                    SYNC_BUILD_RTAS | SYNC_COMPUTE_SHADING | SYNC_PIXEL_SHADING,
+                ],
+                access: [
+                    ACCESS_RTAS_WRITE | ACCESS_UNORDERED_ACCESS,
+                    ACCESS_RTAS_READ | ACCESS_SHADER_RESOURCE | ACCESS_UNORDERED_ACCESS,
+                ],
+            },
+            Global {
+                sync: [SYNC_ALL_SHADING | SYNC_COPY, SYNC_COMPUTE_SHADING],
+                access: [
+                    ACCESS_UNORDERED_ACCESS | ACCESS_SHADER_RESOURCE | ACCESS_COPY_DEST,
+                    ACCESS_SHADER_RESOURCE | ACCESS_UNORDERED_ACCESS,
+                ],
+            },
+            Global {
+                sync: [SYNC_COMPUTE_SHADING, SYNC_ALL_SHADING],
+                access: [
+                    ACCESS_UNORDERED_ACCESS,
+                    ACCESS_SHADER_RESOURCE | ACCESS_UNORDERED_ACCESS,
+                ],
+            },
+            Global {
+                sync: [
+                    SYNC_ALL_SHADING | SYNC_BUILD_RTAS | SYNC_COPY_RTAS | SYNC_COPY,
+                    SYNC_COMPUTE_SHADING | SYNC_BUILD_RTAS,
+                ],
+                access: [
+                    ACCESS_UNORDERED_ACCESS
+                        | ACCESS_RTAS_WRITE
+                        | ACCESS_COPY_DEST
+                        | ACCESS_SHADER_RESOURCE,
+                    ACCESS_SHADER_RESOURCE
+                        | ACCESS_UNORDERED_ACCESS
+                        | ACCESS_RTAS_READ
+                        | ACCESS_RTAS_WRITE,
+                ],
+            },
+            Global {
+                sync: [
+                    SYNC_BUILD_RTAS | SYNC_EMIT_RTAS_POSTBUILD | SYNC_COMPUTE_SHADING,
+                    SYNC_COMPUTE_SHADING | SYNC_PIXEL_SHADING | SYNC_BUILD_RTAS | SYNC_COPY_RTAS | SYNC_COPY,
+                ],
+                access: [
+                    ACCESS_RTAS_WRITE | ACCESS_UNORDERED_ACCESS,
+                    ACCESS_RTAS_READ | ACCESS_SHADER_RESOURCE | ACCESS_COPY_SOURCE | ACCESS_COPY_DEST,
+                ],
+            },
+            Global {
+                sync: [SYNC_COPY, SYNC_ALL_SHADING | SYNC_COPY],
+                access: [
+                    ACCESS_COPY_DEST,
+                    ACCESS_SHADER_RESOURCE | ACCESS_UNORDERED_ACCESS | ACCESS_COPY_SOURCE,
+                ],
+            },
         ];
         for c in cases {
             if let Some(out) = sanitize_compute_global(c) {
@@ -3357,6 +3440,74 @@ mod tests {
                 sync: [SYNC_COMPUTE_SHADING, SYNC_COMPUTE_SHADING],
                 access: [ACCESS_COMMON, ACCESS_SHADER_RESOURCE],
             },
+            // All 7 rt.rs::global_barrier patterns:
+            Global {
+                sync: [
+                    SYNC_BUILD_RTAS | SYNC_COPY_RTAS | SYNC_COMPUTE_SHADING | SYNC_PIXEL_SHADING,
+                    SYNC_COPY_RTAS | SYNC_COMPUTE_SHADING,
+                ],
+                access: [
+                    ACCESS_RTAS_WRITE | ACCESS_UNORDERED_ACCESS | ACCESS_SHADER_RESOURCE,
+                    ACCESS_RTAS_READ | ACCESS_UNORDERED_ACCESS,
+                ],
+            },
+            Global {
+                sync: [
+                    SYNC_COPY_RTAS | SYNC_COMPUTE_SHADING,
+                    SYNC_BUILD_RTAS | SYNC_COMPUTE_SHADING | SYNC_PIXEL_SHADING,
+                ],
+                access: [
+                    ACCESS_RTAS_WRITE | ACCESS_UNORDERED_ACCESS,
+                    ACCESS_RTAS_READ | ACCESS_SHADER_RESOURCE | ACCESS_UNORDERED_ACCESS,
+                ],
+            },
+            Global {
+                sync: [SYNC_ALL_SHADING | SYNC_COPY, SYNC_COMPUTE_SHADING],
+                access: [
+                    ACCESS_UNORDERED_ACCESS | ACCESS_SHADER_RESOURCE | ACCESS_COPY_DEST,
+                    ACCESS_SHADER_RESOURCE | ACCESS_UNORDERED_ACCESS,
+                ],
+            },
+            Global {
+                sync: [SYNC_COMPUTE_SHADING, SYNC_ALL_SHADING],
+                access: [
+                    ACCESS_UNORDERED_ACCESS,
+                    ACCESS_SHADER_RESOURCE | ACCESS_UNORDERED_ACCESS,
+                ],
+            },
+            Global {
+                sync: [
+                    SYNC_ALL_SHADING | SYNC_BUILD_RTAS | SYNC_COPY_RTAS | SYNC_COPY,
+                    SYNC_COMPUTE_SHADING | SYNC_BUILD_RTAS,
+                ],
+                access: [
+                    ACCESS_UNORDERED_ACCESS
+                        | ACCESS_RTAS_WRITE
+                        | ACCESS_COPY_DEST
+                        | ACCESS_SHADER_RESOURCE,
+                    ACCESS_SHADER_RESOURCE
+                        | ACCESS_UNORDERED_ACCESS
+                        | ACCESS_RTAS_READ
+                        | ACCESS_RTAS_WRITE,
+                ],
+            },
+            Global {
+                sync: [
+                    SYNC_BUILD_RTAS | SYNC_EMIT_RTAS_POSTBUILD | SYNC_COMPUTE_SHADING,
+                    SYNC_COMPUTE_SHADING | SYNC_PIXEL_SHADING | SYNC_BUILD_RTAS | SYNC_COPY_RTAS | SYNC_COPY,
+                ],
+                access: [
+                    ACCESS_RTAS_WRITE | ACCESS_UNORDERED_ACCESS,
+                    ACCESS_RTAS_READ | ACCESS_SHADER_RESOURCE | ACCESS_COPY_SOURCE | ACCESS_COPY_DEST,
+                ],
+            },
+            Global {
+                sync: [SYNC_COPY, SYNC_ALL_SHADING | SYNC_COPY],
+                access: [
+                    ACCESS_COPY_DEST,
+                    ACCESS_SHADER_RESOURCE | ACCESS_UNORDERED_ACCESS | ACCESS_COPY_SOURCE,
+                ],
+            },
         ];
         let globals: Vec<Global> = raw_globals
             .into_iter()
@@ -3447,5 +3598,40 @@ mod tests {
         record(&list7, &globals, &buffers, &textures);
         let closed = unsafe { list7.Close() };
         assert!(closed.is_ok(), "combined compute command list failed to close: {closed:?}");
+
+        // Verify legacy ResourceBarrier transitions used by host::card_read and host::prelude
+        // on D3D12_COMMAND_LIST_TYPE_COMPUTE.
+        use windows::Win32::Graphics::Direct3D12::{
+            D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COPY_SOURCE,
+            D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT,
+            D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+            D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER,
+        };
+        let list_base: ID3D12GraphicsCommandList = list7.cast().unwrap();
+        let legacy_cases = [
+            (
+                "card_read",
+                D3D12_RESOURCE_STATE_COPY_DEST,
+                D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER
+                    | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+            ),
+            (
+                "prelude",
+                D3D12_RESOURCE_STATE_COPY_DEST,
+                D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER
+                    | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE
+                    | D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT
+                    | D3D12_RESOURCE_STATE_COPY_SOURCE,
+            ),
+        ];
+        for (name, before, after) in legacy_cases {
+            unsafe {
+                alloc.Reset().unwrap();
+                list7.Reset(&alloc, None).unwrap();
+                list_base.ResourceBarrier(&[crate::host::transition(&buf, before, after)]);
+            }
+            let closed = unsafe { list7.Close() };
+            assert!(closed.is_ok(), "legacy compute transition {name} failed to close: {closed:?}");
+        }
     }
 }

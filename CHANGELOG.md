@@ -3,6 +3,20 @@
 Changes of this fork (`iceboerg00/larp-amd`) on top of [gamingwithhomie/larp](https://github.com/gamingwithhomie/larp).
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.9.15] – 2026-12-21
+
+Hotfix para o crash `0x80004005` (`a host command list did not close`) no fim do loading com Hardware Async Compute (`D3D12_COMMAND_LIST_TYPE_COMPUTE`). Não altera `larp-shader`, preservando 100% do cache de shaders.
+
+### Fixed
+- **`rt.rs::global_barrier` (7 chamadas):** sanitiza `D3D12_BARRIER_SYNC_ALL_SHADING` / `D3D12_BARRIER_SYNC_PIXEL_SHADING` via `barriers::sanitize_compute_global_parts` antes de emitir `list7.Barrier` em listas `D3D12_COMMAND_LIST_TYPE_COMPUTE`.
+- **`host.rs::prelude`:** substitui `D3D12_RESOURCE_STATE_GENERIC_READ` por `VERTEX_AND_CONSTANT_BUFFER | NON_PIXEL_SHADER_RESOURCE | INDIRECT_ARGUMENT | COPY_SOURCE` em listas compute.
+- **`host.rs::card_read`:** omite `D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE` ao transicionar o buffer de constantes em listas compute.
+- **`draw.rs`:** adiciona guard `if list.is_compute() { return; }` em `State::set_again`, `viewports`, `scissors`, `blend_factor`, `stencil_ref` e `depth_bounds`.
+- **`HostList::close`:** agora inclui `compute=<bool>` na mensagem de erro caso algum `Close()` falhe.
+
+### Validation
+- `cargo test --workspace`: 0 falhas em todas as crates e doc-tests, incluindo o teste real D3D12 `real_d3d12_compute_command_list_closes_with_sanitized_barriers` com os 7 padrões de `rt::global_barrier` e as transições legadas de `prelude` e `card_read` na RX 6800 XT.
+
 ## [1.9.14] – 2026-12-21
 
 Hotfix crítico para o congelamento da compilação de pipelines na 1.9.13 e correção do hook `GateStore`.

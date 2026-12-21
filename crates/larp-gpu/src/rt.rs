@@ -4335,11 +4335,27 @@ fn uav_barrier() -> D3D12_RESOURCE_BARRIER {
 /// to a legacy NULL UAV barrier only if the host list lacks command list 7.
 unsafe fn global_barrier(
     list: &ID3D12GraphicsCommandList,
-    sync_before: D3D12_BARRIER_SYNC,
-    sync_after: D3D12_BARRIER_SYNC,
-    access_before: D3D12_BARRIER_ACCESS,
-    access_after: D3D12_BARRIER_ACCESS,
+    mut sync_before: D3D12_BARRIER_SYNC,
+    mut sync_after: D3D12_BARRIER_SYNC,
+    mut access_before: D3D12_BARRIER_ACCESS,
+    mut access_after: D3D12_BARRIER_ACCESS,
 ) {
+    if unsafe { list.GetType() }
+        == windows::Win32::Graphics::Direct3D12::D3D12_COMMAND_LIST_TYPE_COMPUTE
+    {
+        let Some((s0, s1, a0, a1)) = crate::barriers::sanitize_compute_global_parts(
+            sync_before.0 as u32,
+            sync_after.0 as u32,
+            access_before.0 as u32,
+            access_after.0 as u32,
+        ) else {
+            return;
+        };
+        sync_before = D3D12_BARRIER_SYNC(s0 as i32);
+        sync_after = D3D12_BARRIER_SYNC(s1 as i32);
+        access_before = D3D12_BARRIER_ACCESS(a0 as i32);
+        access_after = D3D12_BARRIER_ACCESS(a1 as i32);
+    }
     if let Ok(list7) = list.cast::<ID3D12GraphicsCommandList7>() {
         let global = D3D12_GLOBAL_BARRIER {
             SyncBefore: sync_before,
