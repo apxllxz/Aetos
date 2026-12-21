@@ -410,6 +410,45 @@ impl Module {
         }
     }
 
+    /// Remaps `args[1]` (`sig_id`) on `dx.op.storeVertexOutput.*` and
+    /// `dx.op.storePrimitiveOutput.*` calls after pruning unused non-SV
+    /// signature elements during `MeshOutputPruning`.
+    pub(crate) fn remap_mesh_sig_ids(
+        &mut self,
+        vertex_map: &[Option<u32>],
+        prim_map: &[Option<u32>],
+    ) {
+        let mut updates: Vec<(usize, u32)> = Vec::new();
+        for (idx, inst) in self.insts.iter().enumerate() {
+            let Op::Call(func, args) = &inst.op else {
+                continue;
+            };
+            if args.len() < 2 {
+                continue;
+            }
+            let name = self.funcs[*func as usize].name.as_str();
+            let map = if name.starts_with("dx.op.storeVertexOutput.") {
+                vertex_map
+            } else if name.starts_with("dx.op.storePrimitiveOutput.") {
+                prim_map
+            } else {
+                continue;
+            };
+            if let Some(old_id) = self.int_value(args[1])
+                && let Some(Some(new_id)) = map.get(old_id as usize)
+                && *new_id != old_id as u32
+            {
+                updates.push((idx, *new_id));
+            }
+        }
+        for (idx, new_id) in updates {
+            let c = self.i32(new_id);
+            if let Op::Call(_, args) = &mut self.insts[idx].op {
+                args[1] = c;
+            }
+        }
+    }
+
     #[cfg(all(test, windows))]
     pub(super) fn typed_buffer_accesses(
         &self,

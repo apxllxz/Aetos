@@ -467,6 +467,7 @@ pub(crate) fn bound_split(
     src: (&ID3D12Resource, u64),
 ) -> Option<(ID3D12Resource, u64)> {
     list.flush_barriers();
+    list.mark_dirty_stages(crate::barriers::DirtyStages::COMPUTE);
     let spec = (2, 12, 1);
     validate_layout(spec, src.1, None)?;
     let (c, budget) = (clamp()?, list.budget()?);

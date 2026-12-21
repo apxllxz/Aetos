@@ -126,8 +126,8 @@ static const uint HEAP_VIEW_SLOT = 606783u;   // the raw view of the title's gra
 static const uint MAX_BYTE = 2147483584u;     // the translation's bound on a raw byte offset
 static const uint MAX_INDEX = 134217727u;     // and on a typed element index
 
-// The two group words of each exchange (one per console wave).
-groupshared uint wave_flags[8];
+// Native Wave64 replacement: all 3 GroupMemoryBarrierWithGroupSync() + groupshared
+// wave_flags[8] ballot emulations replaced with WaveActiveAnyTrue.
 
 // ---------------------------------------------------------------------------------------------------
 // Views. A view is named by its table (0: user data 4, 1: user data 5) and the byte offset of its
@@ -249,6 +249,7 @@ uint med3_i32(uint a, uint b, uint c) { return uint(med3_i32_(int(a), int(b), in
 uint mul_hi_u32(uint a, uint b) { return uint((uint64_t(a) * uint64_t(b)) >> 32u); }
 
 [numthreads(256, 1, 1)]
+[WaveSize(64)]
 void main(uint3 group_id : SV_GroupID, uint gi : SV_GroupIndex)
 {
     // The console's registers (the header: "The code").
@@ -390,9 +391,7 @@ void main(uint3 group_id : SV_GroupID, uint gi : SV_GroupIndex)
         s85 = tile >> 16u;                            // 0xd8: the tile's flags
     }
 
-    // The words of the two exchanges below, cleared before either is written.
-    if (gi < 8u) wave_flags[gi] = 0u;
-    GroupMemoryBarrierWithGroupSync();
+    // Wave64 native path: no groupshared wave_flags initialization or barrier needed.
 
     if (live) {
         { uint2 w = raw_const(e_1_80, sh_1_80, 68u); s64 = view_dword(w, 0u); s65 = view_dword(w, 1u); s66 = view_dword(w, 2u); s67 = view_dword(w, 3u); } // 000fc
@@ -3457,9 +3456,7 @@ void main(uint3 group_id : SV_GroupID, uint gi : SV_GroupIndex)
     // ---- exchange 0: the s_bcnt1 of VCC at 03f88 and its branch, over the console wave of 64 (threads
     // 64 w .. 64 w + 63 of the group): a thread that is at 03f88 with its VCC bit set marks its console
     // wave's word; after the barrier every thread reads its wave's word. ----
-    if (live && vcc) wave_flags[0u * 4u + (gi >> 6u)] = 1u;
-    GroupMemoryBarrierWithGroupSync();
-    bool wave_any0 = wave_flags[0u * 4u + (gi >> 6u)] != 0u;
+    bool wave_any0 = WaveActiveAnyTrue(live && vcc);
     if (live) {
         scc = wave_any0; s16 = scc ? 1u : 0u; // s_bcnt1 of VCC over the console wave: the exchange above // 03f88
         j_0468c = j_0468c || (!scc); live = !(!scc); // 03f8c
@@ -6085,9 +6082,7 @@ void main(uint3 group_id : SV_GroupID, uint gi : SV_GroupIndex)
     // ---- exchange 1: the s_bcnt1 of VCC at 07610 and its branch, over the console wave of 64 (threads
     // 64 w .. 64 w + 63 of the group): a thread that is at 07610 with its VCC bit set marks its console
     // wave's word; after the barrier every thread reads its wave's word. ----
-    if (live && vcc) wave_flags[1u * 4u + (gi >> 6u)] = 1u;
-    GroupMemoryBarrierWithGroupSync();
-    bool wave_any1 = wave_flags[1u * 4u + (gi >> 6u)] != 0u;
+    bool wave_any1 = WaveActiveAnyTrue(live && vcc);
     if (live) {
         scc = wave_any1; s16 = scc ? 1u : 0u; // s_bcnt1 of VCC over the console wave: the exchange above // 07610
         j_07d14 = j_07d14 || (!scc); live = !(!scc); // 07614

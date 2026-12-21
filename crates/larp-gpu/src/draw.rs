@@ -4617,6 +4617,7 @@ impl State {
         #[cfg(feature = "diagnostics")]
         let recorded = self.record_before(list, true, || format!("dispatch {x}x{y}x{z}"));
         list.flush_barriers();
+        list.mark_dirty_stages(crate::barriers::DirtyStages::COMPUTE);
         match group_base(p) {
             Some((param, dword)) if x > crate::indirect::PART => {
                 // More than the host runs in one dimension: in parts.
@@ -5651,6 +5652,11 @@ impl State {
                     #[cfg(feature = "diagnostics")]
                     let recorded = self.record_before(list, false, || format!("mesh {x}"));
                     list.flush_barriers();
+                    list.mark_dirty_stages(
+                        crate::barriers::DirtyStages::GFX_SHADERS
+                            | crate::barriers::DirtyStages::COLOR_ATT
+                            | crate::barriers::DirtyStages::DEPTH_ATT,
+                    );
                     // SAFETY: an open list with everything set.
                     unsafe { l6.DispatchMesh(x, 1, 1) };
                     #[cfg(feature = "diagnostics")]
@@ -7303,6 +7309,11 @@ impl State {
                 format!("draw {count}x{instances} from {from} instance {first_instance}")
             });
             list.flush_barriers();
+            list.mark_dirty_stages(
+                crate::barriers::DirtyStages::GFX_SHADERS
+                    | crate::barriers::DirtyStages::COLOR_ATT
+                    | crate::barriers::DirtyStages::DEPTH_ATT,
+            );
             // SAFETY: an open list with everything set.
             unsafe {
                 list.list
@@ -7492,6 +7503,11 @@ impl State {
                 format!("indexed {indices}x{instances} from {first} base {base} instance {first_instance}")
             });
             list.flush_barriers();
+            list.mark_dirty_stages(
+                crate::barriers::DirtyStages::GFX_SHADERS
+                    | crate::barriers::DirtyStages::COLOR_ATT
+                    | crate::barriers::DirtyStages::DEPTH_ATT,
+            );
             // SAFETY: an open list with everything set.
             unsafe {
                 list.list
@@ -7727,6 +7743,7 @@ impl State {
             )
         });
         list.flush_barriers();
+        list.mark_dirty_stages(crate::barriers::DirtyStages::ALL);
         // SAFETY: an open list with everything set; the scratch buffer and
         // host copies are kept alive by the list, and the signature is cached.
         unsafe {

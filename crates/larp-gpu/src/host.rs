@@ -2586,6 +2586,8 @@ pub(crate) struct HostList {
     pub(crate) pending_barriers: Mutex<crate::barriers::Pending>,
     /// Fast-path flag indicating `pending_barriers` is non-empty.
     pub(crate) has_pending_barriers: std::sync::atomic::AtomicBool,
+    /// Per-list 6-bit dirty pipeline stage mask (`crate::barriers::DirtyStages`).
+    dirty_stages: std::sync::atomic::AtomicU8,
     /// Work for submission time, in recorded order.
     deferred: Mutex<Deferred>,
     /// Copies the list holds (`Deferred::copies_held`), each at the place
@@ -7479,6 +7481,7 @@ impl Host {
                 compute,
                 pending_barriers: Mutex::default(),
                 has_pending_barriers: std::sync::atomic::AtomicBool::new(false),
+                dirty_stages: std::sync::atomic::AtomicU8::new(crate::barriers::DirtyStages::ALL),
                 deferred: Mutex::default(),
                 held_lately: Default::default(),
                 kept_lately: [const { std::sync::atomic::AtomicUsize::new(0) }; 64],
@@ -11331,8 +11334,17 @@ impl Host {
         // Taken buffers' and buffer objects' bytes
         // (`crate::shadow::owned_sends`): up ahead of everything.
         crate::submitzones::to(crate::submitzones::Place::SmallSend);
-        if crate::perf_flags::opt_copy_batch() && !early_uploads {
-            self.small_and_heap_send(this_submission);
+        if crate::perf_flags::opt_copy_batch() {
+            // Even when `early_uploads` already drained uploads before list
+            // preparation, `object_written()` above (and deferred steps) may
+            // have queued additional sends for this submission; drain them now
+            // instead of delaying them until the next submission.
+            if !early_uploads
+                || crate::shadow::owned_sends_waiting()
+                || crate::heapfeed::queued()
+            {
+                self.small_and_heap_send(this_submission);
+            }
         } else {
             if !crate::perf_flags::opt_copy_batch() && crate::shadow::owned_sends_waiting() {
                 self.small_send(this_submission);
@@ -12101,6 +12113,21 @@ impl HostList {
         crate::barriers::flush(self);
     }
 
+    #[inline]
+    pub(crate) fn dirty_stages(&self) -> u8 {
+        self.dirty_stages.load(Ordering::Relaxed)
+    }
+
+    #[inline]
+    pub(crate) fn set_dirty_stages(&self, bits: u8) {
+        self.dirty_stages.store(bits, Ordering::Relaxed);
+    }
+
+    #[inline]
+    pub(crate) fn mark_dirty_stages(&self, bits: u8) {
+        self.dirty_stages.fetch_or(bits, Ordering::Relaxed);
+    }
+
     pub(crate) fn close(&self) {
         self.flush_barriers();
         crate::query::close(self);
@@ -12253,6 +12280,8 @@ impl HostList {
             .unwrap_or_else(|e| e.into_inner())
             .clear();
         self.has_pending_barriers.store(false, Ordering::Relaxed);
+        self.dirty_stages
+            .store(crate::barriers::DirtyStages::ALL, Ordering::Relaxed);
         self.away.lock().unwrap_or_else(|e| e.into_inner()).clear();
         self.has_away.store(false, Ordering::Relaxed);
         self.dirty.store(false, Ordering::Relaxed);
@@ -12687,6 +12716,15 @@ impl HostList {
         #[cfg(feature = "diagnostics")]
         crate::barriers::stats::add(crate::barriers::stats::TWINS_OUT, 1);
         let Some(plane) = &twin.plane else { return };
+        if self.is_compute() {
+            static SAID: std::sync::Once = std::sync::Once::new();
+            SAID.call_once(|| {
+                tracing::warn!(
+                    "twin_out: skipping depth-plane graphics draw pass on a COMPUTE command list"
+                );
+            });
+            return;
+        }
         crate::query::outside(self, || {
             let [write, back] = crate::barriers::depth_written(depth);
             crate::barriers::record_textures(&self.list, &[write]);

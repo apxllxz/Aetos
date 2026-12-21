@@ -16,6 +16,7 @@ mod host_name;
 mod inspect;
 mod mips;
 mod mods;
+mod native_jobs;
 #[cfg(windows)]
 mod nvprofile;
 mod pieces;

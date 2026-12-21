@@ -3,6 +3,28 @@
 Changes of this fork (`iceboerg00/larp-amd`) on top of [gamingwithhomie/larp](https://github.com/gamingwithhomie/larp).
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.9.12] – 2026-12-20
+
+Correção do crash por deadlock de telemetria de VRAM da 1.9.11, correção completa do Async Compute em hardware (`D3D12_COMMAND_LIST_TYPE_COMPUTE`) e porte das principais otimizações portáveis do PengVIn para Windows D3D12.
+
+### Fixed
+- **Self-deadlock de VRAM (1.9.11):** `cardmem::look()` (executado com o mutex `MIPS` travado via `Store::trim()`) chamava `mips::kept_bytes()`, que tentava travar `MIPS` novamente na mesma thread a cada 60s ou na primeira transição `OVER BUDGET`, disparando o watchdog de 30s (`0xc0000005` em `+0x23cf683`). `mips::kept_bytes()` agora é lock-free (`AtomicU64`) e `cardmem::look()` libera o mutex `LOOK` antes de `vram_guard_tick`, `mips::kept_bytes()` e logs.
+- **`early_uploads` (1.9.9):** `Host::submit` agora drena envios pendentes (`owned_sends_waiting() || heapfeed::queued()`) mesmo quando `early_uploads` já rodou antes do loop de listas, evitando atrasar uploads de `object_written()` para a submissão seguinte.
+- **Hardware Async Compute (`0x80004005` no loading):** bitmasks hexadecimais incorretas em `barriers.rs` substituídas pelas constantes oficiais `D3D12_BARRIER_*` da crate `windows`; `sanitize_compute_global` agora revalida `global_takes()`; `ACCESS_RTAS_READ`/`WRITE` excluídos de `D3D12_BUFFER_BARRIER` em buffers não-RTAS; adicionadas proteções para operações graphics-only em compute lists (`twin_out`, `clear_rtv`, `clear_dsv`, `resolve_subresource`, `ResourceBarrier` legado, `record_textures_for` e occlusion queries).
+
+### Changed / Performance
+- **Barreiras coalescidas + `DirtyStages` (PengVIn):** `AETOS_NARROW_BARRIERS` agora vem desligado por padrão (opt-in `=1`), preservando o descarte de barreiras puras `Read→Read` e `SYNC_NONE` no caminho coalescido; adicionado rastreador de 6 bits `DirtyStages` por `HostList` (`AETOS_BARRIER_PRUNE`, opt-out `=0`).
+- **Async Compute ativado por padrão (`async_compute = on`):** `launch.ps1` e `options.ini` configuram `LARP_SUBRENDER_WORKERS=5` + `AETOS_ASYNC_COMPUTE=1` (mantendo o async compute do jogo ativo dentro dos 12 slots de contexto); `async_compute = off` restaura 8 workers.
+- **`GateStore` hook (`0x44_B6B0`, PengVIn):** acorda `larp-value-wait` imediatamente via `Condvar` em escritas de gate na CPU em vez de aguardar o sleep de 100 µs (`AETOS_GATE_HOOK=0` para desativar).
+- **4 `native_jobs` AVX2/FMA/POPCNT (PengVIn):** `index_lookup`, `release_dependencies`, `recycle_buckets` e `sphere_select` em `apps/larp/src/native_jobs.rs` com detecção em runtime e verificação de bytes (`AETOS_NATIVE_JOBS=0` para desativar).
+- **`MeshOutputPruning` (PengVIn):** extrai `ISG1` do Pixel Shader pareado (ou máscara vazia em PSOs depth-only), omite `storeVertexOutput`/`storePrimitiveOutput` não lidos antes do `opt::DEAD` e compacta `OSG1`/`PSG1` com fallback automático para unpruned (`AETOS_MESH_PRUNE=0` para desativar).
+- **`DEAD_VGPR` (`LARP_SHADER_OPT=0x5FF`, bit `0x400`):** omite `select(exec, new, old)` em escritas VGPR cujas lanes inativas são comprovadamente mortas (mesmo bloco, guard igual/mais restrito, sem phis nem ops cross-lane), mantendo `WIDE (0x200)`, `LARP_QUAD_SWIZZLE` e `LARP_NATIVE_BIT_OPS` desligados.
+- **`191ecaed66eea3b1.compute.hlsl` (`CS_ShadowRenderTiledCascades`):** atualizado com `[WaveSize(64)]` e `WaveActiveAnyTrue`, eliminando `groupshared wave_flags[8]` e as 3 `GroupMemoryBarrierWithGroupSync()`.
+
+### Validation
+- `cargo test --workspace`: 0 falhas em todas as crates e doc-tests, incluindo testes anti-deadlock (`kept_bytes_is_lock_free_while_mips_is_locked`, `look_does_not_deadlock_with_mips_locked`), teste real D3D12 `D3D12_COMMAND_LIST_TYPE_COMPUTE` `list7.Close()`, 4/4 testes AVX2 de `native_jobs` e 64/64 testes de `larp-shader`.
+- `191ecaed66eea3b1.compute.dxil`: compilado com DXC `cs_6_6 -O3`; `dxc -dumpbin` confirma `; WaveSize=64`, zero `groupshared`, zero barreiras e zero `RTS0`.
+
 ## [1.9.11] – 2026-12-20
 
 Candidata de correção para engasgos com XeSS Frame Generation 4x ativo. A geração de quadros continua habilitada; esta versão ainda precisa de confirmação em uma nova sessão de jogo.

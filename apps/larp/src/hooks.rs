@@ -3571,3 +3571,108 @@ pub fn achievements(base: usize) {
         tracing::debug!("achievements: libHttpClient IAT slots not matched for this build");
     }
 }
+
+static GATE_STORE_ORIG: AtomicUsize = AtomicUsize::new(0);
+static GATE_STORE_NOTIFY: AtomicUsize = AtomicUsize::new(0);
+
+extern "win64" fn gate_store_notify() {
+    larp_hle::queue::notify_gate_written();
+}
+
+#[cfg(target_arch = "x86_64")]
+core::arch::global_asm!(
+    ".text",
+    ".globl aetos_gate_store_hook",
+    "aetos_gate_store_hook:",
+    "sub rsp, 0x28",
+    "call qword ptr [rip + {original}]",
+    "pushfq",
+    "push rax",
+    "push rcx",
+    "push rdx",
+    "push r8",
+    "push r9",
+    "push r10",
+    "push r11",
+    "push rbp",
+    "mov rbp, rsp",
+    "and rsp, -16",
+    "sub rsp, 0x80",
+    "movdqu xmmword ptr [rsp + 0x20], xmm0",
+    "movdqu xmmword ptr [rsp + 0x30], xmm1",
+    "movdqu xmmword ptr [rsp + 0x40], xmm2",
+    "movdqu xmmword ptr [rsp + 0x50], xmm3",
+    "movdqu xmmword ptr [rsp + 0x60], xmm4",
+    "movdqu xmmword ptr [rsp + 0x70], xmm5",
+    "test rax, rax",
+    "jz 2f",
+    "call qword ptr [rip + {notify}]",
+    "2:",
+    "movdqu xmm0, xmmword ptr [rsp + 0x20]",
+    "movdqu xmm1, xmmword ptr [rsp + 0x30]",
+    "movdqu xmm2, xmmword ptr [rsp + 0x40]",
+    "movdqu xmm3, xmmword ptr [rsp + 0x50]",
+    "movdqu xmm4, xmmword ptr [rsp + 0x60]",
+    "movdqu xmm5, xmmword ptr [rsp + 0x70]",
+    "mov rsp, rbp",
+    "pop rbp",
+    "pop r11",
+    "pop r10",
+    "pop r9",
+    "pop r8",
+    "pop rdx",
+    "pop rcx",
+    "pop rax",
+    "popfq",
+    "lea rsp, [rsp + 0x28]",
+    "ret",
+    original = sym GATE_STORE_ORIG,
+    notify = sym GATE_STORE_NOTIFY,
+);
+
+#[cfg(target_arch = "x86_64")]
+unsafe extern "C" {
+    fn aetos_gate_store_hook();
+}
+
+/// PengVIn port: detours the title's CPU memory-gate counter store so
+/// `larp_gpu::queue::watch_values` wakes immediately via `Condvar` instead of
+/// sleeping 100 us. Opt-out via `AETOS_GATE_HOOK=0`.
+pub fn gate_store(blake3_hex: &str, base: usize) {
+    #[cfg(target_arch = "x86_64")]
+    {
+        if matches!(
+            std::env::var("AETOS_GATE_HOOK").as_deref(),
+            Ok("0" | "false" | "off")
+        ) {
+            tracing::info!("gate store: disabled via AETOS_GATE_HOOK=0");
+            return;
+        }
+        let Some(f) = larp_game::hooks::hooks(blake3_hex).and_then(|h| h.gate_store) else {
+            return;
+        };
+        GATE_STORE_NOTIFY.store(gate_store_notify as *const () as usize, Ordering::Release);
+        // SAFETY: `base` is the mapped title image before threads start;
+        // `detour` verifies exact bytes before patching.
+        match unsafe {
+            larp_loader::detour(
+                base + f.rva,
+                f.entry,
+                f.rip_relative,
+                aetos_gate_store_hook as *const () as usize,
+                &GATE_STORE_ORIG,
+            )
+        } {
+            Ok(()) => tracing::info!(
+                rva = format_args!("{:#x}", f.rva),
+                "gate store: instant Condvar wakeup hooked (PengVIn port)"
+            ),
+            Err(e) => tracing::warn!(
+                error = %e,
+                "gate store: not hooked; keeping 100 us watcher fallback"
+            ),
+        }
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    let _ = (blake3_hex, base);
+}

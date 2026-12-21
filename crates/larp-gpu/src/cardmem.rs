@@ -187,7 +187,9 @@ fn look() -> (Option<Figures>, u64) {
     PLACED_SINCE.store(0, Relaxed);
     (l.frame, l.at) = (frame, Some(Instant::now()));
     add(LOOKS, 1);
-    if let (Some(f), Some([_, _, _, shared_used])) = (l.figures, vm) {
+    let (figures, heaps) = (l.figures, l.heaps);
+    drop(l);
+    if let (Some(f), Some([_, _, _, shared_used])) = (figures, vm) {
         if f.used > f.target() {
             add(LOOKS_OVER, 1);
         }
@@ -213,14 +215,15 @@ fn look() -> (Option<Figures>, u64) {
             due
         };
         if should_log {
+            let kept_mips_mb = crate::mips::kept_bytes() >> 20;
             if over_budget {
                 tracing::warn!(
                     local_mb = f.used >> 20,
                     budget_mb = f.budget >> 20,
                     target_mb = f.target() >> 20,
                     shared_mb = shared_used >> 20,
-                    texheaps_mb = l.heaps >> 20,
-                    kept_mips_mb = crate::mips::kept_bytes() >> 20,
+                    texheaps_mb = heaps >> 20,
+                    kept_mips_mb,
                     auto_drop = AUTO_DROP.load(Relaxed),
                     "card memory: OVER BUDGET (VRAM spilling to shared RAM)"
                 );
@@ -230,15 +233,15 @@ fn look() -> (Option<Figures>, u64) {
                     budget_mb = f.budget >> 20,
                     target_mb = f.target() >> 20,
                     shared_mb = shared_used >> 20,
-                    texheaps_mb = l.heaps >> 20,
-                    kept_mips_mb = crate::mips::kept_bytes() >> 20,
+                    texheaps_mb = heaps >> 20,
+                    kept_mips_mb,
                     auto_drop = AUTO_DROP.load(Relaxed),
                     "card memory: telemetry"
                 );
             }
         }
     }
-    (l.figures, l.heaps)
+    (figures, heaps)
 }
 
 /// The card's memory as the layer goes by it this frame; `None`: the
@@ -767,5 +770,16 @@ mod placement_budget_tests {
             near.update(t0 + Duration::from_millis(500), high_not_over, 700 << 20),
             (false, false, 0)
         );
+    }
+
+    #[test]
+    fn look_does_not_deadlock_with_mips_locked() {
+        let _ = crate::mips::kept_bytes();
+        let _ = super::figures();
+        // Verify LOCK is free after figures() and calling mips::kept_bytes() works.
+        let guard = super::LOOK.try_lock();
+        assert!(guard.is_ok(), "LOOK mutex must not remain locked after figures()");
+        drop(guard);
+        let _ = crate::mips::kept_bytes();
     }
 }

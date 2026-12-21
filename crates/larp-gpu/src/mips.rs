@@ -2001,7 +2001,18 @@ struct Store {
     limit: u64,
 }
 
+/// Lock-free mirror of [`Store::kept_bytes`] so telemetry paths (such as
+/// `cardmem::look`, which may run while `MIPS` is already locked by
+/// `Store::trim`) never re-enter the `MIPS` mutex.
+static KEPT_BYTES: AtomicU64 = AtomicU64::new(0);
+
 impl Store {
+    #[inline]
+    fn set_kept_bytes(&mut self, bytes: u64) {
+        self.kept_bytes = bytes;
+        KEPT_BYTES.store(bytes, Relaxed);
+    }
+
     /// The texture of `name` for a change of a handle of description `key`
     /// (texinfo `texinfo`, for the premise), now one of its users, with its
     /// hashes; none: not on the card (counted).
@@ -2030,9 +2041,13 @@ impl Store {
             return None;
         }
         if s.users == 0 {
+            let bytes = s.bytes;
             self.kept.remove(&s.since);
-            self.kept_bytes = self.kept_bytes.saturating_sub(s.bytes);
+            s.users += 1;
+            let result = (s.hosted.clone(), s.hashes.clone());
+            self.set_kept_bytes(self.kept_bytes.saturating_sub(bytes));
             add(FROM_KEPT, 1);
+            return Some(result);
         } else {
             add(FROM_SHOWN, 1);
         }
@@ -2058,7 +2073,7 @@ impl Store {
                 return false;
             }
             self.kept.remove(&s.since);
-            self.kept_bytes = self.kept_bytes.saturating_sub(s.bytes);
+            self.set_kept_bytes(self.kept_bytes.saturating_sub(s.bytes));
             add(SUPERSEDED, 1);
         }
         self.by_name.insert(
@@ -2097,7 +2112,7 @@ impl Store {
         self.tick += 1;
         (s.since, s.bytes) = (self.tick, bytes);
         self.kept.insert(self.tick, name);
-        self.kept_bytes += bytes;
+        self.set_kept_bytes(self.kept_bytes + bytes);
         add(KEPT_ENTERED, 1);
         self.trim();
     }
@@ -2168,7 +2183,7 @@ impl Store {
     fn drop_oldest(&mut self, frame: u64) -> Option<u64> {
         let (_, name) = self.kept.pop_first()?;
         let s = self.by_name.remove(&name)?;
-        self.kept_bytes = self.kept_bytes.saturating_sub(s.bytes);
+        self.set_kept_bytes(self.kept_bytes.saturating_sub(s.bytes));
         self.going
             .push_back((crate::host::started(), frame, s.bytes));
         add(DROPPED, 1);
@@ -2359,11 +2374,22 @@ mod kept_cap_tests {
         // Never overflows.
         assert_eq!(parse_kept_cap(Some("18446744073709551615")), Some(1 << 40));
     }
+    #[test]
+    fn kept_bytes_is_lock_free_while_mips_is_locked() {
+        let _ = super::with_mips(|m| {
+            let saved = m.store.kept_bytes;
+            m.store.set_kept_bytes(12345);
+            assert_eq!(super::kept_bytes(), 12345);
+            m.store.set_kept_bytes(saved);
+            assert_eq!(super::kept_bytes(), saved);
+        });
+    }
 }
-/// The bytes of the kept textures (`crate::hostmem`'s line), under the
-/// handles' lock.
+/// The bytes of the kept textures (`crate::hostmem`'s line and
+/// `crate::cardmem`'s telemetry). Lock-free so callers inside `Store::trim`
+/// never deadlock by re-locking `MIPS`.
 pub(crate) fn kept_bytes() -> u64 {
-    with_mips(|m| m.store.kept_bytes)
+    KEPT_BYTES.load(Relaxed)
 }
 
 /// The store's look at the card's memory once per frame (`Host::mips_send`,

@@ -1295,6 +1295,16 @@ pub struct Hooks {
     pub first_person: Option<FirstPerson>,
     pub presence: Option<Presence>,
     pub ui_texts: Option<UiTexts>,
+    /// PengVIn port: the title's CPU memory-gate counter store (`0x44_B6B0`
+    /// on retail build `b99f876b`), used to wake `larp_gpu::queue::watch_values`
+    /// immediately on gate writes instead of sleeping 100 us.
+    pub gate_store: Option<Function>,
+    /// PengVIn port: pure Win64 x86-64 job functions replaced by AVX2/FMA/POPCNT
+    /// equivalents when supported by the host CPU.
+    pub index_lookup: Option<Function>,
+    pub release_dependencies: Option<Function>,
+    pub recycle_buckets: Option<Function>,
+    pub sphere_select: Option<Function>,
     /// Offsets in the image of `mov r8d, 10h` (`41 B8 10 00 00 00`), the
     /// alignment each function that uploads a constant buffer passes to
     /// the transient pool's allocator for it: the deferred uploads
@@ -1312,6 +1322,36 @@ pub struct Hooks {
 
 const HOOKS: &[Hooks] = &[Hooks {
     blake3: "b99f876b74d4a77f03af5f878223b27bd647b5c35a79d5decd9f716504239e93",
+    gate_store: Some(Function {
+        rva: 0x44_B6B0,
+        entry: &[
+            0x48, 0x8B, 0x05, 0x19, 0xBF, 0x19, 0x07, 0x48, 0x85, 0xC0, 0x74, 0x0A, 0x48, 0x8B,
+            0x0D, 0x3D, 0x63, 0x44, 0x06, 0x48, 0x89, 0x08, 0xC3,
+        ],
+        rip_relative: &[3, 15],
+    }),
+    index_lookup: Some(Function {
+        rva: 0x4_7DC0,
+        entry: &[0x56, 0x83, 0x79, 0x1C, 0x00],
+        rip_relative: &[],
+    }),
+    release_dependencies: Some(Function {
+        rva: 0x4E5_3AD0,
+        entry: &[
+            0x48, 0x0F, 0xBF, 0xC2, 0x48, 0xC7, 0xC2, 0xE0, 0xFD, 0xFF, 0xFF,
+        ],
+        rip_relative: &[],
+    }),
+    recycle_buckets: Some(Function {
+        rva: 0x55A_E100,
+        entry: &[0x56, 0x48, 0x8B, 0x81, 0x10, 0x00, 0x0F, 0x00],
+        rip_relative: &[],
+    }),
+    sphere_select: Some(Function {
+        rva: 0x54C_03E0,
+        entry: &[0x56, 0x57, 0x48, 0x83, 0xEC, 0x48],
+        rip_relative: &[],
+    }),
     fence_wait: Some(FenceWait {
         wait: Function {
             rva: 0x4FB_0AD0,

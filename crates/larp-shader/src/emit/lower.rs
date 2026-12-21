@@ -376,6 +376,10 @@ struct Lower<'a> {
     edges: HashMap<(usize, usize), usize>,
     /// Per IR block: a `done` export is behind every lane entering it.
     exported: Vec<bool>,
+    /// `DEAD_VGPR` (`LARP_SHADER_OPT` bit 1024): SSA VGPR defs whose inactive
+    /// lanes are provably never observed (same block, narrower/equal EXEC guard,
+    /// no phi or cross-lane reader), allowing `select(exec, new, old)` to be omitted.
+    clobber_safe: HashSet<Value>,
     /// Reverse-postorder index per IR block.
     rpo: Vec<usize>,
     /// DXIL block each IR block ends in (guarded stores split blocks).
@@ -3424,6 +3428,12 @@ impl<'a> Lower<'a> {
             }
             _ => Default::default(),
         };
+        let readers = Readers::of(p, x.res);
+        let clobber_safe = if super::shader_opt() & super::bitcode::opt::DEAD_VGPR != 0 {
+            compute_clobber_safe(p, x.st, &readers)
+        } else {
+            HashSet::new()
+        };
         Lower {
             s,
             x,
@@ -3437,7 +3447,8 @@ impl<'a> Lower<'a> {
             reordered: Reordered::new(&x.st.bools),
             lane_bits: HashMap::new(),
             phi_at,
-            readers: Readers::of(p, x.res),
+            readers,
+            clobber_safe,
             mask_phis: HashMap::new(),
             pending_masks: Vec::new(),
             data_phis: Vec::new(),
@@ -6698,7 +6709,9 @@ impl<'a> Lower<'a> {
             self.free.insert(new, x);
         }
         let x = match (guard, reg) {
-            (Some(g), Reg::V(_)) => {
+            (Some(g), Reg::V(_))
+                if !(self.clobber_safe.contains(&new) && !self.read_phis.contains(&new)) =>
+            {
                 let old = self.kept(inst, reg, false);
                 self.s.m.select(self.cur, g, x, old)
             }
@@ -6804,6 +6817,17 @@ impl<'a> Lower<'a> {
             // the same as those of a pick between i32s: a bitcast is one-to-one on 32
             // bits and a select moves bits without looking at them. Its i32 form goes
             // when nothing reads it (`opt::DEAD`).
+            (Some(_g), None, Some(new))
+                if self.clobber_safe.contains(&new) && !self.read_phis.contains(&new) =>
+            {
+                if self.free_on {
+                    let x = self.as_int(f);
+                    self.free.insert(new, x);
+                }
+                let x = self.as_int(f);
+                self.vals.insert(new, Val::I32(x));
+                self.floats.insert(new, f);
+            }
             (Some(g), None, Some(new)) => {
                 // (the register's old value is the register's, not what the scalars made)
                 let free = std::mem::replace(&mut self.free_on, false);
@@ -15745,6 +15769,9 @@ impl<'a> Lower<'a> {
             (true, true) => ("storePrimitiveOutput", 172),
         };
         for (id, col, value, half) in stores {
+            if mesh && !super::mesh_pixel_reads_allows(&elements(self, primitive)[id], col) {
+                continue;
+            }
             let mut x = self.i32_of(value)?;
             if let Some(high) = half {
                 // An f16 half, declared a 32-bit float on the host.
@@ -16480,4 +16507,141 @@ fn magnitude_predicates_select_the_guest_classes() {
         }
     }
     assert!(magnitude_class_predicate(1).is_none());
+}
+
+/// Conservative check for instructions that may inspect another lane's value
+/// (wave/quad/DPP/permute/indirect-VGPR) or bypass per-lane EXEC masking.
+fn is_cross_lane_or_unsafe_vgpr_reader(inst: &Inst) -> bool {
+    let name = inst.name();
+    if name.contains("readlane")
+        || name.contains("readfirstlane")
+        || name.contains("permlane")
+        || name.contains("movrel")
+        || name.contains("swizzle")
+        || name.contains("bpermute")
+        || name.contains("permute")
+        || name.contains("wqm")
+        || name.contains("quad")
+        || name.contains("ballot")
+        || name.contains("mbcnt")
+        || name.contains("bcnt")
+        || name.starts_with("ds_")
+        || name.starts_with("exp")
+    {
+        return true;
+    }
+    matches!(
+        &inst.fields,
+        Fields::Valu(v) if v.dpp.is_some()
+    )
+}
+
+/// Computes the set of SSA VGPR definitions written under an EXEC guard whose
+/// inactive lanes are provably never observed (PengVIn `DEAD_VGPR` port):
+/// - must not be a lane-mask value or feed any phi (blocks loop back-edges and rejoins)
+/// - every instruction reader must be in the same block, strictly after the write,
+///   not a cross-lane/DPP/DS/export op, and guarded by an equal or narrower EXEC guard.
+fn compute_clobber_safe(p: &Program, st: &Structured, readers: &Readers) -> HashSet<Value> {
+    let mut safe = HashSet::new();
+    let mut bools = st.bools.clone();
+    for (wb, block) in p.blocks.iter().enumerate() {
+        for (wi, inst) in block.insts.iter().enumerate() {
+            let Some(wg) = st.guards[wb][wi] else {
+                continue;
+            };
+            for &(reg, val) in &inst.writes {
+                if !matches!(reg, Reg::V(_)) {
+                    continue;
+                }
+                if st.masks.contains_key(&val) || st.highs.contains_key(&val) {
+                    continue;
+                }
+                if readers.phis.get(&val).is_some_and(|ps| !ps.is_empty()) {
+                    continue;
+                }
+                let ok = readers.insts.get(&val).is_none_or(|sites| {
+                    sites.iter().all(|&(rb, ri)| {
+                        if rb != wb || ri <= wi {
+                            return false;
+                        }
+                        if is_cross_lane_or_unsafe_vgpr_reader(&p.blocks[rb].insts[ri]) {
+                            return false;
+                        }
+                        let Some(rg) = st.guards[rb][ri] else {
+                            return false;
+                        };
+                        rg == wg || bools.implies(rg, wg)
+                    })
+                });
+                if ok {
+                    safe.insert(val);
+                }
+            }
+        }
+    }
+    safe
+}
+
+#[test]
+fn dead_vgpr_clobber_safety_handles_rejoins_loops_and_cross_lane_ops() {
+    use crate::gfx10::{Encoding, Instruction, Valu};
+    use crate::ir::{Block, Exit, Phi, Program, Value};
+
+    let make_inst = |encoding: Encoding, opcode: u16, reads: Vec<(Reg, Value)>, writes: Vec<(Reg, Value)>| Inst {
+        machine: Instruction {
+            offset: 0,
+            encoding,
+            opcode,
+            words: vec![0; 4],
+        },
+        fields: Fields::Valu(Valu::default()),
+        reads,
+        writes,
+    };
+
+    let v1 = Value(1);
+    let v2 = Value(2);
+    let v3 = Value(3);
+    let v4 = Value(4);
+    let p = Program {
+        wave64: false,
+        vgprs: 8,
+        blocks: vec![
+            Block {
+                offset: 0,
+                preds: vec![],
+                phis: vec![],
+                insts: vec![
+                    make_inst(Encoding::Vop2, 0x03, vec![], vec![(Reg::V(0), v1)]), // v_add_f32
+                    make_inst(Encoding::Vop2, 0x08, vec![(Reg::V(0), v1)], vec![(Reg::V(1), v2)]), // v_mul_f32
+                    make_inst(Encoding::Vop2, 0x03, vec![], vec![(Reg::V(2), v3)]), // v_add_f32
+                    make_inst(Encoding::Vop1, 0x02, vec![(Reg::V(2), v3)], vec![]), // v_readfirstlane_b32
+                    make_inst(Encoding::Vop2, 0x03, vec![], vec![(Reg::V(3), v4)]), // v_add_f32
+                ],
+                exit: Exit::Jump(1),
+            },
+            Block {
+                offset: 20,
+                preds: vec![0],
+                phis: vec![Phi {
+                    reg: Reg::V(3),
+                    value: Value(5),
+                    args: vec![v4],
+                }],
+                insts: vec![make_inst(Encoding::Vop2, 0x03, vec![(Reg::V(0), v2)], vec![])],
+                exit: Exit::End,
+            },
+        ],
+        inputs: vec![],
+    };
+    let mut st = crate::structure::structure(&p).expect("structured");
+    let g = crate::structure::Bool::TRUE;
+    st.guards = vec![vec![Some(g); 5], vec![Some(g); 1]];
+    let res = Resources::default();
+    let readers = Readers::of(&p, &res);
+    let safe = compute_clobber_safe(&p, &st, &readers);
+    assert!(safe.contains(&v1), "same-block same-guard read should be clobber-safe");
+    assert!(!safe.contains(&v2), "cross-block read must keep select");
+    assert!(!safe.contains(&v3), "cross-lane read must keep select");
+    assert!(!safe.contains(&v4), "phi/rejoin reader must keep select");
 }

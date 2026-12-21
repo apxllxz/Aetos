@@ -19,7 +19,7 @@ if (-not (Test-Path $title)) { throw "no game at ${title}: run configure.cmd aga
 
 # options.ini: `key = value` lines, `;` starts a comment. A key left out keeps the value below.
 $ini = Join-Path $here 'options.ini'
-$opt = @{ frame_rate = 'default'; stream_budget = 'default'; wave_lanes = 'default'; darner_mouse = 'default'; fsr_fg_version = 'default'; gpu_debug = 'on'; mesh_counts = 'default'; heap_first_lane = 'default'; audio_gain = 'default'; audio_reverb = 'on'; byte_views = 'default'; shader_replace = 'on' ; pipeline_wait = 'full'; cpu_cores = 'fast'; compile_threads = 'max'; leave_out = 'none'; fg_hudless = 'on'; heap_nonuniform = 'default'; no_live_quads = 'default'; amd_leave_out = 'default'; defer_discards = 'off'; pipeline_hold = 'all'; fg_proxy = 'off'; antilag2 = 'menu'; xess_fg = 'off'; game_taa = 'auto'; prompts = 'auto'; bindings_only = 'off'; frame_latency_wait = 'off'; frame_spin_us = '0'; pipeline_heavy_cap = 'off'; pipeline_heavy_bytes = 'default' }
+$opt = @{ frame_rate = 'default'; stream_budget = 'default'; wave_lanes = 'default'; darner_mouse = 'default'; fsr_fg_version = 'default'; gpu_debug = 'on'; mesh_counts = 'default'; heap_first_lane = 'default'; audio_gain = 'default'; audio_reverb = 'on'; byte_views = 'default'; shader_replace = 'on' ; pipeline_wait = 'full'; cpu_cores = 'fast'; compile_threads = 'max'; leave_out = 'none'; fg_hudless = 'on'; heap_nonuniform = 'default'; no_live_quads = 'default'; amd_leave_out = 'default'; defer_discards = 'off'; pipeline_hold = 'all'; fg_proxy = 'off'; antilag2 = 'menu'; xess_fg = 'off'; game_taa = 'auto'; prompts = 'auto'; bindings_only = 'off'; frame_latency_wait = 'off'; frame_spin_us = '0'; pipeline_heavy_cap = 'off'; pipeline_heavy_bytes = 'default'; async_compute = 'on' }
 if (Test-Path $ini) {
     foreach ($line in Get-Content $ini) {
         $t = ($line -replace '[;#].*$', '').Trim()
@@ -125,6 +125,9 @@ if ($opt['byte_views'] -notin 'default', 'off') {
 if ($opt['shader_replace'] -notin 'on', 'off', 'pr1029') {
     throw "${ini}: shader_replace is on, off or pr1029, not $($opt['shader_replace'])"
 }
+if ($opt['async_compute'] -notin 'on', 'off') {
+    throw "${ini}: async_compute is on or off, not $($opt['async_compute'])"
+}
 
 # Intel XeSS frame generation: Intel's own SDK release, fetched once into bin\xess when xess_fg asks for it
 # (pinned and checked against its SHA-256; not shipped: Intel's licence, and 77 MB). Only its two DLLs and the licence.
@@ -155,15 +158,22 @@ $xess = $opt['xess_fg'] -ne 'off' -and (Get-Xess)
 
 # Only these switches: none taken over from the shell this is started in.
 Get-ChildItem env:LARP_* | ForEach-Object { Remove-Item "env:$($_.Name)" }
-# Use the previously stable eight recording threads.
-$env:LARP_SUBRENDER_WORKERS = '8'
+# Hardware Async Compute (5 workers keeps title async compute ON inside the 12
+# context track slots; set async_compute = off in options.ini for 8 workers).
+if ($opt['async_compute'] -eq 'on') {
+    $env:LARP_SUBRENDER_WORKERS = '5'
+    $env:AETOS_ASYNC_COMPUTE = '1'
+} else {
+    $env:LARP_SUBRENDER_WORKERS = '8'
+    $env:AETOS_ASYNC_COMPUTE = '0'
+}
 # Heavy per-pass and per-call timing is a diagnostic, not a default: on this
 # GPU it measured thousands of timestamp queries and CPU trace records a frame.
 # Keep the normal aetos-perf frame line, but leave both diagnostics off so a
 # validation run measures the delivery path (opt in by setting them to 1).
 $env:AETOS_GPU_PASSES = '0'
-# Experimental A/B: DOM_LOADS + EXTRA only (no WIDE).
-$env:LARP_SHADER_OPT = '0x1FF'
+# Validated passes + DOM_LOADS + EXTRA + DEAD_VGPR (0x400). WIDE (0x200) stays OFF.
+$env:LARP_SHADER_OPT = '0x5FF'
 $env:LARP_CACHE_DIR = Join-Path $here 'cache'
 $env:LARP_DATA_DIR = Join-Path $here 'data'
 if ($opt['frame_rate'] -ne 'default') { $env:LARP_FRAME_RATE = $opt['frame_rate'] }

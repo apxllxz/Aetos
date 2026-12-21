@@ -1131,16 +1131,34 @@ extern "system" fn barrier(this: This, count: u32, barriers: *const Barrier) -> 
                 crate::barriers::other_barrier(list);
                 use windows::Win32::Graphics::Direct3D12::D3D12_RESOURCE_BARRIER;
                 const _: () = assert!(size_of::<Barrier>() == size_of::<D3D12_RESOURCE_BARRIER>());
-                // SAFETY: the same layout; borrowed resource pointers, never
-                // released through this slice.
-                let host = unsafe {
-                    std::slice::from_raw_parts(
-                        host.as_ptr().cast::<D3D12_RESOURCE_BARRIER>(),
-                        host.len(),
-                    )
-                };
-                // SAFETY: an open list and live resources.
-                unsafe { list.list.ResourceBarrier(host) };
+                if list.is_compute() {
+                    host.retain_mut(|b| {
+                        if b.kind == 0 {
+                            let before =
+                                crate::barriers::sanitize_compute_legacy_state((b.second >> 32) as u32);
+                            let after =
+                                crate::barriers::sanitize_compute_legacy_state(b.last as u32);
+                            if before == after {
+                                return false;
+                            }
+                            b.second = (b.second & 0xFFFF_FFFF) | ((before as u64) << 32);
+                            b.last = after as u64;
+                        }
+                        true
+                    });
+                }
+                if !host.is_empty() {
+                    // SAFETY: the same layout; borrowed resource pointers, never
+                    // released through this slice.
+                    let host = unsafe {
+                        std::slice::from_raw_parts(
+                            host.as_ptr().cast::<D3D12_RESOURCE_BARRIER>(),
+                            host.len(),
+                        )
+                    };
+                    // SAFETY: an open list and live resources.
+                    unsafe { list.list.ResourceBarrier(host) };
+                }
             }
         });
     }
@@ -1263,6 +1281,7 @@ fn copy_owned(list: &crate::host::HostList, dst: u64, src: u64, len: u64) -> boo
         list.note_op(|| format!("title copy {src:#x} -> {dst:#x} ({len:#x} bytes) on the card, from a buffer object's copy"));
     }
     crate::barriers::wait(list, crate::barriers::Wait::CopyBefore);
+    list.mark_dirty_stages(crate::barriers::DirtyStages::TRANSFER);
     // SAFETY: an open list; the ranges lie in the live buffers (checked
     // above), which the list keeps.
     unsafe {
@@ -1354,6 +1373,7 @@ extern "system" fn copy_resource(this: This, dst: This, src: This) {
         #[cfg(feature = "diagnostics")]
         list.note_op(|| format!("copy resource {src:?} to {dst:?}"));
         list.flush_barriers();
+        list.mark_dirty_stages(crate::barriers::DirtyStages::TRANSFER);
         // SAFETY: an open list and live textures.
         unsafe { list.list.CopyResource(to, from) };
     } else if let (Some((to, a)), Some((from, b))) = (
@@ -1524,6 +1544,7 @@ extern "system" fn copy_texture_region(
     }
     const _: () = assert!(size_of::<CopyLocation>() == size_of::<D3D12_TEXTURE_COPY_LOCATION>());
     list.flush_barriers();
+    list.mark_dirty_stages(crate::barriers::DirtyStages::TRANSFER);
     // SAFETY: an open list; both locations in the host's layout, naming
     // live resources; the box is the title's (same layout).
     unsafe {
@@ -1710,6 +1731,7 @@ fn read_back(
     // in `copy_texture_region`), naming a live texture and our buffer, which
     // the list keeps until it is reset; the box is the title's.
     list.flush_barriers();
+    list.mark_dirty_stages(crate::barriers::DirtyStages::TRANSFER);
     unsafe {
         list.list.CopyTextureRegion(
             (&raw const to).cast(),
@@ -1773,7 +1795,7 @@ pub(crate) fn copy_into_block(
     list.note_op(|| format!("copy of {resource:?} sub {subresource} into a readback item's block"));
     if let Some([to_barrier, _]) = bracket {
         list.flush_barriers();
-        crate::barriers::record_textures(&list.list, &[to_barrier]);
+        crate::barriers::record_textures_for(list, &[to_barrier]);
     } else if copy.rest().is_none() {
         crate::barriers::wait(list, crate::barriers::Wait::CopyBefore);
     } else {
@@ -1799,7 +1821,7 @@ pub(crate) fn copy_into_block(
         list.list.CopyTextureRegion(&to, 0, 0, 0, &from, None);
     }
     if let Some([_, from_barrier]) = bracket {
-        crate::barriers::record_textures(&list.list, &[from_barrier]);
+        crate::barriers::record_textures_for(list, &[from_barrier]);
     } else if copy.rest().is_none() {
         crate::barriers::wait(list, crate::barriers::Wait::CopyAfter);
     }
@@ -1847,12 +1869,20 @@ extern "system" fn resolve(
         if unlike(dst, src) {
             return;
         }
+        if list.is_compute() {
+            static SAID: std::sync::Once = std::sync::Once::new();
+            SAID.call_once(|| {
+                tracing::warn!("resolve_subresource: skipping on a COMPUTE command list");
+            });
+            return;
+        }
         uses(list, dst, RESOLVE_DEST);
         uses(list, src, RESOLVE_SOURCE);
         crate::texture::host_written(dst);
         #[cfg(feature = "diagnostics")]
         list.note_op(|| format!("resolve {src:?} to {dst:?} format {format}"));
         list.flush_barriers();
+        list.mark_dirty_stages(crate::barriers::DirtyStages::TRANSFER);
         // SAFETY: an open list and live textures; the region is inside both.
         unsafe {
             let (a, b) = (to.GetDesc(), from.GetDesc());
@@ -1908,6 +1938,13 @@ extern "system" fn clear_rtv(
     else {
         return;
     };
+    if list.is_compute() {
+        static SAID: std::sync::Once = std::sync::Once::new();
+        SAID.call_once(|| {
+            tracing::warn!("clear_rtv: skipping on a COMPUTE command list");
+        });
+        return;
+    }
     let (Some(texture), Some(host)) = (
         crate::resource::host_resource(record.resource),
         crate::host::host(),
@@ -1941,6 +1978,7 @@ extern "system" fn clear_rtv(
     unsafe {
         uses(list, record.resource, RENDER_TARGET);
         list.flush_barriers();
+        list.mark_dirty_stages(crate::barriers::DirtyStages::COLOR_ATT);
         list.list.ClearRenderTargetView(rtv, color, rects);
     }
 }
@@ -1962,6 +2000,13 @@ extern "system" fn clear_dsv(
     else {
         return;
     };
+    if list.is_compute() {
+        static SAID: std::sync::Once = std::sync::Once::new();
+        SAID.call_once(|| {
+            tracing::warn!("clear_dsv: skipping on a COMPUTE command list");
+        });
+        return;
+    }
     let (Some(texture), Some(host)) = (
         crate::resource::host_resource(record.resource),
         crate::host::host(),
@@ -1992,6 +2037,7 @@ extern "system" fn clear_dsv(
     }
     let dsv = host.dsv(texture, record.depth_desc().as_ref());
     list.flush_barriers();
+    list.mark_dirty_stages(crate::barriers::DirtyStages::DEPTH_ATT);
     // SAFETY: an open list, a fresh view of a live texture.
     unsafe {
         list.list.ClearDepthStencilView(

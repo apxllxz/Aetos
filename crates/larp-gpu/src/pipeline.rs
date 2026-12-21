@@ -139,6 +139,12 @@ pub(crate) struct Translated {
 }
 
 impl Shader {
+    /// Raw console container bytes (used by `MeshOutputPruning` to re-translate
+    /// Mesh shaders against a paired Pixel shader's read mask).
+    pub(crate) fn container(&self) -> &[u8] {
+        &self.container
+    }
+
     /// The translation, made on first use; a shader that does not
     /// translate is logged once.
     pub(crate) fn translated(&self) -> Option<&Translated> {

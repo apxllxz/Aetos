@@ -2611,6 +2611,7 @@ pub(crate) fn copied(list: usize, dest: u64, source: u64, mode: u32) {
         let copy_pool = from_range.is_some() && range.is_some();
         // SAFETY: an open list; both structures live while the list holds them.
         l.flush_barriers();
+        l.mark_dirty_stages(crate::barriers::DirtyStages::COMPUTE | crate::barriers::DirtyStages::TRANSFER);
         unsafe {
             global_barrier(
                 &l.list,
@@ -3392,6 +3393,7 @@ fn record(list: usize, jobs: Vec<Job>, rehydrate: bool) {
 fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool) -> bool {
     let _zone = larp_tracy::zone!("ray tracing: host structure builds recorded");
     l.flush_barriers();
+    l.mark_dirty_stages(crate::barriers::DirtyStages::COMPUTE);
     let Ok(l4) = l.list.cast::<ID3D12GraphicsCommandList4>() else {
         return false;
     };
@@ -4091,6 +4093,7 @@ fn give_sizes(
             // SAFETY: an open list; both buffers live while the list holds them (the copy is
             // kept by its refresh).
             l.flush_barriers();
+            l.mark_dirty_stages(crate::barriers::DirtyStages::TRANSFER);
             unsafe {
                 l.list.CopyBufferRegion(
                     &copy.buffer,

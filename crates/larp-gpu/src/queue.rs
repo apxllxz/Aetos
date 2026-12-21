@@ -125,9 +125,28 @@ pub(crate) fn release_waited() -> [u64; 5] {
 /// thread that watches such memory ([`watch_values`]).
 static STANDS_AT_VALUE: (std::sync::Mutex<bool>, std::sync::Condvar) =
     (std::sync::Mutex::new(false), std::sync::Condvar::new());
+/// Bumped by [`notify_gate_written`] whenever the title's CPU writes its
+/// memory-gate word, waking [`watch_values`] immediately instead of waiting
+/// out the polling interval.
+static GATE_GEN: AtomicU64 = AtomicU64::new(0);
 
-/// How often the memory of a value wait a queue stands at is read.
+/// How often the memory of a value wait a queue stands at is re-checked as a
+/// fallback when no gate-write hook fired.
 const VALUE_WATCH: std::time::Duration = std::time::Duration::from_micros(100);
+
+/// Wakes the value-wait watcher immediately after the title's CPU writes to a
+/// memory-gate word (installed by `apps/larp`'s `gate_store` hook).
+#[inline]
+pub fn notify_gate_written() {
+    GATE_GEN.fetch_add(1, Ordering::Release);
+    if STANDS_AT_VALUE
+        .0
+        .try_lock()
+        .is_ok_and(|stands| *stands)
+    {
+        STANDS_AT_VALUE.1.notify_one();
+    }
+}
 
 /// The thread that reads the memory value a queue stands at, while one
 /// does, and has the queues looked at once it is met.
@@ -146,6 +165,7 @@ const VALUE_WATCH: std::time::Duration = std::time::Duration::from_micros(100);
 /// 60).
 fn watch_values() {
     crate::host::frame_thread();
+    let mut seen_gen = GATE_GEN.load(Ordering::Acquire);
     loop {
         {
             let mut stands = lock(&STANDS_AT_VALUE.0);
@@ -156,8 +176,14 @@ fn watch_values() {
                     .wait(stands)
                     .unwrap_or_else(|e| e.into_inner());
             }
+            if GATE_GEN.load(Ordering::Acquire) == seen_gen {
+                let _ = STANDS_AT_VALUE
+                    .1
+                    .wait_timeout(stands, VALUE_WATCH)
+                    .unwrap_or_else(|e| e.into_inner());
+            }
+            seen_gen = GATE_GEN.load(Ordering::Acquire);
         }
-        std::thread::sleep(VALUE_WATCH);
         // Without a wait for a lock a looker holds: it looks itself.
         let met = WAITING.try_lock().is_ok_and(|waiting| {
             waiting.iter().any(|&q| {
