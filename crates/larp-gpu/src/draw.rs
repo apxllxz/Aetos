@@ -3123,33 +3123,31 @@ impl State {
         self.host_heaps = [0; 2];
         self.input_vertex = None;
         self.input_index = None;
-        if !list.is_compute() {
-            if self.targets_set {
-                self.targets_viewed(list);
-            } else {
-                // The title set none: none of ours stays set (the depth target
-                // of the pass that draws a twin into its depth plane).
-                // SAFETY: an open list.
-                unsafe { list.list.OMSetRenderTargets(0, None, false, None) };
-            }
-            if self.topology_set {
-                emit_topology(list, self.topology);
-            }
-            if !self.viewports.is_empty() {
-                crate::draw::viewports(list, &self.viewports);
-            }
-            if !self.scissors.is_empty() {
-                crate::draw::scissors(list, &self.scissors);
-            }
-            if let Some(factor) = self.blend {
-                crate::draw::blend_factor(list, Some(&factor));
-            }
-            if let Some(reference) = self.stencil {
-                crate::draw::stencil_ref(list, reference);
-            }
-            if let Some([min, max]) = self.depth_bounds {
-                crate::draw::depth_bounds(list, min, max);
-            }
+        if self.targets_set {
+            self.targets_viewed(list);
+        } else {
+            // The title set none: none of ours stays set (the depth target
+            // of the pass that draws a twin into its depth plane).
+            // SAFETY: an open list.
+            unsafe { list.list.OMSetRenderTargets(0, None, false, None) };
+        }
+        if self.topology_set {
+            emit_topology(list, self.topology);
+        }
+        if !self.viewports.is_empty() {
+            crate::draw::viewports(list, &self.viewports);
+        }
+        if !self.scissors.is_empty() {
+            crate::draw::scissors(list, &self.scissors);
+        }
+        if let Some(factor) = self.blend {
+            crate::draw::blend_factor(list, Some(&factor));
+        }
+        if let Some(reference) = self.stencil {
+            crate::draw::stencil_ref(list, reference);
+        }
+        if let Some([min, max]) = self.depth_bounds {
+            crate::draw::depth_bounds(list, min, max);
         }
     }
 
@@ -4619,7 +4617,6 @@ impl State {
         #[cfg(feature = "diagnostics")]
         let recorded = self.record_before(list, true, || format!("dispatch {x}x{y}x{z}"));
         list.flush_barriers();
-        list.mark_dirty_stages(crate::barriers::DirtyStages::COMPUTE);
         match group_base(p) {
             Some((param, dword)) if x > crate::indirect::PART => {
                 // More than the host runs in one dimension: in parts.
@@ -5654,11 +5651,6 @@ impl State {
                     #[cfg(feature = "diagnostics")]
                     let recorded = self.record_before(list, false, || format!("mesh {x}"));
                     list.flush_barriers();
-                    list.mark_dirty_stages(
-                        crate::barriers::DirtyStages::GFX_SHADERS
-                            | crate::barriers::DirtyStages::COLOR_ATT
-                            | crate::barriers::DirtyStages::DEPTH_ATT,
-                    );
                     // SAFETY: an open list with everything set.
                     unsafe { l6.DispatchMesh(x, 1, 1) };
                     #[cfg(feature = "diagnostics")]
@@ -7311,11 +7303,6 @@ impl State {
                 format!("draw {count}x{instances} from {from} instance {first_instance}")
             });
             list.flush_barriers();
-            list.mark_dirty_stages(
-                crate::barriers::DirtyStages::GFX_SHADERS
-                    | crate::barriers::DirtyStages::COLOR_ATT
-                    | crate::barriers::DirtyStages::DEPTH_ATT,
-            );
             // SAFETY: an open list with everything set.
             unsafe {
                 list.list
@@ -7505,11 +7492,6 @@ impl State {
                 format!("indexed {indices}x{instances} from {first} base {base} instance {first_instance}")
             });
             list.flush_barriers();
-            list.mark_dirty_stages(
-                crate::barriers::DirtyStages::GFX_SHADERS
-                    | crate::barriers::DirtyStages::COLOR_ATT
-                    | crate::barriers::DirtyStages::DEPTH_ATT,
-            );
             // SAFETY: an open list with everything set.
             unsafe {
                 list.list
@@ -7745,7 +7727,6 @@ impl State {
             )
         });
         list.flush_barriers();
-        list.mark_dirty_stages(crate::barriers::DirtyStages::ALL);
         // SAFETY: an open list with everything set; the scratch buffer and
         // host copies are kept alive by the list, and the signature is cached.
         unsafe {
@@ -8493,33 +8474,21 @@ impl CastUse {
 
 /// Fixed-function state, straight onto the host list.
 pub(crate) fn viewports(list: &HostList, viewports: &[D3D12_VIEWPORT]) {
-    if list.is_compute() {
-        return;
-    }
     // SAFETY: an open list.
     unsafe { list.list.RSSetViewports(viewports) };
 }
 
 pub(crate) fn scissors(list: &HostList, rects: &[RECT]) {
-    if list.is_compute() {
-        return;
-    }
     // SAFETY: an open list.
     unsafe { list.list.RSSetScissorRects(rects) };
 }
 
 pub(crate) fn blend_factor(list: &HostList, factor: Option<&[f32; 4]>) {
-    if list.is_compute() {
-        return;
-    }
     // SAFETY: an open list.
     unsafe { list.list.OMSetBlendFactor(factor) };
 }
 
 pub(crate) fn stencil_ref(list: &HostList, reference: u32) {
-    if list.is_compute() {
-        return;
-    }
     #[cfg(feature = "diagnostics")]
     crate::capture::op(std::ptr::from_ref(list) as usize, || {
         format!("STENCIL REF {reference:#x}")
@@ -8529,9 +8498,6 @@ pub(crate) fn stencil_ref(list: &HostList, reference: u32) {
 }
 
 pub(crate) fn depth_bounds(list: &HostList, min: f32, max: f32) {
-    if list.is_compute() {
-        return;
-    }
     #[cfg(feature = "diagnostics")]
     crate::capture::op(std::ptr::from_ref(list) as usize, || {
         format!("DEPTH BOUNDS {min}..{max}")

@@ -3,6 +3,27 @@
 Changes of this fork (`iceboerg00/larp-amd`) on top of [gamingwithhomie/larp](https://github.com/gamingwithhomie/larp).
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.9.18] – 2026-12-21
+
+Remove todos os resíduos experimentais do PengVIn, reverte o ajuste de `4 MiB` committed no `shim.cpp` (que dobrou o `avg_prep` na `1.9.17`) e porta otimizações seguras de CPU e streaming do `skuza-oss/vodka` (v0.8.0 e PR #3431). Não altera `crates/larp-shader/` nem `shaders/replace/` (0% recompilação de shaders).
+
+### Removed / Reverted
+- **Resíduos do PengVIn revertidos para `aetos-1.9.10`:** removidos `apps/larp/src/native_jobs.rs`, hook `GateStore` (`apps/larp/src/hooks.rs`), rastreamento `DirtyStages` por draw (`barriers.rs`, `draw.rs`, `list.rs`, `host.rs`, `rt.rs`, `query.rs`, `hudless.rs`, `indirect.rs`, `queue.rs`) e loader `.w64.dxil` dormente (`shader_replace.rs`, `apps/larp/build.rs`). Mantido o dreno seguro de `early_uploads` em `Host::submit`.
+- **`crates/larp-gpu/d3d12ma/shim.cpp` restaurado para `aetos-1.9.10`:** remove o limiar `4 MiB` committed que elevou `avg_prep` de `2,6–3,7 ms` para `5,1–10,3 ms/frame` na `1.9.17`.
+
+### Added (Vodka v0.8.0 + PR #3431)
+- **Slots lock-free por thread em `watch.rs` (PR `skuza-oss/vodka#3431`):** leituras em memória do título (`title_memory_reading` / `title_memory_reading_now`) publicam em 64 slots alinhados a 128 bytes sem travar o mutex global `SPANS` enquanto não há remap ativo.
+- **Leitura direta de arquivos não-comprimidos em buffers de mip (`dstorage.rs`, commit `7971c019`):** evita alocação e cópia extra via bounce `Vec` em destinos `Destination::Buffer`.
+- **Máscaras de mip inline por slice + detile único de mip0 para CPU (`mips.rs`, commits `a39824e1` e `3377e4e9`):** substitui `BTreeSet<(u32, u32)>` por `PieceMasks` inline `[u16; 4]` (zero alocação no heap para texturas com até 4 slices) e detila mip0 legível por CPU em uma única passada.
+
+### Kept
+- Correções de VRAM da `1.9.17` (`KEPT_CEILING_BELOW = 14 GiB`, trim contínuo sob pressão/guard, VRAM guard mais responsivo com recuperação gradual `2 → 1 → 0`, liberação de heaps vazios sob pressão em `heaps.rs` e nível real no HUD F9).
+- Pacer XeSS FG e `async_compute = off` por padrão.
+
+### Validation
+- `git diff crates/larp-shader/ shaders/replace/` vazio (cache de shaders 100% preservado).
+- `cargo test --workspace` e `cargo build --release -p larp`.
+
 ## [1.9.17] – 2026-12-21
 
 Corrige o estouro rápido de VRAM e a queda abrupta para ~8–10 FPS observada na `1.9.16` (`12.543 MB` / `budget=12.299 MB`, `heaps' free space = 1,5 GB`, `shared = 723–915 MB`). Não altera `crates/larp-shader/` nem `shaders/replace/`, preservando 100% da fidelidade visual e do cache de shaders existente.

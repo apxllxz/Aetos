@@ -153,14 +153,8 @@ struct File {
     interface: Option<Interface>,
 }
 
-/// The usable files of the folder: standard (Wave32-safe) and Wave64-optimized variants.
-struct Folder {
-    base: HashMap<(String, &'static str), File>,
-    w64: HashMap<(String, &'static str), File>,
-}
-
 /// The usable files of the folder, or why the folder was not read.
-static FOLDER: OnceLock<Result<Folder, String>> = OnceLock::new();
+static FOLDER: OnceLock<Result<HashMap<(String, &'static str), File>, String>> = OnceLock::new();
 
 /// Programs replaced; files refused (when the folder was read, or at a
 /// program's first use); files whose program does not translate.
@@ -190,18 +184,10 @@ struct Interface {
     samplers: Vec<([u32; 4], bool)>,
 }
 
-/// The usable file for program `hash` of `stage`, selecting the `.w64.dxil`
-/// variant when the host GPU runs 64-lane waves (`host_max_wave() >= 64`).
+/// The usable file for program `hash` of `stage`.
 fn file(hash: &str, stage: &str) -> Option<&'static File> {
     let stage = STAGES.iter().find(|s| s.0 == stage)?.0;
-    let f = files();
-    let key = (hash.to_owned(), stage);
-    if larp_shader::emit::host_max_wave() >= 64
-        && let Some(w64) = f.w64.get(&key)
-    {
-        return Some(w64);
-    }
-    f.base.get(&key)
+    files().get(&(hash.to_owned(), stage))
 }
 
 /// Reads the folder, once. Called at the start of `larp run` and
@@ -216,7 +202,7 @@ pub fn open() -> Result<(), String> {
 }
 
 /// The usable files, read by [`open`] at the start.
-fn files() -> &'static Folder {
+fn files() -> &'static HashMap<(String, &'static str), File> {
     FOLDER
         .get()
         .and_then(|f| f.as_ref().ok())
@@ -248,9 +234,8 @@ fn folder() -> Result<PathBuf, String> {
     })
 }
 
-fn read(dir: &Path) -> Result<Folder, String> {
-    let mut base = HashMap::new();
-    let mut w64 = HashMap::new();
+fn read(dir: &Path) -> Result<HashMap<(String, &'static str), File>, String> {
+    let mut files = HashMap::new();
     let mut refused = 0u64;
     let entries = std::fs::read_dir(dir).map_err(|e| {
         format!(
@@ -279,12 +264,8 @@ fn read(dir: &Path) -> Result<Folder, String> {
             if variant.is_file() { variant } else { path }
         };
         match load(&path) {
-            Ok((key, is_w64, file)) => {
-                if is_w64 {
-                    w64.insert(key, file);
-                } else {
-                    base.insert(key, file);
-                }
+            Ok((key, file)) => {
+                files.insert(key, file);
             }
             Err(why) => {
                 refused += 1;
@@ -302,7 +283,7 @@ fn read(dir: &Path) -> Result<Folder, String> {
         });
         let declared = declared.and_then(|(hash, stage, _)| {
             let key = (hash, stage);
-            if !base.contains_key(&key) {
+            if !files.contains_key(&key) {
                 return Err(format!(
                     "a declaration of structure views with no usable {}.{}.dxil beside it",
                     key.0, key.1
@@ -311,22 +292,17 @@ fn read(dir: &Path) -> Result<Folder, String> {
             let views = views(&path);
             match views {
                 Ok((views, heap)) => {
-                    let file = base.get_mut(&key).expect("checked above");
-                    file.views = views.clone();
+                    let file = files.get_mut(&key).expect("checked above");
+                    file.views = views;
                     file.heap = heap;
-                    if let Some(w) = w64.get_mut(&key) {
-                        w.views = views;
-                        w.heap = heap;
-                    }
                     Ok(())
                 }
                 Err(why) => {
                     // The container was written to trace these views: without them it is not used.
-                    let name = base
+                    let name = files
                         .remove(&key)
                         .map(|f| f.path.display().to_string())
                         .unwrap_or_default();
-                    w64.remove(&key);
                     Err(format!(
                         "{why}; the replacement {name} beside it is not used"
                     ))
@@ -350,17 +326,14 @@ fn read(dir: &Path) -> Result<Folder, String> {
             })
             .and_then(|(hash, stage, _)| {
                 let key = (hash, stage);
-                if !base.contains_key(&key) {
+                if !files.contains_key(&key) {
                     return Err(format!(
                         "an interface with no usable {}.{}.dxil beside it",
                         key.0, key.1
                     ));
                 }
                 let interface = read_interface(&path)?;
-                base.get_mut(&key).expect("checked above").interface = Some(interface.clone());
-                if let Some(w) = w64.get_mut(&key) {
-                    w.interface = Some(interface);
-                }
+                files.get_mut(&key).expect("checked above").interface = Some(interface);
                 Ok(())
             });
         if let Err(why) = declared {
@@ -371,14 +344,13 @@ fn read(dir: &Path) -> Result<Folder, String> {
     REFUSED.fetch_add(refused, Relaxed);
     tracing::info!(
         folder = %dir.display(),
-        usable = base.len(),
-        wave64 = w64.len(),
-        with_structure_views = base.values().filter(|f| !f.views.is_empty()).count(),
-        with_interface = base.values().filter(|f| f.interface.is_some()).count(),
+        usable = files.len(),
+        with_structure_views = files.values().filter(|f| !f.views.is_empty()).count(),
+        with_interface = files.values().filter(|f| f.interface.is_some()).count(),
         refused,
         "shader replacements: folder read"
     );
-    Ok(Folder { base, w64 })
+    Ok(files)
 }
 
 /// The (hash, stage name, stage) a file of the folder is for, by its name:
@@ -517,20 +489,16 @@ fn read_interface(path: &Path) -> Result<Interface, String> {
     Ok(f)
 }
 
-/// A file of the folder: its key (hash, stage), whether it is a Wave64
-/// variant (`.w64.dxil`), and its contents, or why it is refused.
-fn load(path: &Path) -> Result<((String, &'static str), bool, File), String> {
+/// A file of the folder: its key (hash, stage) and contents, or why it is
+/// refused.
+fn load(path: &Path) -> Result<((String, &'static str), File), String> {
     let name = path
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or_default();
-    let (hash, stage, kind, is_w64) = if let Some((h, s, k)) = key(name, ".w64.dxil") {
-        (h, s, k, true)
-    } else if let Some((h, s, k)) = key(name, ".dxil") {
-        (h, s, k, false)
-    } else {
+    let Some((hash, stage, kind)) = key(name, ".dxil") else {
         return Err(
-            "not named <16 lower-case hex digits>.<vertex|pixel|compute|mesh>[.w64].dxil (or .views, a declaration)".to_owned()
+            "not named <16 lower-case hex digits>.<vertex|pixel|compute|mesh>.dxil (or .views, a declaration)".to_owned()
         );
     };
     let mut bytes = std::fs::read(path).map_err(|e| format!("unreadable: {e}"))?;
@@ -567,7 +535,7 @@ fn load(path: &Path) -> Result<((String, &'static str), bool, File), String> {
         heap: false,
         interface: None,
     };
-    Ok(((hash, stage), is_w64, file))
+    Ok(((hash, stage), file))
 }
 
 /// The resources a container binds by register (`PSV0`: the runtime
@@ -1018,48 +986,4 @@ pub(crate) fn report() {
          from the layout), files refused (when the folder was read or at the program's first use), files for \
          programs that do not translate"
     );
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn key_parses_w64_dxil() {
-        let got = key("191ecaed66eea3b1.compute.w64.dxil", ".w64.dxil");
-        assert_eq!(
-            got,
-            Some(("191ecaed66eea3b1".to_owned(), "compute", ShaderKind::Compute))
-        );
-        assert_eq!(key("191ecaed66eea3b1.compute.w64.dxil", ".dxil"), None);
-        assert_eq!(key("191ecaed66eea3b1.compute.dxil", ".w64.dxil"), None);
-    }
-
-    #[test]
-    fn w64_inherits_views_and_interface_when_folder_present() {
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("..")
-            .join("..")
-            .join("target")
-            .join("shader-replace");
-        if !dir.is_dir() {
-            return;
-        }
-        let folder = read(&dir).expect("read target/shader-replace");
-        for (k, w) in &folder.w64 {
-            let b = folder
-                .base
-                .get(k)
-                .expect("every w64 variant must have a base variant");
-            assert_eq!(w.views, b.views, "views mismatch for {}.{}", k.0, k.1);
-            assert_eq!(w.heap, b.heap, "heap mismatch for {}.{}", k.0, k.1);
-            assert_eq!(
-                w.interface.is_some(),
-                b.interface.is_some(),
-                "interface mismatch for {}.{}",
-                k.0,
-                k.1
-            );
-        }
-    }
 }

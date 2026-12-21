@@ -1228,7 +1228,11 @@ fn execute(request: &Request, into: Option<&Destination>) -> Result<Served, HRES
         // at the failed request (runs amd-C and amd-C2, seconds after the
         // world's first frame). It is read beside and copied in: our copy
         // faults into the guard like the title's own writes.
-        let bounce = options & MEMORY_SOURCE == 0;
+        // A mip hold (`Destination::Buffer`) pins private, unguarded memory until
+        // `landed()`: read directly into it instead of allocating and copying
+        // through a bounce Vec. Title addresses still bounce so page-guard faults
+        // stay in userspace instead of failing in the kernel.
+        let bounce = options & MEMORY_SOURCE == 0 && !matches!(into, Some(Destination::Buffer(_)));
         return stats::timed(Phase::Write, || {
             into_destination(request, into, size, |out| {
                 if !bounce {

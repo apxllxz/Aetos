@@ -200,8 +200,6 @@ pub fn run(
     bvh_builder(&image, &hash)?;
     crate::hooks::constant_uploads(&hash, image.base());
     crate::hooks::fence_wait(&hash, image.base());
-    crate::hooks::gate_store(&hash, image.base());
-    crate::native_jobs::install(&hash, image.base());
     crate::hooks::achievements(image.base());
     crate::hooks::audio_mix_unlock(&hash, image.base());
     crate::hooks::capacities(&hash, image.base());

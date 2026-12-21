@@ -83,46 +83,23 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use windows::Win32::Graphics::Direct3D12::{
-    D3D12_BARRIER_ACCESS_COMMON, D3D12_BARRIER_ACCESS_CONSTANT_BUFFER,
-    D3D12_BARRIER_ACCESS_COPY_DEST, D3D12_BARRIER_ACCESS_COPY_SOURCE,
-    D3D12_BARRIER_ACCESS_DEPTH_STENCIL_READ, D3D12_BARRIER_ACCESS_DEPTH_STENCIL_WRITE,
-    D3D12_BARRIER_ACCESS_INDIRECT_ARGUMENT, D3D12_BARRIER_ACCESS_NO_ACCESS,
-    D3D12_BARRIER_ACCESS_PREDICATION,
-    D3D12_BARRIER_ACCESS_RAYTRACING_ACCELERATION_STRUCTURE_READ,
-    D3D12_BARRIER_ACCESS_RAYTRACING_ACCELERATION_STRUCTURE_WRITE,
-    D3D12_BARRIER_ACCESS_RENDER_TARGET, D3D12_BARRIER_ACCESS_RESOLVE_DEST,
-    D3D12_BARRIER_ACCESS_RESOLVE_SOURCE, D3D12_BARRIER_ACCESS_SHADER_RESOURCE,
-    D3D12_BARRIER_ACCESS_SHADING_RATE_SOURCE, D3D12_BARRIER_ACCESS_STREAM_OUTPUT,
-    D3D12_BARRIER_ACCESS_UNORDERED_ACCESS, D3D12_BARRIER_GROUP, D3D12_BARRIER_GROUP_0,
-    D3D12_BARRIER_SYNC_ALL, D3D12_BARRIER_SYNC_ALL_SHADING,
-    D3D12_BARRIER_SYNC_BUILD_RAYTRACING_ACCELERATION_STRUCTURE,
-    D3D12_BARRIER_SYNC_CLEAR_UNORDERED_ACCESS_VIEW, D3D12_BARRIER_SYNC_COMPUTE_SHADING,
-    D3D12_BARRIER_SYNC_COPY, D3D12_BARRIER_SYNC_COPY_RAYTRACING_ACCELERATION_STRUCTURE,
-    D3D12_BARRIER_SYNC_DEPTH_STENCIL, D3D12_BARRIER_SYNC_DRAW,
-    D3D12_BARRIER_SYNC_EMIT_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO,
-    D3D12_BARRIER_SYNC_EXECUTE_INDIRECT, D3D12_BARRIER_SYNC_INDEX_INPUT,
-    D3D12_BARRIER_SYNC_NONE, D3D12_BARRIER_SYNC_NON_PIXEL_SHADING,
-    D3D12_BARRIER_SYNC_PIXEL_SHADING, D3D12_BARRIER_SYNC_PREDICATION,
-    D3D12_BARRIER_SYNC_RAYTRACING, D3D12_BARRIER_SYNC_RENDER_TARGET,
-    D3D12_BARRIER_SYNC_RESOLVE, D3D12_BARRIER_SYNC_SPLIT, D3D12_BARRIER_SYNC_VERTEX_SHADING,
-    D3D12_BARRIER_TYPE_BUFFER, D3D12_BARRIER_TYPE_GLOBAL, D3D12_BARRIER_TYPE_TEXTURE,
-    D3D12_BUFFER_BARRIER, D3D12_GLOBAL_BARRIER, D3D12_TEXTURE_BARRIER,
-    ID3D12GraphicsCommandList, ID3D12GraphicsCommandList7, ID3D12Resource,
+    D3D12_BARRIER_GROUP, D3D12_BARRIER_GROUP_0, D3D12_BARRIER_TYPE_BUFFER,
+    D3D12_BARRIER_TYPE_GLOBAL, D3D12_BARRIER_TYPE_TEXTURE, D3D12_BUFFER_BARRIER,
+    D3D12_GLOBAL_BARRIER, D3D12_TEXTURE_BARRIER, ID3D12GraphicsCommandList,
+    ID3D12GraphicsCommandList7, ID3D12Resource,
 };
 use windows::core::Interface;
 
 use crate::host::HostList;
 
-/// Lock-free per-frame barrier optimization telemetry: `[narrowed, rr_dropped, global_kept, pruned]`.
-static BARRIER_STATS: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
+/// Lock-free per-frame barrier optimization telemetry: `[narrowed, rr_dropped, global_kept]`.
+static BARRIER_STATS: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
 const STAT_NARROWED: usize = 0;
 const STAT_RR_DROPPED: usize = 1;
 const STAT_GLOBAL_KEPT: usize = 2;
-const STAT_PRUNED: usize = 3;
 
 /// Swaps and returns `[narrowed, rr_dropped, global_kept]` since the last call.
 pub(crate) fn take_perf_stats() -> [u64; 3] {
-    let _ = BARRIER_STATS[STAT_PRUNED].swap(0, Ordering::Relaxed);
     [
         BARRIER_STATS[STAT_NARROWED].swap(0, Ordering::Relaxed),
         BARRIER_STATS[STAT_RR_DROPPED].swap(0, Ordering::Relaxed),
@@ -130,9 +107,6 @@ pub(crate) fn take_perf_stats() -> [u64; 3] {
     ]
 }
 
-/// Default ON (`AETOS_NARROW_BARRIERS=0` disables): resolves valid buffer
-/// barriers into per-resource `D3D12_BUFFER_BARRIER`s instead of coalescing
-/// thousands of buffer barriers per frame into GPU-wide `D3D12_GLOBAL_BARRIER`s.
 fn narrow_barriers_on() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| {
@@ -143,203 +117,23 @@ fn narrow_barriers_on() -> bool {
     })
 }
 
-/// Opt-in (`AETOS_BARRIER_PRUNE=1`): defaults to OFF to avoid missing
-/// synchronization hazards while `DirtyStages` tracking is incomplete.
-fn barrier_prune_on() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        matches!(
-            std::env::var("AETOS_BARRIER_PRUNE").as_deref(),
-            Ok("1" | "true" | "on")
-        )
-    })
-}
-
-/// 6-bit per-`HostList` dirty-stage tracker (ported from PengVIn's `DirtyStages`):
-/// starts `ALL` on list creation/reset because earlier work on the queue may
-/// still be in flight. `SHADER_WRITE` clears only when every writing shader
-/// stage has drained through a global barrier covering shader writes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct DirtyStages(u8);
-
-impl DirtyStages {
-    const GFX_EXEC: u8 = 1 << 0;
-    const CS_EXEC: u8 = 1 << 1;
-    const SHADER_WRITE: u8 = 1 << 2;
-    pub(crate) const GFX_SHADERS: u8 = Self::GFX_EXEC | Self::SHADER_WRITE;
-    pub(crate) const COMPUTE: u8 = Self::CS_EXEC | Self::SHADER_WRITE;
-    pub(crate) const COLOR_ATT: u8 = 1 << 3;
-    pub(crate) const DEPTH_ATT: u8 = 1 << 4;
-    pub(crate) const TRANSFER: u8 = 1 << 5;
-    pub(crate) const ALL: u8 =
-        Self::GFX_SHADERS | Self::COMPUTE | Self::COLOR_ATT | Self::DEPTH_ATT | Self::TRANSFER;
-
-    #[cfg(test)]
-    pub(crate) const fn empty() -> Self {
-        Self(0)
-    }
-
-    pub(crate) const fn from_raw(bits: u8) -> Self {
-        Self(bits)
-    }
-
-    pub(crate) const fn raw(self) -> u8 {
-        self.0
-    }
-
-    const fn is_shader_write_access(a: u32) -> bool {
-        a == ACCESS_COMMON || (a & ACCESS_UNORDERED_ACCESS) != 0
-    }
-
-    /// Prunes a global barrier's `sync[0]` against currently dirty stages.
-    /// Returns `None` if no dirty stage needs synchronization.
-    pub(crate) fn prune_global(self, g: Global) -> Option<Global> {
-        let s0 = g.sync[0];
-        if s0 == SYNC_NONE || (s0 & SYNC_ALL) != 0 || (s0 & SYNC_SPLIT) != 0 {
-            return Some(g);
-        }
-        let mut keep = s0;
-        let need_shader_write =
-            (self.0 & Self::SHADER_WRITE) != 0 && Self::is_shader_write_access(g.access[0]);
-        let cs_dirty = (self.0 & Self::CS_EXEC) != 0;
-        let gfx_dirty = (self.0 & Self::GFX_EXEC) != 0;
-        let cs_sync_bits = SYNC_COMPUTE_SHADING
-            | SYNC_RAYTRACING
-            | SYNC_EMIT_RTAS_POSTBUILD
-            | SYNC_CLEAR_UAV
-            | SYNC_BUILD_RTAS
-            | SYNC_COPY_RTAS;
-        let gfx_sync_bits =
-            SYNC_DRAW | SYNC_INDEX_INPUT | SYNC_VERTEX_SHADING | SYNC_PIXEL_SHADING;
-        let cs_needed = cs_dirty || (need_shader_write && !gfx_dirty && (keep & cs_sync_bits) != 0);
-        let gfx_needed = gfx_dirty || (need_shader_write && !cs_needed);
-
-        if !gfx_needed {
-            keep &= !gfx_sync_bits;
-        }
-        if !cs_needed {
-            keep &= !cs_sync_bits;
-        }
-        if !gfx_needed && !cs_needed {
-            keep &= !(SYNC_ALL_SHADING | SYNC_NON_PIXEL_SHADING | SYNC_EXECUTE_INDIRECT);
-        }
-        if (self.0 & Self::COLOR_ATT) == 0 {
-            keep &= !SYNC_RENDER_TARGET;
-        }
-        if (self.0 & Self::DEPTH_ATT) == 0 {
-            keep &= !SYNC_DEPTH_STENCIL;
-        }
-        if (self.0 & Self::TRANSFER) == 0 {
-            keep &= !(SYNC_COPY | SYNC_RESOLVE);
-        }
-        if keep == 0 {
-            return None;
-        }
-        Some(Global {
-            sync: [keep, g.sync[1]],
-            access: g.access,
-        })
-    }
-
-    /// Clears stages drained by an emitted global barrier.
-    pub(crate) fn update_after_global(&mut self, g: Global) {
-        let s0 = g.sync[0];
-        let a0 = g.access[0];
-        let flushes_shader_writes = Self::is_shader_write_access(a0);
-        if (s0 & SYNC_ALL) != 0 {
-            self.0 &= !(Self::GFX_EXEC | Self::CS_EXEC);
-            if flushes_shader_writes {
-                self.0 &= !Self::SHADER_WRITE;
-            }
-            if a0 == ACCESS_COMMON || (a0 & (ACCESS_COPY_DEST | ACCESS_RESOLVE_DEST)) != 0 {
-                self.0 &= !Self::TRANSFER;
-            }
-            if a0 == ACCESS_COMMON || (a0 & ACCESS_RENDER_TARGET) != 0 {
-                self.0 &= !Self::COLOR_ATT;
-            }
-            if a0 == ACCESS_COMMON || (a0 & ACCESS_DEPTH_STENCIL_WRITE) != 0 {
-                self.0 &= !Self::DEPTH_ATT;
-            }
-            return;
-        }
-        let gfx_drained = (s0 & SYNC_ALL_SHADING) != 0
-            || ((s0 & (SYNC_VERTEX_SHADING | SYNC_NON_PIXEL_SHADING)) != 0
-                && (s0 & SYNC_PIXEL_SHADING) != 0);
-        let cs_drained = (s0 & (SYNC_COMPUTE_SHADING | SYNC_ALL_SHADING | SYNC_NON_PIXEL_SHADING)) != 0;
-        if gfx_drained {
-            self.0 &= !Self::GFX_EXEC;
-        }
-        if cs_drained {
-            self.0 &= !Self::CS_EXEC;
-        }
-        if flushes_shader_writes
-            && (gfx_drained || cs_drained)
-            && (self.0 & (Self::GFX_EXEC | Self::CS_EXEC)) == 0
-        {
-            self.0 &= !Self::SHADER_WRITE;
-        }
-        if (s0 & SYNC_RENDER_TARGET) != 0
-            && (a0 == ACCESS_COMMON || (a0 & ACCESS_RENDER_TARGET) != 0)
-        {
-            self.0 &= !Self::COLOR_ATT;
-        }
-        if (s0 & SYNC_DEPTH_STENCIL) != 0
-            && (a0 == ACCESS_COMMON || (a0 & ACCESS_DEPTH_STENCIL_WRITE) != 0)
-        {
-            self.0 &= !Self::DEPTH_ATT;
-        }
-        if (s0 & (SYNC_COPY | SYNC_RESOLVE)) != 0
-            && (a0 == ACCESS_COMMON || (a0 & (ACCESS_COPY_DEST | ACCESS_RESOLVE_DEST)) != 0)
-        {
-            self.0 &= !Self::TRANSFER;
-        }
-    }
-}
-
-// D3D12_BARRIER_SYNC bits (sourced directly from `windows` crate).
-pub(crate) const SYNC_NONE: u32 = D3D12_BARRIER_SYNC_NONE.0 as u32;
-pub(crate) const SYNC_ALL: u32 = D3D12_BARRIER_SYNC_ALL.0 as u32;
-const SYNC_DRAW: u32 = D3D12_BARRIER_SYNC_DRAW.0 as u32;
-const SYNC_INDEX_INPUT: u32 = D3D12_BARRIER_SYNC_INDEX_INPUT.0 as u32;
-const SYNC_VERTEX_SHADING: u32 = D3D12_BARRIER_SYNC_VERTEX_SHADING.0 as u32;
-const SYNC_PIXEL_SHADING: u32 = D3D12_BARRIER_SYNC_PIXEL_SHADING.0 as u32;
-const SYNC_DEPTH_STENCIL: u32 = D3D12_BARRIER_SYNC_DEPTH_STENCIL.0 as u32;
-const SYNC_RENDER_TARGET: u32 = D3D12_BARRIER_SYNC_RENDER_TARGET.0 as u32;
-const SYNC_COMPUTE_SHADING: u32 = D3D12_BARRIER_SYNC_COMPUTE_SHADING.0 as u32;
-const SYNC_RAYTRACING: u32 = D3D12_BARRIER_SYNC_RAYTRACING.0 as u32;
-pub(crate) const SYNC_COPY: u32 = D3D12_BARRIER_SYNC_COPY.0 as u32;
-const SYNC_RESOLVE: u32 = D3D12_BARRIER_SYNC_RESOLVE.0 as u32;
-pub(crate) const SYNC_EXECUTE_INDIRECT: u32 = D3D12_BARRIER_SYNC_EXECUTE_INDIRECT.0 as u32;
-const SYNC_PREDICATION: u32 = D3D12_BARRIER_SYNC_PREDICATION.0 as u32;
-pub(crate) const SYNC_ALL_SHADING: u32 = D3D12_BARRIER_SYNC_ALL_SHADING.0 as u32;
-const SYNC_NON_PIXEL_SHADING: u32 = D3D12_BARRIER_SYNC_NON_PIXEL_SHADING.0 as u32;
-const SYNC_EMIT_RTAS_POSTBUILD: u32 =
-    D3D12_BARRIER_SYNC_EMIT_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO.0 as u32;
-const SYNC_CLEAR_UAV: u32 = D3D12_BARRIER_SYNC_CLEAR_UNORDERED_ACCESS_VIEW.0 as u32;
-const SYNC_BUILD_RTAS: u32 = D3D12_BARRIER_SYNC_BUILD_RAYTRACING_ACCELERATION_STRUCTURE.0 as u32;
-const SYNC_COPY_RTAS: u32 = D3D12_BARRIER_SYNC_COPY_RAYTRACING_ACCELERATION_STRUCTURE.0 as u32;
-const SYNC_SPLIT: u32 = D3D12_BARRIER_SYNC_SPLIT.0 as u32;
-// D3D12_BARRIER_ACCESS bits (sourced directly from `windows` crate).
-pub(crate) const ACCESS_COMMON: u32 = D3D12_BARRIER_ACCESS_COMMON.0 as u32;
-const ACCESS_CONSTANT_BUFFER: u32 = D3D12_BARRIER_ACCESS_CONSTANT_BUFFER.0 as u32;
-const ACCESS_RENDER_TARGET: u32 = D3D12_BARRIER_ACCESS_RENDER_TARGET.0 as u32;
-pub(crate) const ACCESS_UNORDERED_ACCESS: u32 = D3D12_BARRIER_ACCESS_UNORDERED_ACCESS.0 as u32;
-const ACCESS_DEPTH_STENCIL_WRITE: u32 = D3D12_BARRIER_ACCESS_DEPTH_STENCIL_WRITE.0 as u32;
-const ACCESS_DEPTH_STENCIL_READ: u32 = D3D12_BARRIER_ACCESS_DEPTH_STENCIL_READ.0 as u32;
-pub(crate) const ACCESS_SHADER_RESOURCE: u32 = D3D12_BARRIER_ACCESS_SHADER_RESOURCE.0 as u32;
-const ACCESS_STREAM_OUTPUT: u32 = D3D12_BARRIER_ACCESS_STREAM_OUTPUT.0 as u32;
-pub(crate) const ACCESS_INDIRECT_ARGUMENT: u32 = D3D12_BARRIER_ACCESS_INDIRECT_ARGUMENT.0 as u32;
-const ACCESS_PREDICATION: u32 = D3D12_BARRIER_ACCESS_PREDICATION.0 as u32;
-pub(crate) const ACCESS_COPY_DEST: u32 = D3D12_BARRIER_ACCESS_COPY_DEST.0 as u32;
-pub(crate) const ACCESS_COPY_SOURCE: u32 = D3D12_BARRIER_ACCESS_COPY_SOURCE.0 as u32;
-const ACCESS_RESOLVE_DEST: u32 = D3D12_BARRIER_ACCESS_RESOLVE_DEST.0 as u32;
-const ACCESS_RESOLVE_SOURCE: u32 = D3D12_BARRIER_ACCESS_RESOLVE_SOURCE.0 as u32;
-const ACCESS_RTAS_READ: u32 =
-    D3D12_BARRIER_ACCESS_RAYTRACING_ACCELERATION_STRUCTURE_READ.0 as u32;
-const ACCESS_RTAS_WRITE: u32 =
-    D3D12_BARRIER_ACCESS_RAYTRACING_ACCELERATION_STRUCTURE_WRITE.0 as u32;
-const ACCESS_SHADING_RATE_SOURCE: u32 = D3D12_BARRIER_ACCESS_SHADING_RATE_SOURCE.0 as u32;
-const ACCESS_NO_ACCESS: u32 = D3D12_BARRIER_ACCESS_NO_ACCESS.0 as u32;
+// D3D12_BARRIER_SYNC bits.
+pub(crate) const SYNC_NONE: u32 = 0;
+pub(crate) const SYNC_ALL: u32 = 0x1;
+const SYNC_DEPTH_STENCIL: u32 = 0x20;
+const SYNC_COMPUTE_SHADING: u32 = 0x80;
+pub(crate) const SYNC_COPY: u32 = 0x200;
+pub(crate) const SYNC_EXECUTE_INDIRECT: u32 = 0x800;
+pub(crate) const SYNC_ALL_SHADING: u32 = 0x1000;
+// D3D12_BARRIER_ACCESS bits.
+pub(crate) const ACCESS_COMMON: u32 = 0;
+pub(crate) const ACCESS_UNORDERED_ACCESS: u32 = 0x10;
+const ACCESS_DEPTH_STENCIL_WRITE: u32 = 0x20;
+pub(crate) const ACCESS_SHADER_RESOURCE: u32 = 0x80;
+pub(crate) const ACCESS_INDIRECT_ARGUMENT: u32 = 0x200;
+pub(crate) const ACCESS_COPY_DEST: u32 = 0x400;
+pub(crate) const ACCESS_COPY_SOURCE: u32 = 0x800;
+const ACCESS_NO_ACCESS: u32 = 0x8000_0000;
 // D3D12_BARRIER_LAYOUT values; 31 is the console's for a back buffer handed
 // to the display.
 pub(crate) const LAYOUT_UNDEFINED: u32 = u32::MAX;
@@ -456,19 +250,23 @@ pub(crate) struct Buffer {
 }
 
 // D3D12 buffer write access bits (any write requires synchronization on the host).
-const BUFFER_WRITE_ACCESS: u32 =
-    ACCESS_UNORDERED_ACCESS | ACCESS_COPY_DEST | ACCESS_STREAM_OUTPUT | ACCESS_RTAS_WRITE;
+const BUFFER_WRITE_ACCESS: u32 = ACCESS_UNORDERED_ACCESS
+    | ACCESS_COPY_DEST
+    | 0x4000 /* STREAM_OUTPUT */
+    | 0x80000 /* RAYTRACING_ACCELERATION_STRUCTURE_WRITE */;
 
 // Access bits that are only valid on textures, never on `D3D12_BUFFER_BARRIER`.
-const TEXTURE_ONLY_ACCESS: u32 = ACCESS_RENDER_TARGET
-    | ACCESS_DEPTH_STENCIL_WRITE
-    | ACCESS_DEPTH_STENCIL_READ
-    | ACCESS_RESOLVE_DEST
-    | ACCESS_RESOLVE_SOURCE
-    | ACCESS_SHADING_RATE_SOURCE;
+const TEXTURE_ONLY_ACCESS: u32 = 0x8 /* RENDER_TARGET */
+    | 0x20 /* DEPTH_STENCIL_WRITE */
+    | 0x40 /* DEPTH_STENCIL_READ */
+    | 0x1000 /* RESOLVE_DEST */
+    | 0x2000 /* RESOLVE_SOURCE */
+    | 0x10000 /* SHADING_RATE_SOURCE */;
 
 // Sync bits that are only valid on textures, never on `D3D12_BUFFER_BARRIER`.
-const TEXTURE_ONLY_SYNC: u32 = SYNC_DEPTH_STENCIL | SYNC_RENDER_TARGET | SYNC_RESOLVE;
+const TEXTURE_ONLY_SYNC: u32 = 0x20 /* DEPTH_STENCIL */
+    | 0x40 /* RENDER_TARGET */
+    | 0x100 /* RESOLVE */;
 
 #[inline]
 fn normalize_sync(s: u32) -> u32 {
@@ -482,11 +280,10 @@ fn buffer_sync_valid(sync: [u32; 2]) -> bool {
 
 #[inline]
 fn buffer_access_valid(access: [u32; 2]) -> bool {
-    const RTAS_ACCESS: u32 = ACCESS_RTAS_READ | ACCESS_RTAS_WRITE;
     access[0] != ACCESS_NO_ACCESS
         && access[1] != ACCESS_NO_ACCESS
-        && (access[0] & (TEXTURE_ONLY_ACCESS | RTAS_ACCESS)) == 0
-        && (access[1] & (TEXTURE_ONLY_ACCESS | RTAS_ACCESS)) == 0
+        && (access[0] & TEXTURE_ONLY_ACCESS) == 0
+        && (access[1] & TEXTURE_ONLY_ACCESS) == 0
 }
 
 /// Whether a buffer barrier's access pair requires host synchronization (RAW, WAR, WAW, or COMMON).
@@ -824,15 +621,6 @@ pub(crate) fn record_textures(list: &ID3D12GraphicsCommandList, barriers: &[Text
     }
 }
 
-/// Like [`record_textures`], but sanitizes barriers when `list` is a
-/// `D3D12_COMMAND_LIST_TYPE_COMPUTE` command list.
-pub(crate) fn record_textures_for(list: &HostList, barriers: &[Texture]) {
-    if barriers.is_empty() {
-        return;
-    }
-    record_for(list, &[], &[], barriers);
-}
-
 /// The barriers that take the whole of a depth texture from the common
 /// layout to DEPTH_STENCIL_WRITE and back: around the pass that draws a
 /// depth plane's twin into the plane (`crate::host::HostList::twin_out`),
@@ -1137,24 +925,8 @@ pub(crate) fn read(count: u32, groups: *const u8, read: &mut Read) {
                         if narrow {
                             read.take_buffer(r.resource, g);
                         } else {
-                            // Even in coalesced-global mode, drop SYNC_NONE and pure
-                            // Read->Read buffer barriers before emitting global barriers.
-                            if !g.known() {
-                                read.keep(FULL);
-                                BARRIER_STATS[STAT_GLOBAL_KEPT].fetch_add(1, Ordering::Relaxed);
-                            } else if g.sync[0] == SYNC_NONE {
-                                read.dropped[0] += 1;
-                            } else if g.sync[1] == SYNC_NONE {
-                                read.dropped[1] += 1;
-                            } else if !buffer_barrier_needs_host(g.access) {
-                                BARRIER_STATS[STAT_RR_DROPPED].fetch_add(1, Ordering::Relaxed);
-                            } else {
-                                read.keep(Global {
-                                    sync: [normalize_sync(g.sync[0]), normalize_sync(g.sync[1])],
-                                    access: g.access,
-                                });
-                                BARRIER_STATS[STAT_GLOBAL_KEPT].fetch_add(1, Ordering::Relaxed);
-                            }
+                            read.take(g);
+                            BARRIER_STATS[STAT_GLOBAL_KEPT].fetch_add(1, Ordering::Relaxed);
                         }
                     }
                 }
@@ -1794,22 +1566,20 @@ pub(crate) fn sanitize_compute_sync(sync: u32) -> u32 {
     if (sync & SYNC_ALL) != 0 {
         return SYNC_ALL;
     }
+    const SYNC_NON_PIXEL_SHADING: u32 = 0x2000;
     const COMPUTE_LEGAL_SYNC: u32 = SYNC_ALL
         | SYNC_COMPUTE_SHADING
-        | SYNC_RAYTRACING
+        | 0x0010_0000 /* RAYTRACING */
         | SYNC_COPY
         | SYNC_EXECUTE_INDIRECT
-        | SYNC_PREDICATION
-        | SYNC_ALL_SHADING
-        | SYNC_NON_PIXEL_SHADING
-        | SYNC_EMIT_RTAS_POSTBUILD
-        | SYNC_CLEAR_UAV
-        | SYNC_BUILD_RTAS
-        | SYNC_COPY_RTAS
-        | SYNC_SPLIT;
+        | 0x0040_0000 /* EMIT_RT_POSTBUILD */
+        | 0x0080_0000 /* CLEAR_UAV */
+        | 0x0100_0000 /* BUILD_RT_AS */
+        | 0x0200_0000 /* COPY_RT_AS */
+        | 0x8000_0000 /* SPLIT */;
     let mut bits = sync;
     if (bits & (SYNC_ALL_SHADING | SYNC_NON_PIXEL_SHADING)) != 0 {
-        bits = (bits & !(SYNC_ALL_SHADING | SYNC_NON_PIXEL_SHADING)) | SYNC_COMPUTE_SHADING;
+        bits |= SYNC_COMPUTE_SHADING;
     }
     let filtered = bits & COMPUTE_LEGAL_SYNC;
     if filtered == 0 { SYNC_ALL } else { filtered }
@@ -1820,15 +1590,14 @@ pub(crate) fn sanitize_compute_access(access: u32) -> u32 {
     if access == ACCESS_COMMON || access == ACCESS_NO_ACCESS {
         return access;
     }
-    const COMPUTE_LEGAL_ACCESS: u32 = ACCESS_CONSTANT_BUFFER
+    const COMPUTE_LEGAL_ACCESS: u32 = 0x2 /* CONSTANT_BUFFER */
         | ACCESS_UNORDERED_ACCESS
         | ACCESS_SHADER_RESOURCE
         | ACCESS_INDIRECT_ARGUMENT
-        | ACCESS_PREDICATION
         | ACCESS_COPY_DEST
         | ACCESS_COPY_SOURCE
-        | ACCESS_RTAS_READ
-        | ACCESS_RTAS_WRITE;
+        | 0x0004_0000 /* RT_AS_READ */
+        | 0x0008_0000 /* RT_AS_WRITE */;
     let filtered = access & COMPUTE_LEGAL_ACCESS;
     if filtered == 0 {
         ACCESS_COMMON
@@ -1838,47 +1607,17 @@ pub(crate) fn sanitize_compute_access(access: u32) -> u32 {
 }
 
 /// Sanitizes a `(sync, access)` pair for `D3D12_COMMAND_LIST_TYPE_COMPUTE`,
-/// enforcing `SYNC_NONE <-> ACCESS_NO_ACCESS` and full D3D12 sync/access
-/// compatibility for every remaining access bit.
+/// enforcing `SYNC_NONE -> ACCESS_NO_ACCESS` and sync/access compatibility.
 pub(crate) fn sanitize_compute_sync_access(sync: u32, access: u32) -> (u32, u32) {
     let mut s = sanitize_compute_sync(sync);
     if s == SYNC_NONE {
         return (SYNC_NONE, ACCESS_NO_ACCESS);
     }
     let a = sanitize_compute_access(access);
-    if a == ACCESS_NO_ACCESS {
-        return (SYNC_NONE, ACCESS_NO_ACCESS);
-    }
-    if (s & SYNC_ALL) != 0 {
-        return (SYNC_ALL, a);
-    }
-    // Ensure every remaining access bit has at least one legally compatible sync bit.
-    if (a & (ACCESS_SHADER_RESOURCE | ACCESS_CONSTANT_BUFFER)) != 0
-        && (s & (SYNC_COMPUTE_SHADING | SYNC_RAYTRACING | SYNC_NON_PIXEL_SHADING | SYNC_ALL_SHADING))
-            == 0
+    if (a & (ACCESS_SHADER_RESOURCE | 0x2/* CONSTANT_BUFFER */)) != 0
+        && (s & (SYNC_ALL | SYNC_COMPUTE_SHADING | 0x0010_0000/* RAYTRACING */)) == 0
     {
         s |= SYNC_COMPUTE_SHADING;
-    }
-    if (a & ACCESS_UNORDERED_ACCESS) != 0
-        && (s & (SYNC_COMPUTE_SHADING | SYNC_RAYTRACING | SYNC_CLEAR_UAV | SYNC_ALL_SHADING)) == 0
-    {
-        s |= SYNC_COMPUTE_SHADING;
-    }
-    if (a & (ACCESS_COPY_DEST | ACCESS_COPY_SOURCE)) != 0 && (s & SYNC_COPY) == 0 {
-        s |= SYNC_COPY;
-    }
-    if (a & (ACCESS_INDIRECT_ARGUMENT | ACCESS_PREDICATION)) != 0
-        && (s & (SYNC_EXECUTE_INDIRECT | SYNC_PREDICATION)) == 0
-    {
-        s |= SYNC_EXECUTE_INDIRECT;
-    }
-    if (a & ACCESS_RTAS_READ) != 0
-        && (s & (SYNC_COMPUTE_SHADING | SYNC_RAYTRACING | SYNC_BUILD_RTAS | SYNC_COPY_RTAS)) == 0
-    {
-        s |= SYNC_COMPUTE_SHADING;
-    }
-    if (a & ACCESS_RTAS_WRITE) != 0 && (s & (SYNC_BUILD_RTAS | SYNC_COPY_RTAS)) == 0 {
-        s |= SYNC_BUILD_RTAS;
     }
     (s, a)
 }
@@ -1916,204 +1655,56 @@ pub(crate) fn sanitize_compute_legacy_state(state: u32) -> u32 {
     s & LEGAL
 }
 
-fn sanitize_compute_global(g: Global) -> Option<Global> {
-    let (mut s0, mut a0) = sanitize_compute_sync_access(g.sync[0], g.access[0]);
-    let (mut s1, mut a1) = sanitize_compute_sync_access(g.sync[1], g.access[1]);
-    // Global barriers with SYNC_NONE/NO_ACCESS on either side are invalid (unless
-    // dropped as a no-op).
-    if s0 == SYNC_NONE && s1 == SYNC_NONE {
-        return None;
-    }
-    if s0 == SYNC_NONE {
-        s0 = SYNC_ALL;
-        a0 = ACCESS_COMMON;
-    }
-    if s1 == SYNC_NONE {
-        s1 = SYNC_ALL;
-        a1 = ACCESS_COMMON;
-    }
-    if a0 == ACCESS_NO_ACCESS {
-        a0 = ACCESS_COMMON;
-    }
-    if a1 == ACCESS_NO_ACCESS {
-        a1 = ACCESS_COMMON;
-    }
-    let mut out = Global {
+fn sanitize_compute_global(g: Global) -> Global {
+    let (s0, a0) = sanitize_compute_sync_access(g.sync[0], g.access[0]);
+    let (s1, a1) = sanitize_compute_sync_access(g.sync[1], g.access[1]);
+    Global {
         sync: [s0, s1],
         access: [a0, a1],
-    };
-    // D3D12 forbids mixing ACCESS_COMMON on one side with non-COMMON on the
-    // other, or incompatible texture access pairs, on a D3D12_GLOBAL_BARRIER.
-    if !out.global_takes() {
-        out.access = [ACCESS_COMMON, ACCESS_COMMON];
     }
-    Some(out)
 }
 
-/// Sanitizes a raw `(sync_before, sync_after, access_before, access_after)`
-/// global barrier for `D3D12_COMMAND_LIST_TYPE_COMPUTE` (used by `rt::global_barrier`).
-pub(crate) fn sanitize_compute_global_parts(
-    sync_before: u32,
-    sync_after: u32,
-    access_before: u32,
-    access_after: u32,
-) -> Option<(u32, u32, u32, u32)> {
-    let g = sanitize_compute_global(Global {
-        sync: [sync_before, sync_after],
-        access: [access_before, access_after],
-    })?;
-    Some((g.sync[0], g.sync[1], g.access[0], g.access[1]))
-}
-
-fn sanitize_compute_buffer(b: Buffer) -> Option<Buffer> {
-    const RTAS_ACCESS: u32 = ACCESS_RTAS_READ | ACCESS_RTAS_WRITE;
-    const RTAS_SYNC: u32 = SYNC_BUILD_RTAS | SYNC_COPY_RTAS | SYNC_EMIT_RTAS_POSTBUILD;
-    let strip_rtas = |s: u32, a: u32| -> (u32, u32) {
-        let a2 = if a == ACCESS_NO_ACCESS || a == ACCESS_COMMON {
-            a
-        } else {
-            let stripped = a & !RTAS_ACCESS;
-            if stripped == 0 {
-                ACCESS_COMMON
-            } else {
-                stripped
-            }
-        };
-        let s2 = if (s & RTAS_SYNC) != 0 {
-            let stripped = s & !RTAS_SYNC;
-            if stripped == 0 { SYNC_ALL } else { stripped }
-        } else {
-            s
-        };
-        (s2, a2)
-    };
-    let (mut s0, mut a0) = sanitize_compute_sync_access(b.sync[0], b.access[0]);
-    let (mut s1, mut a1) = sanitize_compute_sync_access(b.sync[1], b.access[1]);
-    (s0, a0) = strip_rtas(s0, a0);
-    (s1, a1) = strip_rtas(s1, a1);
-    if s0 == SYNC_NONE && s1 == SYNC_NONE {
-        return None;
-    }
-    // D3D12_BUFFER_BARRIER forbids ACCESS_NO_ACCESS.
-    if a0 == ACCESS_NO_ACCESS {
-        s0 = SYNC_ALL;
-        a0 = ACCESS_COMMON;
-    }
-    if a1 == ACCESS_NO_ACCESS {
-        s1 = SYNC_ALL;
-        a1 = ACCESS_COMMON;
-    }
-    // Re-ensure sync covers remaining access after stripping RTAS bits.
-    if a0 != ACCESS_COMMON && (s0 & SYNC_ALL) == 0 {
-        (s0, a0) = sanitize_compute_sync_access(s0, a0);
-    }
-    if a1 != ACCESS_COMMON && (s1 & SYNC_ALL) == 0 {
-        (s1, a1) = sanitize_compute_sync_access(s1, a1);
-    }
-    Some(Buffer {
+fn sanitize_compute_buffer(b: Buffer) -> Buffer {
+    let (s0, a0) = sanitize_compute_sync_access(b.sync[0], b.access[0]);
+    let (s1, a1) = sanitize_compute_sync_access(b.sync[1], b.access[1]);
+    Buffer {
         sync: [s0, s1],
         access: [a0, a1],
         ..b
-    })
+    }
 }
 
-fn sanitize_compute_texture(t: Texture) -> Option<Texture> {
-    let l0 = sanitize_compute_layout(t.layout[0]);
-    let l1 = sanitize_compute_layout(t.layout[1]);
-    let (s0, mut a0) = if l0 == LAYOUT_UNDEFINED {
-        (SYNC_NONE, ACCESS_NO_ACCESS)
-    } else {
-        sanitize_compute_sync_access(t.sync[0], t.access[0])
-    };
-    let (s1, mut a1) = if l1 == LAYOUT_UNDEFINED {
-        (SYNC_NONE, ACCESS_NO_ACCESS)
-    } else {
-        sanitize_compute_sync_access(t.sync[1], t.access[1])
-    };
-    // Ensure access bits are compatible with the resulting compute layouts.
-    if l0 != LAYOUT_UNDEFINED && !holds(l0, a0) {
-        a0 = ACCESS_COMMON;
-    }
-    if l1 != LAYOUT_UNDEFINED && !holds(l1, a1) {
-        a1 = ACCESS_COMMON;
-    }
-    if s0 == SYNC_NONE {
-        a0 = ACCESS_NO_ACCESS;
-    }
-    if s1 == SYNC_NONE {
-        a1 = ACCESS_NO_ACCESS;
-    }
-    // Drop pure no-op transitions.
-    if l0 == l1 && s0 == SYNC_NONE && s1 == SYNC_NONE {
-        return None;
-    }
-    Some(Texture {
+fn sanitize_compute_texture(t: Texture) -> Texture {
+    let (s0, a0) = sanitize_compute_sync_access(t.sync[0], t.access[0]);
+    let (s1, a1) = sanitize_compute_sync_access(t.sync[1], t.access[1]);
+    Texture {
         sync: [s0, s1],
         access: [a0, a1],
-        layout: [l0, l1],
+        layout: [
+            sanitize_compute_layout(t.layout[0]),
+            sanitize_compute_layout(t.layout[1]),
+        ],
         ..t
-    })
+    }
 }
 
 fn record_for(list: &HostList, globals: &[Global], buffers: &[Buffer], textures: &[Texture]) {
-    let prune = barrier_prune_on();
-    let compute = list.is_compute();
+    if !list.is_compute() {
+        record(&list.list7, globals, buffers, textures);
+        return;
+    }
     thread_local! {
-        static SCRATCH: std::cell::RefCell<(Vec<Global>, Vec<Buffer>, Vec<Texture>)> =
+        static CSCRATCH: std::cell::RefCell<(Vec<Global>, Vec<Buffer>, Vec<Texture>)> =
             const { std::cell::RefCell::new((Vec::new(), Vec::new(), Vec::new())) };
     }
-    SCRATCH.with_borrow_mut(|(sg, sb, st)| {
+    CSCRATCH.with_borrow_mut(|(sg, sb, st)| {
         sg.clear();
         sb.clear();
         st.clear();
-        let mut dirty = DirtyStages::from_raw(list.dirty_stages());
-        for &raw_g in globals {
-            let g = if compute {
-                let Some(cg) = sanitize_compute_global(raw_g) else {
-                    continue;
-                };
-                cg
-            } else {
-                raw_g
-            };
-            let emitted = if prune {
-                match dirty.prune_global(g) {
-                    Some(pruned) => {
-                        if compute {
-                            match sanitize_compute_global(pruned) {
-                                Some(cg) => cg,
-                                None => {
-                                    BARRIER_STATS[STAT_PRUNED].fetch_add(1, Ordering::Relaxed);
-                                    continue;
-                                }
-                            }
-                        } else {
-                            pruned
-                        }
-                    }
-                    None => {
-                        BARRIER_STATS[STAT_PRUNED].fetch_add(1, Ordering::Relaxed);
-                        continue;
-                    }
-                }
-            } else {
-                g
-            };
-            dirty.update_after_global(emitted);
-            if !sg.contains(&emitted) {
-                sg.push(emitted);
-            }
-        }
-        list.set_dirty_stages(dirty.raw());
-        if compute {
-            sb.extend(buffers.iter().copied().filter_map(sanitize_compute_buffer));
-            st.extend(textures.iter().copied().filter_map(sanitize_compute_texture));
-            if !sg.is_empty() || !sb.is_empty() || !st.is_empty() {
-                record(&list.list7, sg, sb, st);
-            }
-        } else if !sg.is_empty() || !buffers.is_empty() || !textures.is_empty() {
-            record(&list.list7, sg, buffers, textures);
-        }
+        sg.extend(globals.iter().copied().map(sanitize_compute_global));
+        sb.extend(buffers.iter().copied().map(sanitize_compute_buffer));
+        st.extend(textures.iter().copied().map(sanitize_compute_texture));
+        record(&list.list7, sg, sb, st);
     });
 }
 
@@ -3149,486 +2740,5 @@ mod tests {
             0x40 /* NON_PSR */
         );
         assert_eq!(sanitize_compute_legacy_state(0x4 /* RENDER_TARGET */), 0);
-
-        // Verify fixed D3D12 hex constants match windows crate values.
-        assert_eq!(SYNC_RAYTRACING, 0x100);
-        assert_eq!(SYNC_RESOLVE, 0x400);
-        assert_eq!(SYNC_EMIT_RTAS_POSTBUILD, 0x4000);
-        assert_eq!(SYNC_CLEAR_UAV, 0x8000);
-        assert_eq!(SYNC_BUILD_RTAS, 0x80_0000);
-        assert_eq!(SYNC_COPY_RTAS, 0x100_0000);
-        assert_eq!(ACCESS_STREAM_OUTPUT, 0x100);
-        assert_eq!(ACCESS_RTAS_READ, 0x4000);
-        assert_eq!(ACCESS_RTAS_WRITE, 0x8000);
-        assert!(!buffer_barrier_needs_host([
-            ACCESS_SHADER_RESOURCE,
-            ACCESS_RTAS_READ
-        ]));
-        assert!(buffer_barrier_needs_host([
-            ACCESS_RTAS_WRITE,
-            ACCESS_RTAS_READ
-        ]));
-        assert!(buffer_barrier_needs_host([
-            ACCESS_STREAM_OUTPUT,
-            ACCESS_SHADER_RESOURCE
-        ]));
-    }
-
-    #[test]
-    fn dirty_stages_prunes_redundant_and_tracks_shader_writes() {
-        let mut d = DirtyStages::from_raw(DirtyStages::ALL);
-        let cs_uav_to_srv = Global {
-            sync: [SYNC_COMPUTE_SHADING, SYNC_COMPUTE_SHADING],
-            access: [ACCESS_UNORDERED_ACCESS, ACCESS_SHADER_RESOURCE],
-        };
-        let copy_to_srv = Global {
-            sync: [SYNC_COPY, SYNC_COMPUTE_SHADING],
-            access: [ACCESS_COPY_DEST, ACCESS_SHADER_RESOURCE],
-        };
-        // Fresh list starts ALL dirty: first barrier stays.
-        let kept = d.prune_global(cs_uav_to_srv).unwrap();
-        d.update_after_global(kept);
-        // Back-to-back identical compute barrier with no dispatch is elided.
-        assert_eq!(d.prune_global(cs_uav_to_srv), None);
-        // Copy barrier is still dirty and kept.
-        let kept_copy = d.prune_global(copy_to_srv).unwrap();
-        d.update_after_global(kept_copy);
-        assert_eq!(d.prune_global(copy_to_srv), None);
-        // Recording a dispatch re-dirties compute + shader write.
-        let mut d2 = DirtyStages::empty();
-        d2 = DirtyStages::from_raw(d2.raw() | DirtyStages::COMPUTE);
-        assert!(d2.prune_global(cs_uav_to_srv).is_some());
-        assert_eq!(d2.prune_global(copy_to_srv), None);
-    }
-
-    #[test]
-    fn sanitize_compute_global_always_passes_global_takes() {
-        let cases = [
-            Global {
-                sync: [SYNC_RENDER_TARGET, SYNC_PIXEL_SHADING],
-                access: [ACCESS_RENDER_TARGET, ACCESS_SHADER_RESOURCE],
-            },
-            Global {
-                sync: [SYNC_BUILD_RTAS, SYNC_COMPUTE_SHADING],
-                access: [ACCESS_RTAS_WRITE, ACCESS_SHADER_RESOURCE],
-            },
-            Global {
-                sync: [SYNC_DEPTH_STENCIL, SYNC_DEPTH_STENCIL],
-                access: [ACCESS_DEPTH_STENCIL_WRITE, ACCESS_DEPTH_STENCIL_READ],
-            },
-            Global {
-                sync: [SYNC_NONE, SYNC_COMPUTE_SHADING],
-                access: [ACCESS_NO_ACCESS, ACCESS_UNORDERED_ACCESS],
-            },
-            Global {
-                sync: [SYNC_COMPUTE_SHADING, SYNC_COMPUTE_SHADING],
-                access: [ACCESS_COMMON, ACCESS_SHADER_RESOURCE],
-            },
-            // All 7 rt.rs::global_barrier patterns:
-            Global {
-                sync: [
-                    SYNC_BUILD_RTAS | SYNC_COPY_RTAS | SYNC_COMPUTE_SHADING | SYNC_PIXEL_SHADING,
-                    SYNC_COPY_RTAS | SYNC_COMPUTE_SHADING,
-                ],
-                access: [
-                    ACCESS_RTAS_WRITE | ACCESS_UNORDERED_ACCESS | ACCESS_SHADER_RESOURCE,
-                    ACCESS_RTAS_READ | ACCESS_UNORDERED_ACCESS,
-                ],
-            },
-            Global {
-                sync: [
-                    SYNC_COPY_RTAS | SYNC_COMPUTE_SHADING,
-                    SYNC_BUILD_RTAS | SYNC_COMPUTE_SHADING | SYNC_PIXEL_SHADING,
-                ],
-                access: [
-                    ACCESS_RTAS_WRITE | ACCESS_UNORDERED_ACCESS,
-                    ACCESS_RTAS_READ | ACCESS_SHADER_RESOURCE | ACCESS_UNORDERED_ACCESS,
-                ],
-            },
-            Global {
-                sync: [SYNC_ALL_SHADING | SYNC_COPY, SYNC_COMPUTE_SHADING],
-                access: [
-                    ACCESS_UNORDERED_ACCESS | ACCESS_SHADER_RESOURCE | ACCESS_COPY_DEST,
-                    ACCESS_SHADER_RESOURCE | ACCESS_UNORDERED_ACCESS,
-                ],
-            },
-            Global {
-                sync: [SYNC_COMPUTE_SHADING, SYNC_ALL_SHADING],
-                access: [
-                    ACCESS_UNORDERED_ACCESS,
-                    ACCESS_SHADER_RESOURCE | ACCESS_UNORDERED_ACCESS,
-                ],
-            },
-            Global {
-                sync: [
-                    SYNC_ALL_SHADING | SYNC_BUILD_RTAS | SYNC_COPY_RTAS | SYNC_COPY,
-                    SYNC_COMPUTE_SHADING | SYNC_BUILD_RTAS,
-                ],
-                access: [
-                    ACCESS_UNORDERED_ACCESS
-                        | ACCESS_RTAS_WRITE
-                        | ACCESS_COPY_DEST
-                        | ACCESS_SHADER_RESOURCE,
-                    ACCESS_SHADER_RESOURCE
-                        | ACCESS_UNORDERED_ACCESS
-                        | ACCESS_RTAS_READ
-                        | ACCESS_RTAS_WRITE,
-                ],
-            },
-            Global {
-                sync: [
-                    SYNC_BUILD_RTAS | SYNC_EMIT_RTAS_POSTBUILD | SYNC_COMPUTE_SHADING,
-                    SYNC_COMPUTE_SHADING | SYNC_PIXEL_SHADING | SYNC_BUILD_RTAS | SYNC_COPY_RTAS | SYNC_COPY,
-                ],
-                access: [
-                    ACCESS_RTAS_WRITE | ACCESS_UNORDERED_ACCESS,
-                    ACCESS_RTAS_READ | ACCESS_SHADER_RESOURCE | ACCESS_COPY_SOURCE | ACCESS_COPY_DEST,
-                ],
-            },
-            Global {
-                sync: [SYNC_COPY, SYNC_ALL_SHADING | SYNC_COPY],
-                access: [
-                    ACCESS_COPY_DEST,
-                    ACCESS_SHADER_RESOURCE | ACCESS_UNORDERED_ACCESS | ACCESS_COPY_SOURCE,
-                ],
-            },
-        ];
-        for c in cases {
-            if let Some(out) = sanitize_compute_global(c) {
-                assert!(out.global_takes(), "invalid compute global: {out:?}");
-                assert_ne!(out.access[0], ACCESS_NO_ACCESS);
-                assert_ne!(out.access[1], ACCESS_NO_ACCESS);
-            }
-        }
-    }
-
-    #[test]
-    fn real_d3d12_compute_command_list_closes_with_sanitized_barriers() {
-        use windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_12_0;
-        use windows::Win32::Graphics::Direct3D12::{
-            D3D12_COMMAND_LIST_TYPE_COMPUTE, D3D12_HEAP_FLAG_NONE, D3D12_HEAP_PROPERTIES,
-            D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_DESC, D3D12_RESOURCE_DIMENSION_BUFFER,
-            D3D12_RESOURCE_DIMENSION_TEXTURE2D, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
-            D3D12_RESOURCE_STATE_COMMON, D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
-            D3D12_TEXTURE_LAYOUT_UNKNOWN, D3D12CreateDevice, ID3D12CommandAllocator, ID3D12Device,
-            ID3D12GraphicsCommandList7, ID3D12Resource,
-        };
-        use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_SAMPLE_DESC};
-        use windows::Win32::Graphics::Dxgi::CreateDXGIFactory1;
-        use windows::Win32::Graphics::Dxgi::IDXGIFactory4;
-
-        let mut device: Option<ID3D12Device> = None;
-        let hr = unsafe { D3D12CreateDevice(None, D3D_FEATURE_LEVEL_12_0, &mut device) };
-        let device = match (hr, device) {
-            (Ok(()), Some(d)) => d,
-            _ => {
-                let mut warp_device: Option<ID3D12Device> = None;
-                let Ok(factory) = (unsafe { CreateDXGIFactory1::<IDXGIFactory4>() }) else {
-                    return;
-                };
-                let Ok(warp) = (unsafe { factory.EnumWarpAdapter::<windows::core::IUnknown>() })
-                else {
-                    return;
-                };
-                if unsafe { D3D12CreateDevice(&warp, D3D_FEATURE_LEVEL_12_0, &mut warp_device) }
-                    .is_err()
-                {
-                    return;
-                }
-                match warp_device {
-                    Some(d) => d,
-                    None => return,
-                }
-            }
-        };
-
-        let alloc: ID3D12CommandAllocator = unsafe {
-            device
-                .CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_COMPUTE)
-                .unwrap()
-        };
-        let list7: ID3D12GraphicsCommandList7 = unsafe {
-            device
-                .CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_COMPUTE, &alloc, None)
-                .unwrap()
-        };
-
-        let heap = D3D12_HEAP_PROPERTIES {
-            Type: D3D12_HEAP_TYPE_DEFAULT,
-            ..Default::default()
-        };
-        let buf_desc = D3D12_RESOURCE_DESC {
-            Dimension: D3D12_RESOURCE_DIMENSION_BUFFER,
-            Width: 65536,
-            Height: 1,
-            DepthOrArraySize: 1,
-            MipLevels: 1,
-            SampleDesc: DXGI_SAMPLE_DESC {
-                Count: 1,
-                Quality: 0,
-            },
-            Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
-            Flags: D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
-            ..Default::default()
-        };
-        let mut buf: Option<ID3D12Resource> = None;
-        unsafe {
-            device
-                .CreateCommittedResource(
-                    &heap,
-                    D3D12_HEAP_FLAG_NONE,
-                    &buf_desc,
-                    D3D12_RESOURCE_STATE_COMMON,
-                    None,
-                    &mut buf,
-                )
-                .unwrap();
-        }
-        let buf = buf.unwrap();
-
-        let tex_desc = D3D12_RESOURCE_DESC {
-            Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
-            Width: 64,
-            Height: 64,
-            DepthOrArraySize: 1,
-            MipLevels: 1,
-            Format: DXGI_FORMAT_R8G8B8A8_UNORM,
-            SampleDesc: DXGI_SAMPLE_DESC {
-                Count: 1,
-                Quality: 0,
-            },
-            Layout: D3D12_TEXTURE_LAYOUT_UNKNOWN,
-            Flags: D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
-            ..Default::default()
-        };
-        let mut tex: Option<ID3D12Resource> = None;
-        unsafe {
-            device
-                .CreateCommittedResource(
-                    &heap,
-                    D3D12_HEAP_FLAG_NONE,
-                    &tex_desc,
-                    D3D12_RESOURCE_STATE_COMMON,
-                    None,
-                    &mut tex,
-                )
-                .unwrap();
-        }
-        let tex = tex.unwrap();
-
-        let raw_globals = [
-            Global {
-                sync: [SYNC_RENDER_TARGET, SYNC_PIXEL_SHADING],
-                access: [ACCESS_RENDER_TARGET, ACCESS_SHADER_RESOURCE],
-            },
-            Global {
-                sync: [SYNC_BUILD_RTAS, SYNC_COMPUTE_SHADING],
-                access: [ACCESS_RTAS_WRITE, ACCESS_SHADER_RESOURCE],
-            },
-            Global {
-                sync: [SYNC_DEPTH_STENCIL, SYNC_DEPTH_STENCIL],
-                access: [ACCESS_DEPTH_STENCIL_WRITE, ACCESS_DEPTH_STENCIL_READ],
-            },
-            Global {
-                sync: [SYNC_NONE, SYNC_COMPUTE_SHADING],
-                access: [ACCESS_NO_ACCESS, ACCESS_UNORDERED_ACCESS],
-            },
-            Global {
-                sync: [SYNC_COMPUTE_SHADING, SYNC_COMPUTE_SHADING],
-                access: [ACCESS_COMMON, ACCESS_SHADER_RESOURCE],
-            },
-            // All 7 rt.rs::global_barrier patterns:
-            Global {
-                sync: [
-                    SYNC_BUILD_RTAS | SYNC_COPY_RTAS | SYNC_COMPUTE_SHADING | SYNC_PIXEL_SHADING,
-                    SYNC_COPY_RTAS | SYNC_COMPUTE_SHADING,
-                ],
-                access: [
-                    ACCESS_RTAS_WRITE | ACCESS_UNORDERED_ACCESS | ACCESS_SHADER_RESOURCE,
-                    ACCESS_RTAS_READ | ACCESS_UNORDERED_ACCESS,
-                ],
-            },
-            Global {
-                sync: [
-                    SYNC_COPY_RTAS | SYNC_COMPUTE_SHADING,
-                    SYNC_BUILD_RTAS | SYNC_COMPUTE_SHADING | SYNC_PIXEL_SHADING,
-                ],
-                access: [
-                    ACCESS_RTAS_WRITE | ACCESS_UNORDERED_ACCESS,
-                    ACCESS_RTAS_READ | ACCESS_SHADER_RESOURCE | ACCESS_UNORDERED_ACCESS,
-                ],
-            },
-            Global {
-                sync: [SYNC_ALL_SHADING | SYNC_COPY, SYNC_COMPUTE_SHADING],
-                access: [
-                    ACCESS_UNORDERED_ACCESS | ACCESS_SHADER_RESOURCE | ACCESS_COPY_DEST,
-                    ACCESS_SHADER_RESOURCE | ACCESS_UNORDERED_ACCESS,
-                ],
-            },
-            Global {
-                sync: [SYNC_COMPUTE_SHADING, SYNC_ALL_SHADING],
-                access: [
-                    ACCESS_UNORDERED_ACCESS,
-                    ACCESS_SHADER_RESOURCE | ACCESS_UNORDERED_ACCESS,
-                ],
-            },
-            Global {
-                sync: [
-                    SYNC_ALL_SHADING | SYNC_BUILD_RTAS | SYNC_COPY_RTAS | SYNC_COPY,
-                    SYNC_COMPUTE_SHADING | SYNC_BUILD_RTAS,
-                ],
-                access: [
-                    ACCESS_UNORDERED_ACCESS
-                        | ACCESS_RTAS_WRITE
-                        | ACCESS_COPY_DEST
-                        | ACCESS_SHADER_RESOURCE,
-                    ACCESS_SHADER_RESOURCE
-                        | ACCESS_UNORDERED_ACCESS
-                        | ACCESS_RTAS_READ
-                        | ACCESS_RTAS_WRITE,
-                ],
-            },
-            Global {
-                sync: [
-                    SYNC_BUILD_RTAS | SYNC_EMIT_RTAS_POSTBUILD | SYNC_COMPUTE_SHADING,
-                    SYNC_COMPUTE_SHADING | SYNC_PIXEL_SHADING | SYNC_BUILD_RTAS | SYNC_COPY_RTAS | SYNC_COPY,
-                ],
-                access: [
-                    ACCESS_RTAS_WRITE | ACCESS_UNORDERED_ACCESS,
-                    ACCESS_RTAS_READ | ACCESS_SHADER_RESOURCE | ACCESS_COPY_SOURCE | ACCESS_COPY_DEST,
-                ],
-            },
-            Global {
-                sync: [SYNC_COPY, SYNC_ALL_SHADING | SYNC_COPY],
-                access: [
-                    ACCESS_COPY_DEST,
-                    ACCESS_SHADER_RESOURCE | ACCESS_UNORDERED_ACCESS | ACCESS_COPY_SOURCE,
-                ],
-            },
-        ];
-        let globals: Vec<Global> = raw_globals
-            .into_iter()
-            .filter_map(sanitize_compute_global)
-            .collect();
-        let buffers: Vec<Buffer> = [
-            Buffer {
-                sync: [SYNC_BUILD_RTAS, SYNC_COMPUTE_SHADING],
-                access: [ACCESS_RTAS_WRITE, ACCESS_SHADER_RESOURCE],
-                resource: buf.as_raw() as usize,
-                offset: 0,
-                size: u64::MAX,
-            },
-            Buffer {
-                sync: [SYNC_RENDER_TARGET, SYNC_COPY],
-                access: [ACCESS_RENDER_TARGET, ACCESS_COPY_SOURCE],
-                resource: buf.as_raw() as usize,
-                offset: 0,
-                size: u64::MAX,
-            },
-        ]
-        .into_iter()
-        .filter_map(sanitize_compute_buffer)
-        .collect();
-        let textures: Vec<Texture> = [
-            Texture {
-                sync: [SYNC_DEPTH_STENCIL, SYNC_PIXEL_SHADING],
-                access: [ACCESS_DEPTH_STENCIL_WRITE, ACCESS_SHADER_RESOURCE],
-                layout: [LAYOUT_DEPTH_STENCIL_WRITE, LAYOUT_DIRECT_GENERIC_READ],
-                resource: tex.as_raw(),
-                sub: WHOLE,
-                flags: 0,
-            },
-            Texture {
-                sync: [SYNC_COMPUTE_SHADING, SYNC_COMPUTE_SHADING],
-                access: [ACCESS_SHADER_RESOURCE, ACCESS_UNORDERED_ACCESS],
-                layout: [LAYOUT_COMMON, LAYOUT_UNORDERED_ACCESS],
-                resource: tex.as_raw(),
-                sub: WHOLE,
-                flags: 0,
-            },
-        ]
-        .into_iter()
-        .filter_map(sanitize_compute_texture)
-        .collect();
-
-        // Test each barrier group and entry individually so any driver rejection is pinpointed.
-        unsafe { list7.Close().ok(); }
-        for (i, g) in globals.iter().enumerate() {
-            unsafe {
-                alloc.Reset().unwrap();
-                list7.Reset(&alloc, None).unwrap();
-            }
-            record(&list7, &[*g], &[], &[]);
-            let closed = unsafe { list7.Close() };
-            assert!(
-                closed.is_ok(),
-                "global[{i}] failed to close: {g:?} (from {:?}): {closed:?}",
-                raw_globals[i]
-            );
-        }
-        for (i, b) in buffers.iter().enumerate() {
-            unsafe {
-                alloc.Reset().unwrap();
-                list7.Reset(&alloc, None).unwrap();
-            }
-            record(&list7, &[], &[*b], &[]);
-            let closed = unsafe { list7.Close() };
-            assert!(closed.is_ok(), "buffer[{i}] failed to close: {b:?}: {closed:?}");
-        }
-        for (i, t) in textures.iter().enumerate() {
-            unsafe {
-                alloc.Reset().unwrap();
-                list7.Reset(&alloc, None).unwrap();
-            }
-            record(&list7, &[], &[], &[*t]);
-            let closed = unsafe { list7.Close() };
-            assert!(
-                closed.is_ok(),
-                "texture[{i}] failed to close: sync={:?} access={:?} layout={:?} sub={:?}: {closed:?}",
-                t.sync, t.access, t.layout, t.sub
-            );
-        }
-        unsafe {
-            alloc.Reset().unwrap();
-            list7.Reset(&alloc, None).unwrap();
-        }
-        record(&list7, &globals, &buffers, &textures);
-        let closed = unsafe { list7.Close() };
-        assert!(closed.is_ok(), "combined compute command list failed to close: {closed:?}");
-
-        // Verify legacy ResourceBarrier transitions used by host::card_read and host::prelude
-        // on D3D12_COMMAND_LIST_TYPE_COMPUTE.
-        use windows::Win32::Graphics::Direct3D12::{
-            D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COPY_SOURCE,
-            D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT,
-            D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
-            D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER,
-        };
-        let list_base: ID3D12GraphicsCommandList = list7.cast().unwrap();
-        let legacy_cases = [
-            (
-                "card_read",
-                D3D12_RESOURCE_STATE_COPY_DEST,
-                D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER
-                    | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
-            ),
-            (
-                "prelude",
-                D3D12_RESOURCE_STATE_COPY_DEST,
-                D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER
-                    | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE
-                    | D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT
-                    | D3D12_RESOURCE_STATE_COPY_SOURCE,
-            ),
-        ];
-        for (name, before, after) in legacy_cases {
-            unsafe {
-                alloc.Reset().unwrap();
-                list7.Reset(&alloc, None).unwrap();
-                list_base.ResourceBarrier(&[crate::host::transition(&buf, before, after)]);
-            }
-            let closed = unsafe { list7.Close() };
-            assert!(closed.is_ok(), "legacy compute transition {name} failed to close: {closed:?}");
-        }
     }
 }

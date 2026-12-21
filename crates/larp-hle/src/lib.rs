@@ -57,7 +57,6 @@ pub use larp_gpu::heapfeed;
 pub use larp_gpu::mips;
 pub use larp_gpu::pager;
 pub use larp_gpu::pieces;
-pub use larp_gpu::queue;
 pub use larp_gpu::reflex;
 pub use larp_gpu::rootsize;
 pub use larp_gpu::sharpen;

@@ -2611,7 +2611,6 @@ pub(crate) fn copied(list: usize, dest: u64, source: u64, mode: u32) {
         let copy_pool = from_range.is_some() && range.is_some();
         // SAFETY: an open list; both structures live while the list holds them.
         l.flush_barriers();
-        l.mark_dirty_stages(crate::barriers::DirtyStages::COMPUTE | crate::barriers::DirtyStages::TRANSFER);
         unsafe {
             global_barrier(
                 &l.list,
@@ -3393,7 +3392,6 @@ fn record(list: usize, jobs: Vec<Job>, rehydrate: bool) {
 fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool) -> bool {
     let _zone = larp_tracy::zone!("ray tracing: host structure builds recorded");
     l.flush_barriers();
-    l.mark_dirty_stages(crate::barriers::DirtyStages::COMPUTE);
     let Ok(l4) = l.list.cast::<ID3D12GraphicsCommandList4>() else {
         return false;
     };
@@ -4093,7 +4091,6 @@ fn give_sizes(
             // SAFETY: an open list; both buffers live while the list holds them (the copy is
             // kept by its refresh).
             l.flush_barriers();
-            l.mark_dirty_stages(crate::barriers::DirtyStages::TRANSFER);
             unsafe {
                 l.list.CopyBufferRegion(
                     &copy.buffer,
@@ -4335,27 +4332,11 @@ fn uav_barrier() -> D3D12_RESOURCE_BARRIER {
 /// to a legacy NULL UAV barrier only if the host list lacks command list 7.
 unsafe fn global_barrier(
     list: &ID3D12GraphicsCommandList,
-    mut sync_before: D3D12_BARRIER_SYNC,
-    mut sync_after: D3D12_BARRIER_SYNC,
-    mut access_before: D3D12_BARRIER_ACCESS,
-    mut access_after: D3D12_BARRIER_ACCESS,
+    sync_before: D3D12_BARRIER_SYNC,
+    sync_after: D3D12_BARRIER_SYNC,
+    access_before: D3D12_BARRIER_ACCESS,
+    access_after: D3D12_BARRIER_ACCESS,
 ) {
-    if unsafe { list.GetType() }
-        == windows::Win32::Graphics::Direct3D12::D3D12_COMMAND_LIST_TYPE_COMPUTE
-    {
-        let Some((s0, s1, a0, a1)) = crate::barriers::sanitize_compute_global_parts(
-            sync_before.0 as u32,
-            sync_after.0 as u32,
-            access_before.0 as u32,
-            access_after.0 as u32,
-        ) else {
-            return;
-        };
-        sync_before = D3D12_BARRIER_SYNC(s0 as i32);
-        sync_after = D3D12_BARRIER_SYNC(s1 as i32);
-        access_before = D3D12_BARRIER_ACCESS(a0 as i32);
-        access_after = D3D12_BARRIER_ACCESS(a1 as i32);
-    }
     if let Ok(list7) = list.cast::<ID3D12GraphicsCommandList7>() {
         let global = D3D12_GLOBAL_BARRIER {
             SyncBefore: sync_before,

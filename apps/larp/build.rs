@@ -148,15 +148,11 @@ fn compile(
     to: &Path,
     profile: &str,
     position_counts: bool,
-    wave64: bool,
 ) -> Result<(), String> {
     let part = to.with_extension("dxil.part");
     let mut command = Command::new(dxc);
     if position_counts {
         command.arg("-DLARP_RT_POSITION_COUNTERS=1");
-    }
-    if wave64 {
-        command.arg("-DAETOS_WAVE64=1");
     }
     let run = command
         .args([
@@ -253,12 +249,8 @@ fn replacements_from(shaders: &Path, sources: &Path, out: &Path) {
             }
             continue;
         }
-        let mut build = |dir: &Path,
-                         suffix: &str,
-                         position_counts: bool,
-                         wave64: bool,
-                         failed: &mut Vec<String>| {
-            let to = dir.join(format!("{name}{suffix}"));
+        let mut build = |dir: &Path, position_counts| {
+            let to = dir.join(format!("{name}.dxil"));
             if modified(&to).is_some_and(|made| Some(made) >= from && Some(made) >= include) {
                 return;
             }
@@ -268,47 +260,29 @@ fn replacements_from(shaders: &Path, sources: &Path, out: &Path) {
                 &to,
                 profile,
                 position_counts,
-                wave64,
             ) {
                 failed.push(e);
             }
         };
-        let has_positions = std::fs::read_to_string(path.with_extension("views")).is_ok_and(|text| {
+        build(&out, false);
+        // Keep both forms in the distribution. A normal and a diagnostics
+        // player can then share one replacement folder, in either build order.
+        if std::fs::read_to_string(path.with_extension("views")).is_ok_and(|text| {
             text.lines().any(|line| {
                 let fields = line.split('#').next().unwrap_or_default();
                 fields.split_whitespace().last() == Some("positions")
             })
-        });
-        let has_wave64 = std::fs::read_to_string(path)
-            .is_ok_and(|text| text.contains("AETOS_WAVE64"));
-        let remove_stale = |dir: &Path, suffix: &str, failed: &mut Vec<String>| {
-            let stale = dir.join(format!("{name}{suffix}"));
+        }) {
+            build(&diagnostics, true);
+        } else {
+            // An incremental build can lose its positions declaration. Remove
+            // the old variant before a diagnostics player can select it.
+            let stale = diagnostics.join(format!("{name}.dxil"));
             if let Err(e) = std::fs::remove_file(&stale)
                 && e.kind() != std::io::ErrorKind::NotFound
             {
                 failed.push(format!("{}: {e}", stale.display()));
             }
-        };
-        build(&out, ".dxil", false, false, &mut failed);
-        if has_wave64 {
-            build(&out, ".w64.dxil", false, true, &mut failed);
-        } else {
-            remove_stale(&out, ".w64.dxil", &mut failed);
-        }
-        // Keep both forms in the distribution. A normal and a diagnostics
-        // player can then share one replacement folder, in either build order.
-        if has_positions {
-            build(&diagnostics, ".dxil", true, false, &mut failed);
-            if has_wave64 {
-                build(&diagnostics, ".w64.dxil", true, true, &mut failed);
-            } else {
-                remove_stale(&diagnostics, ".w64.dxil", &mut failed);
-            }
-        } else {
-            // An incremental build can lose its positions declaration. Remove
-            // the old variant before a diagnostics player can select it.
-            remove_stale(&diagnostics, ".dxil", &mut failed);
-            remove_stale(&diagnostics, ".w64.dxil", &mut failed);
         }
     }
     assert!(

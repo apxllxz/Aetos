@@ -2586,8 +2586,6 @@ pub(crate) struct HostList {
     pub(crate) pending_barriers: Mutex<crate::barriers::Pending>,
     /// Fast-path flag indicating `pending_barriers` is non-empty.
     pub(crate) has_pending_barriers: std::sync::atomic::AtomicBool,
-    /// Per-list 6-bit dirty pipeline stage mask (`crate::barriers::DirtyStages`).
-    dirty_stages: std::sync::atomic::AtomicU8,
     /// Work for submission time, in recorded order.
     deferred: Mutex<Deferred>,
     /// Copies the list holds (`Deferred::copies_held`), each at the place
@@ -7481,7 +7479,6 @@ impl Host {
                 compute,
                 pending_barriers: Mutex::default(),
                 has_pending_barriers: std::sync::atomic::AtomicBool::new(false),
-                dirty_stages: std::sync::atomic::AtomicU8::new(crate::barriers::DirtyStages::ALL),
                 deferred: Mutex::default(),
                 held_lately: Default::default(),
                 kept_lately: [const { std::sync::atomic::AtomicUsize::new(0) }; 64],
@@ -12113,21 +12110,6 @@ impl HostList {
         crate::barriers::flush(self);
     }
 
-    #[inline]
-    pub(crate) fn dirty_stages(&self) -> u8 {
-        self.dirty_stages.load(Ordering::Relaxed)
-    }
-
-    #[inline]
-    pub(crate) fn set_dirty_stages(&self, bits: u8) {
-        self.dirty_stages.store(bits, Ordering::Relaxed);
-    }
-
-    #[inline]
-    pub(crate) fn mark_dirty_stages(&self, bits: u8) {
-        self.dirty_stages.fetch_or(bits, Ordering::Relaxed);
-    }
-
     pub(crate) fn close(&self) {
         self.flush_barriers();
         crate::query::close(self);
@@ -12152,8 +12134,7 @@ impl HostList {
         // SAFETY: our list.
         if let Err(e) = unsafe { self.list.Close() } {
             fail(format_args!(
-                "a host command list did not close ({e}, compute={}): a command recorded into it was invalid",
-                self.is_compute()
+                "a host command list did not close ({e}): a command recorded into it was invalid"
             ));
         }
         self.closed_side(LEASE_LIST);
@@ -12281,8 +12262,6 @@ impl HostList {
             .unwrap_or_else(|e| e.into_inner())
             .clear();
         self.has_pending_barriers.store(false, Ordering::Relaxed);
-        self.dirty_stages
-            .store(crate::barriers::DirtyStages::ALL, Ordering::Relaxed);
         self.away.lock().unwrap_or_else(|e| e.into_inner()).clear();
         self.has_away.store(false, Ordering::Relaxed);
         self.dirty.store(false, Ordering::Relaxed);
@@ -12717,15 +12696,6 @@ impl HostList {
         #[cfg(feature = "diagnostics")]
         crate::barriers::stats::add(crate::barriers::stats::TWINS_OUT, 1);
         let Some(plane) = &twin.plane else { return };
-        if self.is_compute() {
-            static SAID: std::sync::Once = std::sync::Once::new();
-            SAID.call_once(|| {
-                tracing::warn!(
-                    "twin_out: skipping depth-plane graphics draw pass on a COMPUTE command list"
-                );
-            });
-            return;
-        }
         crate::query::outside(self, || {
             let [write, back] = crate::barriers::depth_written(depth);
             crate::barriers::record_textures(&self.list, &[write]);
@@ -12788,21 +12758,13 @@ impl HostList {
                         chunks.push(chunk);
                     }
                 }
-                let read_state = if self.compute {
-                    D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER
-                        | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE
-                        | windows::Win32::Graphics::Direct3D12::D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT
-                        | D3D12_RESOURCE_STATE_COPY_SOURCE
-                } else {
-                    D3D12_RESOURCE_STATE_GENERIC_READ
-                };
                 let read: Vec<D3D12_RESOURCE_BARRIER> = chunks
                     .iter()
                     .map(|c| {
                         transition(
                             c,
                             D3D12_RESOURCE_STATE_COPY_DEST,
-                            read_state,
+                            D3D12_RESOURCE_STATE_GENERIC_READ,
                         )
                     })
                     .collect();
@@ -13036,14 +12998,9 @@ impl HostList {
         *used += room;
         // Read as a constant buffer (a root view) and through a raw view (a
         // table's constants): every read state a shader's buffer takes.
-        let constants = if self.is_compute() {
-            D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER
-                | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE
-        } else {
-            D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER
-                | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE
-                | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE
-        };
+        let constants = D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER
+            | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE
+            | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
         // SAFETY: an open list; both buffers are live and the ranges inside
         // them (checked above).
         self.flush_barriers();
