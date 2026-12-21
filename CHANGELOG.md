@@ -3,6 +3,28 @@
 Changes of this fork (`iceboerg00/larp-amd`) on top of [gamingwithhomie/larp](https://github.com/gamingwithhomie/larp).
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.9.16] – 2026-12-21
+
+Restaura 100% da fidelidade visual e do desempenho base da `1.9.10`/`1.9.11` (reaproveitando o cache de shaders existente), mantendo todas as correções seguras de crash e otimizações de CPU.
+
+### Fixed / Restored
+- **Fidelidade visual e cache da `1.9.11` restaurados:** revertidos `crates/larp-shader/`, `crates/larp-gpu/src/pipeline.rs`, `crates/larp-gpu/src/pipeline/host.rs` e `shaders/replace/` (86 shaders originais, 0 `.w64.dxil`) para `aetos-1.9.11` com `LARP_SHADER_OPT=0x1FF` (sem `DEAD_VGPR`, sem `MeshOutputPruning`, sem promoção `replace-pr1029` / `.w64.dxil`). Corrige manchas laranja/marrom de SSS na pele, exposição estourada, artefatos/sparkles roxos e cabelo esticado.
+- **`AETOS_NARROW_BARRIERS` voltou para ON por padrão** (`AETOS_NARROW_BARRIERS=0` desativa): elimina as ~7.501 barreiras globais GPU-wide/frame medidas na `1.9.15`, restaurando o caminho narrowed da `1.9.10` (`narrow=5037–7024`, `global=80–118`).
+- **`AETOS_BARRIER_PRUNE` (`DirtyStages`) voltou para OFF/opt-in** (`AETOS_BARRIER_PRUNE=1` ativa).
+- **`async_compute = off` por padrão** (`launch.ps1` e `options.ini`): restaura 8 subrender workers e elimina os `~50 ms/frame` de `q_wait=c` entre filas na RX 6800 XT.
+
+### Kept
+- Correção do self-deadlock de telemetria de VRAM (`mips::kept_bytes()` lock-free `AtomicU64` + unlock em `cardmem::look()`).
+- Drenagem de `early_uploads` em `Host::submit`.
+- Hook `GateStore` (`0x44_B6B0`, 7 bytes) com despertar instantâneo via `Condvar`.
+- 4 `native_jobs` AVX2/FMA/POPCNT (`index_lookup`, `release_dependencies`, `recycle_buckets`, `sphere_select`).
+- Correções de sanitização compute-list da `1.9.15` (dormentes quando `async_compute = off`) e suporte dual-variant `.w64.dxil` em `shader_replace.rs`/`build.rs` (dormente sem arquivos `.w64.dxil`).
+- Pacer XeSS FG e VRAM guard da `1.9.11`.
+
+### Validation
+- `cargo test --workspace`: 0 falhas em todas as crates e doc-tests (`larp-shader` 62/62, `translation-manifest.txt` compatível sem avisos).
+- `target/shader-replace/`: `base=86`, `w64=0`, `views=64`, `interface=5`.
+
 ## [1.9.15] – 2026-12-21
 
 Hotfix para o crash `0x80004005` (`a host command list did not close`) no fim do loading com Hardware Async Compute (`D3D12_COMMAND_LIST_TYPE_COMPUTE`). Não altera `larp-shader`, preservando 100% do cache de shaders.

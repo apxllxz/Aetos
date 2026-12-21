@@ -44,7 +44,7 @@
 //
 // The LDS words. On the console thread (0, 0), when it is a lane of the copy, writes LDS dword 0 = 0 and dword 1
 // = 0xffffffff (0x1c0-0x1cc; 0x58b8-0x58c4 in the second copy) before the copy's max and min (0x3c0, 0x414; read
-// at 0x4b4). When it is not, nothing writes them; the translator's by_hash (clancy-shader emit/by_hash/code.rs)
+// at 0x4b4). When it is not, nothing writes them; the translator's by_hash (larp-shader emit/by_hash/code.rs)
 // has every lane of the copy write them. Here thread (0, 0) of the group writes both identities before every copy
 // that runs, whichever copy it belongs to, then a barrier, the copy's lanes' atomics, a barrier: a group whose
 // thread 0 is dry and other lanes water gets the least and greatest of the copy's own lanes, by_hash's values.
@@ -113,8 +113,6 @@
 // - The LDS words where thread (0, 0) is not a lane of a copy: by_hash's values (above), not what the unpatched
 //   console code reads.
 
-#include "view_heap_layout.hlsli"
-
 #define P precise
 
 cbuffer UserData : register(b0, space0) { uint4 ud[2]; };
@@ -129,6 +127,9 @@ SamplerState samp_d : register(s3, space0);              // 0x1b6, 0x00c00000, 0
 SamplerComparisonState samp_f : register(s4, space0);    // 0x3092, 0x00c00000, 0x18500000, 0
 SamplerState samp_c : register(s5, space0);              // 0x92, 0x00c00000, 0x18500000, 0
 
+static const uint NULL_SLOT = 999999u;
+static const uint HEAP_VIEW_SLOT = 606783u;
+static const uint TITLE_LIMIT = 606782u;
 static const uint MAX_BYTE = 2147483584u;
 static const uint MAX_ELEMENT = 134217727u;
 
@@ -195,7 +196,23 @@ float cos_c(float x) { P float f = x - round(x); f = x == 0.0f ? x : f; P float 
 // v_cvt_f16_f32 (round to nearest even), the bits.
 uint f16_bits(float f)
 {
-    return uint(asuint16(float16_t(f)));
+    uint x = asuint(f);
+    uint s = (x >> 16u) & 0x8000u;
+    uint a = x & 0x7fffffffu;
+    if (a > 0x7f800000u) return s | 0x7e00u | ((a >> 13u) & 0x3ffu);
+    if (a >= 0x477ff000u) return s | 0x7c00u;
+    if (a < 0x38800000u) {
+        uint e = a >> 23u;
+        uint sh = min(126u - e, 31u);
+        uint m = e == 0u ? 0u : ((a & 0x7fffffu) | 0x800000u);
+        uint r = m >> sh;
+        uint rem = m & ((1u << sh) - 1u);
+        uint half_ = 1u << (sh - 1u);
+        r += (rem > half_ || (rem == half_ && (r & 1u) != 0u)) ? 1u : 0u;
+        return s | r;
+    }
+    uint b = a - 0x38000000u;
+    return s | ((b + 0xfffu + ((b >> 13u) & 1u)) >> 13u);
 }
 
 // The console's unsigned division sequence (0x2d54-0x2db0: v_rcp_iflag_f32 of the divisor, two corrections).

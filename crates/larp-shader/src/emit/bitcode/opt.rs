@@ -96,10 +96,6 @@ pub const EXTRA: u32 = 256;
 /// path already coalesces its reads independently of this bit. Opt-in until
 /// validated in game; this changes emitted DXIL but not the result values.
 pub const WIDE: u32 = 512;
-/// PengVIn port: omit `select(exec, new, old)` on EXEC-guarded VGPR writes
-/// whose result is provably dead on all inactive lanes (same block, narrower
-/// or equal EXEC guard, never feeds a phi or cross-lane op).
-pub const DEAD_VGPR: u32 = 1024;
 /// Not a pass over the module: the lowering of a first-lane read in a
 /// wave64 program run as two host waves skips the exchange that asks which
 /// half has a lane where every lane is in EXEC (`lower.rs`,
@@ -108,7 +104,7 @@ pub const FIRST: u32 = 32;
 /// The passes over the module.
 pub const MODULE: u32 = DEAD | FOLD | REUSE | FACTS | LOADS | FIXED | DOM_LOADS | EXTRA;
 /// Every pass.
-pub const ALL: u32 = MODULE | FIRST | WIDE | DEAD_VGPR;
+pub const ALL: u32 = MODULE | FIRST | WIDE;
 /// Default: the previously validated passes, leaving the new global-memory
 /// reuse and guard-narrowing passes behind an explicit `LARP_SHADER_OPT`.
 pub const DEFAULT: u32 = DEAD | FOLD | REUSE | FACTS | LOADS | FIXED | FIRST;

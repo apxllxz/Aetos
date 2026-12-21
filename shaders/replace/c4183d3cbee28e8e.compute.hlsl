@@ -103,20 +103,20 @@
 //
 // Names are from what the console code does with each value; what the title calls them is not known.
 
-#include "view_heap_layout.hlsli"
-
 cbuffer UserData : register(b0, space0) { uint4 ud[3]; };
 
 // The lists of host view slots view tables are read through (README "Descriptors").
 ByteAddressBuffer table_lists : register(t252, space1);
 // The bytes (0, 4, 8 or 12) by which the raw view at each host view heap slot begins before the
-// console's view (clancy_shader::emit::SLOT_SHIFTS): added to every byte offset through a view from
+// console's view (larp_shader::emit::SLOT_SHIFTS): added to every byte offset through a view from
 // the heap, except where the sum passes 2^32, as the translation does.
 ByteAddressBuffer view_shifts : register(t253, space1);
 // The console's immediate sampler (s[0:3] = 0x92, 0x00c00000, 0x14500000, 0 at every sample).
 SamplerState decal_sampler : register(s0, space0);
 
-static const uint TITLE_SLOTS_END = TITLE_LIMIT;  // the null slot that ends the title's slots
+static const uint NULL_SLOT = 999999u;        // the heap's null slot
+static const uint TITLE_SLOTS_END = 606782u;  // the null slot that ends the title's slots
+static const uint HEAP_VIEW_SLOT = 606783u;   // the raw view of the title's graphics heap
 static const uint MAX_BYTE = 2147483584u;     // the translation's bound on a raw byte offset
 static const uint MAX_ELEMENT = 134217727u;   // the translation's bound on a typed element index
 

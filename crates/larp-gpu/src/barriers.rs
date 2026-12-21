@@ -130,30 +130,27 @@ pub(crate) fn take_perf_stats() -> [u64; 3] {
     ]
 }
 
-/// Opt-in (`AETOS_NARROW_BARRIERS=1`): defaults to OFF because resolving
-/// ~7,400–8,062 buffer barriers/frame against host heap buffers caused ~35–56 ms/f
-/// thread-sum CPU overhead and 4,872 `Barrier()` flushes/frame. When OFF, buffer
-/// barriers still drop pure Read->Read / `SYNC_NONE` entries before coalescing
-/// into minimal `D3D12_GLOBAL_BARRIER`s.
+/// Default ON (`AETOS_NARROW_BARRIERS=0` disables): resolves valid buffer
+/// barriers into per-resource `D3D12_BUFFER_BARRIER`s instead of coalescing
+/// thousands of buffer barriers per frame into GPU-wide `D3D12_GLOBAL_BARRIER`s.
 fn narrow_barriers_on() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| {
-        matches!(
+        !matches!(
             std::env::var("AETOS_NARROW_BARRIERS").as_deref(),
-            Ok("1" | "true" | "on")
+            Ok("0" | "false" | "off")
         )
     })
 }
 
-/// Default ON (`AETOS_BARRIER_PRUNE=0` disables): elides redundant global
-/// barriers whose `SyncBefore` stages have no work recorded since the previous
-/// flushing barrier on the same command list (ported from PengVIn's `DirtyStages`).
+/// Opt-in (`AETOS_BARRIER_PRUNE=1`): defaults to OFF to avoid missing
+/// synchronization hazards while `DirtyStages` tracking is incomplete.
 fn barrier_prune_on() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| {
-        !matches!(
+        matches!(
             std::env::var("AETOS_BARRIER_PRUNE").as_deref(),
-            Ok("0" | "false" | "off")
+            Ok("1" | "true" | "on")
         )
     })
 }

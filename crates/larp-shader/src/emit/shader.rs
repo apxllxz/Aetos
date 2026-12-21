@@ -918,29 +918,6 @@ impl Shader {
                 }
             }
         }
-        if self.mesh.is_some() && super::mesh_pixel_reads_active() {
-            let compact = |elems: &mut Vec<SigElement>| -> (Vec<Option<u32>>, bool) {
-                let mut map = Vec::with_capacity(elems.len());
-                let mut kept = Vec::with_capacity(elems.len());
-                let mut dropped = false;
-                for e in elems.drain(..) {
-                    if e.kind == 0 && e.usage == 0 {
-                        map.push(None);
-                        dropped = true;
-                    } else {
-                        map.push(Some(kept.len() as u32));
-                        kept.push(e);
-                    }
-                }
-                *elems = kept;
-                (map, dropped)
-            };
-            let (vmap, vdrop) = compact(&mut self.outputs);
-            let (pmap, pdrop) = compact(&mut self.prims);
-            if vdrop || pdrop {
-                self.m.remap_mesh_sig_ids(&vmap, &pmap);
-            }
-        }
         let mut resources = None;
         let mut bindings = Vec::new();
         let i32c = |s: &mut Self, v: u32| {

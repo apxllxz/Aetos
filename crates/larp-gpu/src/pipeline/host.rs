@@ -914,113 +914,26 @@ impl HostPipeline {
             g.describe()
         };
         if mesh.is_some() {
-            let pruned_ms: Option<Vec<u8>> = if !quad
-                && quad_stage.is_none()
-                && !matches!(
-                    std::env::var("AETOS_MESH_PRUNE").as_deref(),
-                    Ok("0" | "false" | "off")
-                )
-            {
-                let ms_stage = &stages[0].0;
-                let ms_translated = translation(ms_stage, false)?;
-                if !ms_translated.replaced {
-                    let reads = match stages.get(1) {
-                        None => Some(larp_shader::emit::PixelReads::empty()),
-                        Some(&(ps_stage, _, ps_quad)) => {
-                            let ps_t = translation(ps_stage, ps_quad)?;
-                            if ps_t.replaced {
-                                None
-                            } else {
-                                larp_shader::emit::pixel_input_reads(&ps_t.host.dxil)
-                            }
-                        }
-                    };
-                    if let Some(reads) = reads {
-                        static PRUNED_CACHE: std::sync::OnceLock<
-                            std::sync::Mutex<
-                                std::collections::HashMap<(String, u64), Option<Vec<u8>>>,
-                            >,
-                        > = std::sync::OnceLock::new();
-                        let cache =
-                            PRUNED_CACHE.get_or_init(|| std::sync::Mutex::new(Default::default()));
-                        let key = (ms_stage.hash.clone(), reads.cache_hash());
-                        let cached = cache
-                            .lock()
-                            .unwrap_or_else(|e| e.into_inner())
-                            .get(&key)
-                            .cloned();
-                        match cached {
-                            Some(hit) => hit,
-                            None => {
-                                let built = larp_shader::emit::translate_mesh_pruned(
-                                    ms_stage.container(),
-                                    reads,
-                                )
-                                .ok()
-                                .map(|h| h.dxil);
-                                cache
-                                    .lock()
-                                    .unwrap_or_else(|e| e.into_inner())
-                                    .insert(key, built.clone());
-                                built
-                            }
-                        }
-                    } else {
-                        None
-                    }
-                } else {
-                    None
-                }
-            } else {
-                None
-            };
-            let ms_code = match &pruned_ms {
-                Some(bytes) => D3D12_SHADER_BYTECODE {
-                    pShaderBytecode: bytes.as_ptr().cast(),
-                    BytecodeLength: bytes.len(),
-                },
-                None => code(0),
-            };
             // "triangles": the stream names its topology (`mesh_pipeline`).
             let name = super::blobs::name(
                 "mesh triangles",
                 &root_blob,
-                &[&code_bytes(&ms_code), &code_bytes(&code(1))],
+                &[&code_bytes(&code(0)), &code_bytes(&code(1))],
                 &state,
             );
             // Before the host compiles it: a crash in the driver's compiler
             // leaves this line without the "made" line after it.
-            tracing::trace!(?shaders, pruned = pruned_ms.is_some(), "host pipeline: creating");
-            let mut made = mesh_pipeline(
+            tracing::trace!(?shaders, "host pipeline: creating");
+            let pso = match mesh_pipeline(
                 &host.device,
                 &root,
-                ms_code,
+                code(0),
                 code(1),
                 g,
                 sample_mask,
                 depth_bounds,
                 &name,
-            );
-            if made.is_err() && pruned_ms.is_some() && !super::blobs::passed_over() {
-                tracing::debug!(?shaders, "mesh output pruning: driver rejected pruned MS, retrying unpruned");
-                let fallback_name = super::blobs::name(
-                    "mesh triangles",
-                    &root_blob,
-                    &[&code_bytes(&code(0)), &code_bytes(&code(1))],
-                    &state,
-                );
-                made = mesh_pipeline(
-                    &host.device,
-                    &root,
-                    code(0),
-                    code(1),
-                    g,
-                    sample_mask,
-                    depth_bounds,
-                    &fallback_name,
-                );
-            }
-            let pso = match made {
+            ) {
                 Ok(pso) => pso,
                 // Its blob is on disk: not made now (`super::blobs::unless_on_disk`).
                 Err(_) if super::blobs::passed_over() => return None,
