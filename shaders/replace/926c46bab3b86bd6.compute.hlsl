@@ -100,6 +100,8 @@
 // - The order of the wave sums: the console adds by DPP rows, here each host wave adds its 32 lanes and
 //   then the two are added (the translation's order).
 
+#include "view_heap_layout.hlsli"
+
 #define P precise
 
 cbuffer UserData : register(b0, space0) { uint4 ud[2]; };
@@ -114,9 +116,6 @@ SamplerState samp_d : register(s3, space0);              // 0x1b6, 0x00c00000, 0
 SamplerComparisonState samp_f : register(s4, space0);    // 0x3092, 0x00c00000, 0x18500000, 0
 SamplerState samp_c : register(s5, space0);              // 0x92, 0x00c00000, 0x18500000, 0
 
-static const uint NULL_SLOT = 999999u;
-static const uint HEAP_VIEW_SLOT = 606783u;
-static const uint TITLE_LIMIT = 606782u;
 static const uint MAX_BYTE = 2147483584u;
 static const uint MAX_ELEMENT = 134217727u;
 
@@ -186,23 +185,7 @@ uint mulhi_u32(uint a, uint b) { return uint((uint64_t(a) * uint64_t(b)) >> 32u)
 // v_cvt_f16_f32 (round to nearest even), the bits.
 uint f16_bits(float f)
 {
-    uint x = asuint(f);
-    uint s = (x >> 16u) & 0x8000u;
-    uint a = x & 0x7fffffffu;
-    if (a > 0x7f800000u) return s | 0x7e00u | ((a >> 13u) & 0x3ffu);
-    if (a >= 0x477ff000u) return s | 0x7c00u;
-    if (a < 0x38800000u) {
-        uint e = a >> 23u;
-        uint sh = min(126u - e, 31u);
-        uint m = e == 0u ? 0u : ((a & 0x7fffffu) | 0x800000u);
-        uint r = m >> sh;
-        uint rem = m & ((1u << sh) - 1u);
-        uint half_ = 1u << (sh - 1u);
-        r += (rem > half_ || (rem == half_ && (r & 1u) != 0u)) ? 1u : 0u;
-        return s | r;
-    }
-    uint b = a - 0x38000000u;
-    return s | ((b + 0xfffu + ((b >> 13u) & 1u)) >> 13u);
+    return uint(asuint16(float16_t(f)));
 }
 
 // The console's unsigned division sequence (0x20c0-0x218c: v_rcp_iflag_f32 of the divisor, two corrections).

@@ -3,6 +3,23 @@
 Changes of this fork (`iceboerg00/larp-amd`) on top of [gamingwithhomie/larp](https://github.com/gamingwithhomie/larp).
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.9.13] – 2026-12-21
+
+Promoção do conjunto completo de 94 shaders HLSL SM 6.6 de substituição (`replace-pr1029`) para o caminho padrão `shader-replace/`, motor dual-variant `.w64.dxil` com seleção automática de Wave64 para RDNA 2+ e 6 upgrades nativos `AETOS_WAVE64`.
+
+### Changed / Performance
+- **94 shaders HLSL SM 6.6 promovidos para `shaders/replace/`:** inclui os 8 novos shaders de alto impacto (`2dc364df5d3278b8` Screen-Space Radiance Probe GI, `940c2635dc1312f4` GI SSS/translucent, `34fb51b8a0312e82` Temporal GI Reprojection, `f0c91b4d2578f5bf` `CS_GenerateMaterialMasks`, `0908c3a85098c08c` `CS_CloudDensityField`, `2d0cace65bc05bb2` `PS_HairStrandVBuffer`, `eae3498e6553afa8` `CS_WriteRasterClassificationResults` count pass, `0aa7934094794dbf` `CS_FormulaOperation`), além de `ray_safe.hlsli` (proteção NaN/inf em `RayQuery`), `float16_t` nativo em 85 shaders e a reescrita estruturada 4,4× menor de `191ecaed66eea3b1` (`CS_ShadowRenderTiledCascades`, ~89 KB HLSL / ~40 KB DXIL).
+- **Motor dual-variant `.w64.dxil` (`shader_replace.rs` + `apps/larp/build.rs`):** compila automaticamente `<hash>.<stage>.w64.dxil` com `-DAETOS_WAVE64=1` quando o fonte referencia `AETOS_WAVE64`, herdando `.views` e `.interface` do shader base. Em runtime, seleciona `.w64.dxil` quando `host_max_wave() >= 64` (AMD RDNA 2+) e mantém o `.dxil` Wave32-safe em GPUs Wave32 (NVIDIA/Intel ou `wave_lanes = 32`).
+- **6 upgrades RDNA 2 `AETOS_WAVE64` verificados:**
+  - `191ecaed66eea3b1.compute.hlsl` (`CS_ShadowRenderTiledCascades`, 256 threads): `groupshared wave_flags[8]` e 2 barreiras substituídos por `WaveActiveAnyTrue` (`barriers=0`, `addrspace(3)=0`).
+  - `c44697c4f620d86e.compute.hlsl` (`DeferredGather_Mixed`) e `be1e7049f0bd75d0.compute.hlsl` (`DeferredGather_Shared`): removem `groupshared uint _50[1]`, barreira e `InterlockedAdd`, rodando diretamente em `[WaveSize(64)]` (`barriers=0`, `addrspace(3)=0`).
+  - `f0c91b4d2578f5bf.compute.hlsl` (`CS_GenerateMaterialMasks`, 64 threads), `0908c3a85098c08c.compute.hlsl` (`CS_CloudDensityField`, 4×4×4) e `eae3498e6553afa8.compute.hlsl` (1024 threads): `[WaveSize(64)]` nativo.
+
+### Validation
+- `cargo test --workspace`: 0 falhas em todas as crates e doc-tests (incluindo `shader_replace::tests::key_parses_w64_dxil` e `w64_inherits_views_and_interface_when_folder_present`).
+- `target/shader-replace/`: `base=94`, `w64=6`, `views=64`, `interface=7`.
+- `dxc -dumpbin`: confirmou `; WaveSize=64` nos 6 `.w64.dxil`, e `barriers=0 addrspace3=0` em `191ecaed66eea3b1`, `c44697c4f620d86e`, `be1e7049f0bd75d0`, `f0c91b4d2578f5bf` e `0908c3a85098c08c`.
+
 ## [1.9.12] – 2026-12-20
 
 Correção do crash por deadlock de telemetria de VRAM da 1.9.11, correção completa do Async Compute em hardware (`D3D12_COMMAND_LIST_TYPE_COMPUTE`) e porte das principais otimizações portáveis do PengVIn para Windows D3D12.
