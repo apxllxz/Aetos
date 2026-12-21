@@ -61,6 +61,16 @@ pub enum Target {
     /// The title's first-person view (`larp_hle::firstperson`): 0 off,
     /// 1 on.
     FirstPerson,
+    /// Base horizontal first-person FOV at 16:9 (`larp_hle::settings::first_person_fov`).
+    FirstPersonFov,
+    /// Live draw-distance scale (`lod_scale`, `grass_lod`, `small_cull_threshold`).
+    DrawScale,
+    /// Live ambient pedestrian and scenario spawn density (`larp_hle::population`).
+    CrowdDensity,
+    /// Live road and parked vehicle spawn density (`larp_hle::population`).
+    TrafficDensity,
+    /// Live Rain Fix override (`apps/larp/src/rain.rs`).
+    RainFix,
     /// Mouse and keyboard as in Darner (`larp_hle` `gameinput::mnk`): 0 off, 1 on.
     DarnerMouse,
     /// Display language for the layer's menu, overlay and advisor
@@ -108,6 +118,11 @@ impl Target {
             Target::ScreenEffect(_) => Some("on"),
             Target::Language => Some("English"),
             Target::FirstPerson => Some("off"),
+            Target::FirstPersonFov => Some("game"),
+            Target::DrawScale => Some("100%"),
+            Target::CrowdDensity => Some("100%"),
+            Target::TrafficDensity => Some("100%"),
+            Target::RainFix => Some("launcher"),
             Target::DarnerMouse => Some("off"),
             Target::DiscordRpc => Some("on"),
             Target::DiscordLine { second: false } => Some("district"),
@@ -137,6 +152,11 @@ impl Target {
             | Target::TextureDetail
             | Target::ScreenEffect(_)
             | Target::FirstPerson
+            | Target::FirstPersonFov
+            | Target::DrawScale
+            | Target::CrowdDensity
+            | Target::TrafficDensity
+            | Target::RainFix
             | Target::DarnerMouse
             | Target::Language
             | Target::DiscordRpc
@@ -257,6 +277,40 @@ pub struct Setting {
 const fn c(text: &'static str, value: f64) -> Choice {
     Choice { text, value }
 }
+
+macro_rules! numbers {
+    ($($angle:literal),+ $(,)?) => {
+        &[$(c(stringify!($angle), $angle as f64)),+]
+    };
+}
+
+const DRAW_SCALE: &[Choice] = &[
+    c("20%", 0.20),
+    c("30%", 0.30),
+    c("40%", 0.40),
+    c("50%", 0.50),
+    c("60%", 0.60),
+    c("70%", 0.70),
+    c("80%", 0.80),
+    c("90%", 0.90),
+    c("100%", 1.0),
+    c("125%", 1.25),
+    c("150%", 1.50),
+];
+
+const DENSITY_SCALE: &[Choice] = &[
+    c("0%", 0.0),
+    c("10%", 0.10),
+    c("25%", 0.25),
+    c("40%", 0.40),
+    c("50%", 0.50),
+    c("65%", 0.65),
+    c("75%", 0.75),
+    c("85%", 0.85),
+    c("100%", 1.0),
+    c("125%", 1.25),
+    c("150%", 1.50),
+];
 
 const SWITCH: &[Choice] = &[c("off", 0.0), c("on", 1.0)];
 /// The title's quality levels (its enum table 0x146D70D18 also has
@@ -524,6 +578,62 @@ pub const SETTINGS: &[Setting] = &[
         choices: SWITCH,
         when: When::Now,
         env: Some("LARP_FIRST_PERSON"),
+    },
+    Setting {
+        key: "first_person_fov",
+        page: Page::Picture,
+        label: "First-person FOV",
+        about: "Base horizontal field of view at 16:9. Zoom still works.",
+        target: Target::FirstPersonFov,
+        choices: numbers![
+            70, 71, 72, 73, 74, 75, 76, 77, 78, 79,
+            80, 81, 82, 83, 84, 85, 86, 87, 88, 89,
+            90, 91, 92, 93, 94, 95, 96, 97, 98, 99,
+            100, 101, 102, 103, 104, 105, 106, 107, 108, 109,
+            110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120,
+        ],
+        when: When::Now,
+        env: None,
+    },
+    Setting {
+        key: "draw_scale",
+        page: Page::Picture,
+        label: "Draw distance scale",
+        about: "Scales object and grass detail distances and raises small-object culling below 100% to cut CPU draw calls live.",
+        target: Target::DrawScale,
+        choices: DRAW_SCALE,
+        when: When::Now,
+        env: Some("LARP_DRAW_SCALE"),
+    },
+    Setting {
+        key: "crowd_density",
+        page: Page::Picture,
+        label: "Crowd density",
+        about: "Scales ambient pedestrian and scenario spawn density live (0% to 150%) to cut CPU AI and draw load (1.0.2.1).",
+        target: Target::CrowdDensity,
+        choices: DENSITY_SCALE,
+        when: When::Now,
+        env: Some("LARP_CROWD_DENSITY"),
+    },
+    Setting {
+        key: "traffic_density",
+        page: Page::Picture,
+        label: "Traffic density",
+        about: "Scales road and parked vehicle spawn density live (0% to 150%) to cut CPU simulation and draw load (1.0.2.1).",
+        target: Target::TrafficDensity,
+        choices: DENSITY_SCALE,
+        when: When::Now,
+        env: Some("LARP_TRAFFIC_DENSITY"),
+    },
+    Setting {
+        key: "rain_fix",
+        page: Page::Picture,
+        label: "Rain Fix override (F10)",
+        about: "Default follows the launcher. On or Off overrides it immediately. Missions and cutscenes keep their own rain.",
+        target: Target::RainFix,
+        choices: SWITCH,
+        when: When::Now,
+        env: None,
     },
     Setting {
         key: "vignette",

@@ -221,9 +221,17 @@ pub fn run(
     crate::hooks::settings(&hash, image.base());
     crate::hooks::aim_vignette(&hash, image.base());
     crate::hooks::first_person(&hash, image.base());
+    crate::hooks::population(&hash, image.base());
     crate::hooks::presence(&hash, image.base());
     crate::hooks::ui_texts(&hash, image.base());
     crate::hooks::rain_height_range(&hash, image.base());
+    crate::weather::install(&hash, image.base());
+    crate::rain::install(
+        &hash,
+        image.base(),
+        image.info().size_of_image as usize,
+        crate::weather::installed(),
+    );
     crate::copyback::install(&hash, image.base()).map_err(anyhow::Error::msg)?;
     #[cfg(feature = "diagnostics")]
     crate::hooks::mip_counts(&hash, image.base());

@@ -3,6 +3,17 @@
 Changes of this fork (`iceboerg00/larp-amd`) on top of [gamingwithhomie/larp](https://github.com/gamingwithhomie/larp).
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.9.21] – 2026-12-21
+
+Porta 5 controles ao vivo de gameplay e desempenho do `skuza-oss/vodka` (build `1.0.2.1`), acessíveis no menu **F10** (`Picture`), `settings.ini` e **Launcher**, sem alterar `crates/larp-shader/` nem `shaders/replace/`.
+
+### Added
+- **`first_person_fov` (`apps/larp/src/first_person_fov.rs`):** FOV horizontal base em primeira pessoa (70°–120° em 16:9, preservando o zoom).
+- **`crowd_density` (`0%–150%`, `crates/larp-hle/src/population.rs` + hooks em `apps/larp/src/hooks.rs`):** escala densidade de pedestres e cenários ao vivo para aliviar CPU/draws em ruas densas.
+- **`traffic_density` (`0%–150%`):** escala densidade de veículos rodando e estacionados ao vivo.
+- **`draw_scale` (`20%–150%`, `crates/larp-hle/src/settings.rs`):** escala `lod_scale`, `grass_lod` e `small_cull_threshold` ao vivo para reduzir draw calls.
+- **`rain_fix` (`apps/larp/src/weather.rs` + `apps/larp/src/rain.rs`):** correção dinâmica de chuva e progressão climática com toggle ao vivo no F10 (missões e cutscenes preservadas).
+
 ## [1.9.20] – 2026-12-21
 
 Porta a remoção completa de vinheta do `skuza-oss/vodka` (commit `16cf2f16`, originado de Darner v2026.12.04.01 / VIda / ZiZc3 VI-Patch), configurável pelo menu F10, `settings.ini`, variáveis de ambiente e Launcher.

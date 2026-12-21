@@ -10,7 +10,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$AetosVersion     = '1.9.20'
+$AetosVersion     = '1.9.21'
 $AetosRepo        = 'apxllxz/Aetos'
 $AetosReleasesApi = "https://api.github.com/repos/$AetosRepo/releases/latest"
 Add-Type -AssemblyName PresentationFramework
@@ -221,6 +221,10 @@ $mouseChoices = @(@('Off (gamepad)', 'off'), @('On (1:1 mouse & keyboard)', 'on'
 $mouseNow    = if ((Get-Opt 'darner_mouse' 'default') -in 'on', 'off') { Get-Opt 'darner_mouse' 'off' } else { Get-Set 'darner_mouse' 'off' }
 $prompts     = @(@('Auto (follows last device)', 'auto'), @('Keyboard key caps', 'keys'), @('PlayStation symbols', 'playstation'), @('Xbox (default)', 'xbox'))
 $firsts      = @(@('Off (default)', 'off'), @('On', 'on'))
+$fpFovs      = @(@('Game default', 'default'), @('75°', '75'), @('80°', '80'), @('85°', '85'), @('90°', '90'), @('95°', '95'), @('100°', '100'), @('105°', '105'), @('110°', '110'), @('120°', '120'))
+$drawScales  = @(@('Default (100%)', 'default'), @('50%', '50%'), @('60%', '60%'), @('70%', '70%'), @('80%', '80%'), @('90%', '90%'), @('100%', '100%'), @('125%', '125%'), @('150%', '150%'))
+$densities   = @(@('Default (100%)', 'default'), @('0% (empty)', '0%'), @('25%', '25%'), @('40%', '40%'), @('50%', '50%'), @('65%', '65%'), @('75%', '75%'), @('85%', '85%'), @('100%', '100%'), @('125%', '125%'), @('150%', '150%'))
+$rainFixes   = @(@('Launcher default', 'default'), @('On', 'on'), @('Off', 'off'))
 
 $waits       = @(@('Full (default)', 'full'), @('8 ms (smoother)', '8'), @('4 ms (smoothest)', '4'), @('2 ms (ultra low wait)', '2'))
 $holds       = @(@('All shaders (default)', 'all'), @('Previously used only (faster)', 'drawn'))
@@ -828,7 +832,7 @@ function Discover-Mods {
                             <Image Name="LogoImg" Width="38" Height="26" Stretch="Uniform" VerticalAlignment="Center" Margin="2,0,10,0"/>
                             <TextBlock Text="AETOS" FontSize="17" FontWeight="SemiBold" Foreground="#F6F8FC" VerticalAlignment="Center"/>
                             <Border DockPanel.Dock="Right" HorizontalAlignment="Right" CornerRadius="6" Background="#16FFFFFF" BorderBrush="#24FFFFFF" BorderThickness="1" Padding="7,2" VerticalAlignment="Center">
-                                <TextBlock Name="TxtVersionBadge" Text="1.9.20" FontSize="11" FontWeight="SemiBold" Foreground="#D4DAE6"/>
+                                <TextBlock Name="TxtVersionBadge" Text="1.9.21" FontSize="11" FontWeight="SemiBold" Foreground="#D4DAE6"/>
                             </Border>
                         </DockPanel>
                     </Border>
@@ -922,7 +926,7 @@ function Discover-Mods {
                                     </Grid.ColumnDefinitions>
                                     <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,16,0">
                                         <Border HorizontalAlignment="Left" CornerRadius="5" Background="#16FFFFFF" BorderBrush="#26FFFFFF" BorderThickness="1" Padding="8,2" Margin="0,0,0,8">
-                                            <TextBlock Text="AETOS 1.9.20 · XBOX SERIES LAYER" FontSize="10" FontWeight="SemiBold" Foreground="#B8C4D8"/>
+                                            <TextBlock Text="AETOS 1.9.21 · XBOX SERIES LAYER" FontSize="10" FontWeight="SemiBold" Foreground="#B8C4D8"/>
                                         </Border>
                                         <TextBlock Text="Grand Theft Auto VI" FontSize="22" FontWeight="Bold" Foreground="#F8FAFC"/>
                                         <TextBlock Name="TxtGpuInfo" FontSize="12" Foreground="#9EA8B8" Margin="0,4,0,12" TextWrapping="Wrap"/>
@@ -1365,12 +1369,17 @@ $cTex      = Add-WpfChoice $pDetail  'Texture detail'    $textures    (Index-Of 
 $cBlur     = Add-WpfChoice $pDetail  'Motion blur'       $blurs       (Index-Of $blurs ($(if ($gameSet.ContainsKey('motion_blur')) { $gameSet['motion_blur'] } else { 'default' }))) 'Camera motion blur.'
 $cVignette = Add-WpfChoice $pDetail  'Vignette'          $vignettes   (Index-Of $vignettes (Get-Set 'vignette' 'on')) 'Removes fixed corner vignette from the composite shader (requires shader re-translation once).'
 $cAimVig   = Add-WpfChoice $pDetail  'Aim/speed vignette' $aimVignettes (Index-Of $aimVignettes (Get-Set 'aim_vignette' 'on')) 'Removes dark vignette while aiming or driving fast (build 1.0.2.1).'
+$cDrawScale = Add-WpfChoice $pDetail 'Draw distance scale' $drawScales  (Index-Of $drawScales (Get-Set 'draw_scale' 'default')) 'Scales object/grass draw distances and small-object culling live to reduce draw calls.'
+$cCrowd    = Add-WpfChoice $pDetail  'Crowd density'     $densities   (Index-Of $densities (Get-Set 'crowd_density' 'default')) 'Scales ambient pedestrian and scenario spawns live (0%-150%, build 1.0.2.1).'
+$cTraffic  = Add-WpfChoice $pDetail  'Traffic density'   $densities   (Index-Of $densities (Get-Set 'traffic_density' 'default')) 'Scales road and parked vehicle spawns live (0%-150%, build 1.0.2.1).'
+$cRainFix  = Add-WpfChoice $pDetail  'Rain Fix (F10)'    $rainFixes   (Index-Of $rainFixes (Get-Set 'rain_fix' 'default')) 'Dynamic rain & weather progression fix (build 1.0.2.1).'
 
 # --- Populate Controls page ---
 $pCtrlTop = $win.FindName('PanelCtrlTop')
 $cMouse   = Add-WpfChoice $pCtrlTop 'Mouse & keyboard' $mouseChoices (Index-Of $mouseChoices $mouseNow) '1:1 mouse camera + custom key bindings.'
 $cPrompts = Add-WpfChoice $pCtrlTop 'Button prompts'   $prompts      (Index-Of $prompts (Get-Opt 'prompts' 'auto')) 'On-screen controller or keyboard prompts.'
 $cFirst   = Add-WpfChoice $pCtrlTop 'First-person view' $firsts      (Index-Of $firsts (Get-Set 'first_person' 'off')) 'Play from first-person camera.'
+$cFpFov   = Add-WpfChoice $pCtrlTop 'First-person FOV'  $fpFovs      (Index-Of $fpFovs (Get-Set 'first_person_fov' 'default')) 'Base horizontal FOV at 16:9 for first-person view (zoom preserved).'
 
 $bindLines = [System.Collections.Generic.List[string]]::new()
 if (Test-Path $bindFile) { $bindLines.AddRange([string[]]@(Get-Content $bindFile)) }
@@ -1800,7 +1809,12 @@ function Save-Choices {
         motion_blur         = $blurs[$cBlur.SelectedIndex][1]
         vignette            = $vignettes[$cVignette.SelectedIndex][1]
         aim_vignette        = $aimVignettes[$cAimVig.SelectedIndex][1]
+        draw_scale          = $drawScales[$cDrawScale.SelectedIndex][1]
+        crowd_density       = $densities[$cCrowd.SelectedIndex][1]
+        traffic_density     = $densities[$cTraffic.SelectedIndex][1]
+        rain_fix            = $rainFixes[$cRainFix.SelectedIndex][1]
         first_person        = $firsts[$cFirst.SelectedIndex][1]
+        first_person_fov    = $fpFovs[$cFpFov.SelectedIndex][1]
         darner_mouse        = $mouseChoices[$cMouse.SelectedIndex][1]
         language            = $languages[$cLang.SelectedIndex][1]
     }

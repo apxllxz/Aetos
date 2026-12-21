@@ -10,6 +10,7 @@ mod advisor;
 mod agility;
 mod census;
 mod copyback;
+mod first_person_fov;
 mod heap_events;
 mod hooks;
 mod host_name;
@@ -19,11 +20,13 @@ mod mods;
 #[cfg(windows)]
 mod nvprofile;
 mod pieces;
+mod rain;
 mod run;
 mod shader;
 mod subrender;
 mod translate;
 mod ultrawide;
+mod weather;
 mod ziplogs;
 
 use std::path::PathBuf;
