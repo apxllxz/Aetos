@@ -2463,6 +2463,21 @@ extern "system" fn settings_updated(manager: usize) -> u64 {
 /// effect in this run goes to the manager's set first
 /// (`larp_hle::settings::asking`), then the condition answers with what
 /// the set left pending. One argument in rcx; `al` returned.
+static LOD_INIT: AtomicUsize = AtomicUsize::new(0);
+static WORLD_LOD: AtomicUsize = AtomicUsize::new(0);
+
+// Let the initializer finish its vector stores. Only the first lane is
+// owned by the object distance setting (Vodka 95f17e2f).
+extern "system" fn lod_init() {
+    // SAFETY: the checked initializer takes no arguments.
+    let original: extern "system" fn() =
+        unsafe { std::mem::transmute(LOD_INIT.load(Ordering::Acquire)) };
+    original();
+    // SAFETY: the build table names the aligned float just initialized
+    // on this thread, before control returns to the world startup code.
+    unsafe { larp_hle::settings::lod_initialized(WORLD_LOD.load(Ordering::Acquire) as *mut f32) };
+}
+
 extern "system" fn settings_asked(manager: usize) -> u64 {
     // SAFETY: the title's settings manager, at the entry of its update's
     // condition.
@@ -2579,6 +2594,20 @@ pub fn settings(blake3_hex: &str, base: usize) {
         );
         return;
     };
+    WORLD_LOD.store(base + m.world_lod, Ordering::Release);
+    let f = &m.lod_init;
+    // SAFETY: same hash-checked image, before any title code runs.
+    if let Err(e) = unsafe {
+        larp_loader::detour(
+            base + f.rva,
+            f.entry,
+            f.rip_relative,
+            lod_init as *const () as usize,
+            &LOD_INIT,
+        )
+    } {
+        tracing::warn!("settings: world LOD initialization hook unavailable: {e}");
+    }
     let f = &m.apply;
     // SAFETY: the table is for this exact image (its hash), mapped at `base`, and no title
     // code runs yet.

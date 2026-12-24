@@ -339,7 +339,7 @@ fn resolve_buffer(resource: usize, out: &mut Vec<ID3D12Resource>) -> bool {
         && hf_start.saturating_add(hf_len) > start
     {
         push_unique(&fed);
-        if let Some(copy) = crate::heapfeed::copy_holding(start, size)
+        if let Some(copy) = crate::heapfeed::fed_shadow()
             && !copy.for_each_element_alias(&mut push_unique)
         {
             return false;
@@ -1555,6 +1555,17 @@ pub(crate) fn wait(list: &HostList, wait: Wait) {
     #[cfg(feature = "diagnostics")]
     crate::passes::by(wait.site());
     enqueue(list, &[wait.global()], &[]);
+    flush(list);
+}
+
+/// Records a compute-write to all-stages barrier (used for AMD night window
+/// emissives culling `a1f6cdf8874960a9` to prevent flickering windows at night).
+pub(crate) fn global_uav(list: &HostList) {
+    let g = Global {
+        sync: [SYNC_COMPUTE_SHADING, SYNC_ALL],
+        access: [ACCESS_UNORDERED_ACCESS, ACCESS_COMMON],
+    };
+    enqueue(list, &[g], &[]);
     flush(list);
 }
 

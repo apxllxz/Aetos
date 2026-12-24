@@ -195,6 +195,7 @@ fn replacements() {
     // changing the replacements of the default path.
     for (sources, out) in [
         ("replace", "shader-replace"),
+        ("replace-amd", "shader-replace-amd"),
         ("replace-pr1029", "shader-replace-pr1029"),
     ] {
         replacements_from(

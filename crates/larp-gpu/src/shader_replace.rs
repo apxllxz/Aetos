@@ -209,9 +209,9 @@ fn files() -> &'static HashMap<(String, &'static str), File> {
         .expect("shader_replace::open succeeded at the start")
 }
 
-/// The replacements' folder: `LARP_SHADER_REPLACE` when set, else the
-/// first that exists of `<executable's folder>\shader-replace` and
-/// `<executable's folder>\..\..\shader-replace`.
+/// The replacements' folder: `LARP_SHADER_REPLACE` when set, else on AMD GPUs
+/// `<exe>\shader-replace-amd` (or `..\..\shader-replace-amd`) when present and
+/// `LARP_AMD_SHADER_REPLACE != 0`, falling back to `shader-replace`.
 fn folder() -> Result<PathBuf, String> {
     if let Some(dir) = std::env::var_os("LARP_SHADER_REPLACE") {
         return Ok(PathBuf::from(dir));
@@ -220,18 +220,62 @@ fn folder() -> Result<PathBuf, String> {
         format!("no replacement shaders: the executable's folder is not known ({e})")
     })?;
     let at = exe.parent().unwrap_or(Path::new("."));
-    let looked: Vec<PathBuf> = [Some(at), at.parent().and_then(Path::parent)]
+    let bases: Vec<&Path> = [Some(at), at.parent().and_then(Path::parent)]
         .into_iter()
         .flatten()
-        .map(|d| d.join("shader-replace"))
         .collect();
-    looked.iter().find(|d| d.is_dir()).cloned().ok_or_else(|| {
-        let looked: Vec<String> = looked.iter().map(|d| d.display().to_string()).collect();
-        format!(
-            "no replacement shaders: none of these folders exists: {} (LARP_SHADER_REPLACE=<folder> names another)",
-            looked.join(", ")
-        )
-    })
+    let amd_opt_out = std::env::var("LARP_AMD_SHADER_REPLACE")
+        .is_ok_and(|v| matches!(v.trim(), "0" | "off" | "false" | "no"));
+    let mut looked: Vec<PathBuf> = Vec::new();
+    if !amd_opt_out && has_amd_adapter() {
+        for base in &bases {
+            let p = base.join("shader-replace-amd");
+            if p.is_dir() {
+                tracing::info!(folder = %p.display(), "shader replacements: using AMD-optimized set (shader-replace-amd)");
+                return Ok(p);
+            }
+            looked.push(p);
+        }
+    }
+    for base in &bases {
+        let p = base.join("shader-replace");
+        if p.is_dir() {
+            return Ok(p);
+        }
+        looked.push(p);
+    }
+    let looked: Vec<String> = looked.iter().map(|d| d.display().to_string()).collect();
+    Err(format!(
+        "no replacement shaders: none of these folders exists: {} (LARP_SHADER_REPLACE=<folder> names another)",
+        looked.join(", ")
+    ))
+}
+
+/// Returns `true` when an AMD (`0x1002`) DXGI adapter is present, so
+/// `shader_replace::open` can select `shader-replace-amd` before D3D12 device
+/// creation.
+fn has_amd_adapter() -> bool {
+    #[cfg(windows)]
+    {
+        use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIFactory1};
+        let Ok(factory) = (unsafe { CreateDXGIFactory1::<IDXGIFactory1>() }) else {
+            return false;
+        };
+        let mut i = 0u32;
+        while let Ok(adapter) = unsafe { factory.EnumAdapters1(i) } {
+            if let Ok(desc) = unsafe { adapter.GetDesc1() }
+                && desc.VendorId == 0x1002
+            {
+                return true;
+            }
+            i += 1;
+        }
+        false
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
 }
 
 fn read(dir: &Path) -> Result<HashMap<(String, &'static str), File>, String> {

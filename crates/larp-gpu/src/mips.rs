@@ -2091,10 +2091,14 @@ struct Stored {
     /// The description it is of: a name found with another is not taken.
     key: [u32; 14],
     /// The handles that show it and the open changes that took it; none:
-    /// kept, at `since` in [`Store::kept`], of `bytes`.
+    /// kept, at `(reused, since)` in [`Store::kept`], of `bytes`.
     users: u32,
     since: u64,
     bytes: u64,
+    /// Whether the title has asked for this texture again after its initial
+    /// creation (hot textures are kept ahead of never-reused ones during trims,
+    /// Victory Bogdy `TEX_KEEP_HOT`).
+    reused: bool,
     /// With [`kept_check`]: its pieces' hashes.
     hashes: Option<Arc<Hashes>>,
 }
@@ -2104,8 +2108,9 @@ struct Stored {
 #[derive(Default)]
 struct Store {
     by_name: HashMap<Name, Stored>,
-    /// The kept side, least recently kept first: by when, the name.
-    kept: BTreeMap<u64, Name>,
+    /// The kept side, never-reused first then least recently kept first:
+    /// keyed by `(reused, tick)`.
+    kept: BTreeMap<(bool, u64), Name>,
     tick: u64,
     kept_bytes: u64,
     /// Bytes dropped that the system may count still: submissions started
@@ -2158,13 +2163,15 @@ impl Store {
         }
         if s.users == 0 {
             let bytes = s.bytes;
-            self.kept.remove(&s.since);
+            self.kept.remove(&(s.reused, s.since));
+            s.reused = true;
             s.users += 1;
             let result = (s.hosted.clone(), s.hashes.clone());
             self.set_kept_bytes(self.kept_bytes.saturating_sub(bytes));
             add(FROM_KEPT, 1);
             return Some(result);
         } else {
+            s.reused = true;
             add(FROM_SHOWN, 1);
         }
         s.users += 1;
@@ -2188,7 +2195,7 @@ impl Store {
                 add(NOT_INDEXED, 1);
                 return false;
             }
-            self.kept.remove(&s.since);
+            self.kept.remove(&(s.reused, s.since));
             self.set_kept_bytes(self.kept_bytes.saturating_sub(s.bytes));
             add(SUPERSEDED, 1);
         }
@@ -2200,6 +2207,7 @@ impl Store {
                 users: 1,
                 since: 0,
                 bytes: 0,
+                reused: false,
                 hashes,
             },
         );
@@ -2227,7 +2235,7 @@ impl Store {
         };
         self.tick += 1;
         (s.since, s.bytes) = (self.tick, bytes);
-        self.kept.insert(self.tick, name);
+        self.kept.insert((s.reused, self.tick), name);
         self.set_kept_bytes(self.kept_bytes + bytes);
         add(KEPT_ENTERED, 1);
         self.trim();
@@ -2318,10 +2326,10 @@ impl Store {
 }
 
 /// Budget threshold below which [`kept_limit`] enforces the tight 128–512 MiB
-/// kept-mip ceiling: protects 8–16 GB cards (~7.5–14 GiB target, ≈ 15 GiB DXGI
-/// budget) from hitting a discontinuous `u64::MAX` cliff when DXGI budget dips
-/// around 12 GiB (target ~11.3 GiB), while leaving 20–24 GB cards uncapped.
-const KEPT_CEILING_BELOW: u64 = 14 << 30;
+/// kept-mip ceiling: protects 8–16 GB cards (including 16 GB cards whose DXGI
+/// target reaches ~14.2–15 GiB when VRAM is free) from hitting a discontinuous
+/// `u64::MAX` cliff, while leaving 20–24 GB cards uncapped.
+const KEPT_CEILING_BELOW: u64 = 16 << 30;
 
 /// An explicit launch limit takes precedence over the target-based ceiling.
 fn kept_limit(target: u64, cap: Option<u64>) -> u64 {
@@ -2479,7 +2487,8 @@ mod kept_cap_tests {
         assert_eq!(kept_limit(10 << 30, None), (10 << 30) / 24);
         assert_eq!(kept_limit(11 << 30, None), (11 << 30) / 24);
         assert_eq!(kept_limit(12 << 30, None), 512 << 20);
-        assert_eq!(kept_limit(14 << 30, None), u64::MAX);
+        assert_eq!(kept_limit(14 << 30, None), 512 << 20);
+        assert_eq!(kept_limit(16 << 30, None), u64::MAX);
         assert_eq!(kept_limit(u64::MAX, None), u64::MAX);
         assert_eq!(kept_limit(7680 << 20, Some(0)), 0);
         assert_eq!(kept_limit(7680 << 20, Some(1024 << 20)), 1024 << 20);

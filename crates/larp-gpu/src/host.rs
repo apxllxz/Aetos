@@ -12997,26 +12997,32 @@ impl HostList {
         let at = *used;
         *used += room;
         // Read as a constant buffer (a root view) and through a raw view (a
-        // table's constants): every read state a shader's buffer takes.
-        let constants = D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER
-            | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE
-            | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+        // table's constants): every read state a shader's buffer takes on this
+        // command list type (omit PIXEL_SHADER_RESOURCE on COMPUTE).
+        let constants = if self.compute {
+            D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER
+                | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE
+        } else {
+            D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER
+                | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE
+                | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE
+        };
         // SAFETY: an open list; both buffers are live and the ranges inside
         // them (checked above).
         self.flush_barriers();
         unsafe {
-            if *readable {
-                self.list.ResourceBarrier(&[transition(
-                    buffer,
-                    constants,
-                    D3D12_RESOURCE_STATE_COPY_DEST,
-                )]);
-            }
-            // What shaders of this list wrote to the copy before, first.
-            self.list.ResourceBarrier(&[D3D12_RESOURCE_BARRIER {
+            // Merge the transition back to COPY_DEST and the UAV barrier into
+            // a single ResourceBarrier call (Victory Bogdy V2.7 CONST_BARRIER_MERGE).
+            let uav = D3D12_RESOURCE_BARRIER {
                 Type: D3D12_RESOURCE_BARRIER_TYPE_UAV,
                 ..Default::default()
-            }]);
+            };
+            if *readable {
+                let to_copy = transition(buffer, constants, D3D12_RESOURCE_STATE_COPY_DEST);
+                self.list.ResourceBarrier(&[to_copy, uav]);
+            } else {
+                self.list.ResourceBarrier(&[uav]);
+            }
             self.list
                 .CopyBufferRegion(buffer, at, &shadow.buffer, offset, len);
             self.list.ResourceBarrier(&[transition(

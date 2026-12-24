@@ -4637,12 +4637,37 @@ impl State {
             // SAFETY: an open list with everything set.
             _ => unsafe { list.list.Dispatch(x, y, z) },
         }
+        // AMD night window flicker fix (Victory Bogdy `BOGDY_AMD_NIGHT_BARRIER`):
+        // order compute writes of window emissives culling (`a1f6cdf8874960a9`)
+        // before later work on AMD GPUs (`LARP_AMD_NIGHT_BARRIER=0` disables).
+        if amd_night_barrier_on()
+            && p.stages
+                .first()
+                .is_some_and(|s| s.shader.hash.eq_ignore_ascii_case("a1f6cdf8874960a9"))
+        {
+            crate::barriers::global_uav(list);
+        }
         #[cfg(feature = "diagnostics")]
         crate::passrec::after(list, recorded);
         #[cfg(feature = "diagnostics")]
         self.note_views(list, true, None);
         count_dispatched();
     }
+}
+
+/// AMD night window flicker barrier (`LARP_AMD_NIGHT_BARRIER=1` enables on AMD
+/// GPUs if building windows flicker at night; off by default to avoid GPU-wide
+/// compute->all stalls on GPU-bound cards).
+fn amd_night_barrier_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let enabled = std::env::var("LARP_AMD_NIGHT_BARRIER")
+            .is_ok_and(|v| matches!(v.trim(), "1" | "on" | "true" | "yes"));
+        enabled && crate::host::host().is_some_and(|h| h.is_amd())
+    })
+}
+
+impl State {
 
     /// With the pass recorder on (`crate::passrec`), before an execution of
     /// the bound pipeline (`what`: the command as recorded): what it reads

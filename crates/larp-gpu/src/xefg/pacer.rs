@@ -34,7 +34,7 @@ use windows::Win32::Graphics::Dxgi::{
 };
 use windows::Win32::System::Threading::{
     CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, CreateEventW, CreateWaitableTimerExW, GetCurrentThread,
-    SetEvent, SetThreadPriority, SetWaitableTimer, THREAD_PRIORITY_TIME_CRITICAL, TIMER_ALL_ACCESS,
+    SetEvent, SetThreadPriority, SetWaitableTimer, TIMER_ALL_ACCESS,
     WaitForSingleObject,
 };
 use windows::core::Interface;
@@ -67,8 +67,10 @@ const BYTES_CALL_REAL: [u8; 5] = [0xE8, 0x59, 0x21, 0xDE, 0xFF];
 const GATE_LEAD_NS: i64 = 500_000;
 /// High-res waitable timer wakes this far ahead of target, followed by a brief spin for ~0.05 ms precision.
 const SPIN_MARGIN_NS: i64 = 350_000;
-/// Watchdog timeout: if a gated queue makes no progress for 150 ms, immediately release all pending gates.
-const WATCHDOG_NS: i64 = 150_000_000;
+/// Watchdog timeout: if a gated queue makes no progress for 500 ms (e.g.
+/// pause menu, alt-tab, or long streaming hitch), release stalled gates and
+/// reset pacing state without permanently disabling the pacer.
+const WATCHDOG_NS: i64 = 500_000_000;
 /// Maximum queued items allowed in the pacer ring.
 const MAX_QUEUE_ITEMS: usize = 32;
 
@@ -777,8 +779,16 @@ fn wait_ready_until(owner: &Owner, seq: u64, deadline_ns: i64, timer: HANDLE) ->
 }
 
 fn meter_thread(owner: Arc<Owner>) {
+    // Use THREAD_PRIORITY_HIGHEST instead of TIME_CRITICAL so the flip pacer
+    // never preempts Windows MMCSS Pro Audio or XMA TIME_CRITICAL audio threads
+    // while still keeping sub-millisecond waitable-timer accuracy.
     // SAFETY: current thread pseudo-handle.
-    let _ = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL) };
+    let _ = unsafe {
+        SetThreadPriority(
+            GetCurrentThread(),
+            windows::Win32::System::Threading::THREAD_PRIORITY_HIGHEST,
+        )
+    };
     // SAFETY: standard Win10/11 high-resolution waitable timer creation.
     let timer = unsafe {
         CreateWaitableTimerExW(
@@ -989,14 +999,16 @@ fn gate_before_present(
         tracing::warn!(
             issued = q.issued,
             signaled,
-            "XeMFG flip queue watchdog: releasing stalled gates and falling back to SDK pacing"
+            "XeMFG flip queue watchdog: releasing stalled gates and resetting pacer clock"
         );
         // SAFETY: live ID3D12Fence.
         let _ = unsafe { owner.gate.Signal(q.issued) };
         owner.signaled.store(q.issued, Ordering::Release);
-        owner.failed.store(true, Ordering::Release);
-        owner.sdk_pace.store(true, Ordering::Release);
-        return;
+        q.items.clear();
+        owner.progress_ns.store(now, Ordering::Relaxed);
+        owner.reset.store(true, Ordering::Release);
+        // SAFETY: valid event handle.
+        let _ = unsafe { SetEvent(owner.wake_event.0) };
     }
     if q.items.len() >= MAX_QUEUE_ITEMS {
         return;

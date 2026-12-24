@@ -43,6 +43,8 @@ use super::{
 /// a snapshot is at most this much older than SDL's state when a poll
 /// reads it.
 const TICK: Duration = Duration::from_millis(1);
+/// The period while no pad is open: only a pad coming is looked for then.
+const IDLE_TICK: Duration = Duration::from_millis(16);
 /// How long the hub's start waits for SDL to start before it gives up on it.
 const START_WAIT: Duration = Duration::from_secs(10);
 /// SDL runs a rumble for a duration; the title, as XInput, sets a speed
@@ -391,6 +393,14 @@ struct Thread<'a> {
     rumble_refused: bool,
 }
 
+fn period<T>(pads: &[Option<T>]) -> Duration {
+    if pads.iter().any(Option::is_some) {
+        TICK
+    } else {
+        IDLE_TICK
+    }
+}
+
 /// The thread that owns SDL: starts it, tells `ready` how it went, then
 /// ticks for as long as the process runs.
 fn run(ready: SyncSender<Result<String, String>>, shared: &Shared) {
@@ -416,7 +426,7 @@ fn run(ready: SyncSender<Result<String, String>>, shared: &Shared) {
         return;
     }
     loop {
-        std::thread::sleep(TICK);
+        std::thread::sleep(period(&thread.pads));
         thread.tick();
     }
 }

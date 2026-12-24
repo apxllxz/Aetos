@@ -54,6 +54,407 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// Opt-in, low-overhead audio pipeline counters (`LARP_AUDIO_STATS=<ms>`).
+///
+/// The hot path only touches relaxed atomics (and a few `Instant`s) when the
+/// switch is on. A dedicated reporter thread writes one summary line per
+/// interval, so audio threads never do log I/O. With the switch off every
+/// hook compiles to a single `OnceLock` read and records nothing.
+mod diag {
+    use super::*;
+    use std::cell::Cell;
+    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+
+    static ON: OnceLock<bool> = OnceLock::new();
+    static START: OnceLock<Instant> = OnceLock::new();
+
+    static READS: AtomicU64 = AtomicU64::new(0);
+    static READ_BLOCKS: AtomicU64 = AtomicU64::new(0);
+    static AVAIL_SUM: AtomicU64 = AtomicU64::new(0);
+    static AVAIL_MIN: AtomicU64 = AtomicU64::new(u64::MAX);
+    static AVAIL_MAX: AtomicU64 = AtomicU64::new(0);
+    static UNDERRUN_EVENTS: AtomicU64 = AtomicU64::new(0);
+    static UNDERRUN_BLOCKS: AtomicU64 = AtomicU64::new(0);
+    static EMPTY_READS: AtomicU64 = AtomicU64::new(0);
+    static REFILL_BUSY: AtomicU64 = AtomicU64::new(0);
+    static FILL_BLOCKS: AtomicU64 = AtomicU64::new(0);
+    static READ_NS_SUM: AtomicU64 = AtomicU64::new(0);
+    static READ_NS_MAX: AtomicU64 = AtomicU64::new(0);
+    static GAP_COUNT: AtomicU64 = AtomicU64::new(0);
+    static GAP_NS_SUM: AtomicU64 = AtomicU64::new(0);
+    static GAP_NS_MAX: AtomicU64 = AtomicU64::new(0);
+    static GAP_BUCKETS: [AtomicU64; 8] = [
+        AtomicU64::new(0),
+        AtomicU64::new(0),
+        AtomicU64::new(0),
+        AtomicU64::new(0),
+        AtomicU64::new(0),
+        AtomicU64::new(0),
+        AtomicU64::new(0),
+        AtomicU64::new(0),
+    ];
+    static UNDERRUN_SEQ: AtomicU64 = AtomicU64::new(0);
+    static UNDERRUN_AT: [AtomicU64; 64] = [const { AtomicU64::new(0) }; 64];
+    static UNDERRUN_SLOT: [AtomicU64; 64] = [const { AtomicU64::new(0) }; 64];
+
+    static STEPS: AtomicU64 = AtomicU64::new(0);
+    static STEP_NS_SUM: AtomicU64 = AtomicU64::new(0);
+    static STEP_NS_MAX: AtomicU64 = AtomicU64::new(0);
+    static STEPS_READY: AtomicU64 = AtomicU64::new(0);
+    static STEPS_BUSY: AtomicU64 = AtomicU64::new(0);
+    static DRY_BUSY: AtomicU64 = AtomicU64::new(0);
+    static DRY_WAIT: AtomicU64 = AtomicU64::new(0);
+    static DRY_FLUSH: AtomicU64 = AtomicU64::new(0);
+    static REFILL_RESUME: AtomicU64 = AtomicU64::new(0);
+    static PASSES: AtomicU64 = AtomicU64::new(0);
+    static PASS_NS_SUM: AtomicU64 = AtomicU64::new(0);
+    static PASS_NS_MAX: AtomicU64 = AtomicU64::new(0);
+    static PASS_ROUNDS: AtomicU64 = AtomicU64::new(0);
+    static PASS_VOICES: AtomicU64 = AtomicU64::new(0);
+    static PASS_VOICES_MAX: AtomicU64 = AtomicU64::new(0);
+
+    static DSP_CALLS: AtomicU64 = AtomicU64::new(0);
+    static DSP_CONV: AtomicU64 = AtomicU64::new(0);
+    static DSP_BYPASS: AtomicU64 = AtomicU64::new(0);
+    static DSP_BAD: AtomicU64 = AtomicU64::new(0);
+    static DSP_NS_SUM: AtomicU64 = AtomicU64::new(0);
+    static DSP_NS_MAX: AtomicU64 = AtomicU64::new(0);
+    static READ_ZERO_SAMPLES: AtomicU64 = AtomicU64::new(0);
+    static READ_ZERO_BLOCKS: AtomicU64 = AtomicU64::new(0);
+    static READ_ZERO_RUNS: AtomicU64 = AtomicU64::new(0);
+    static READ_ZERO_RUN_MAX: AtomicU64 = AtomicU64::new(0);
+
+    thread_local! {
+        static LAST_READ_MS: Cell<u64> = const { Cell::new(0) };
+        static ZERO_RUN: Cell<u32> = const { Cell::new(0) };
+    }
+
+    pub(super) fn enabled() -> bool {
+        *ON.get_or_init(|| {
+            let Ok(raw) = std::env::var("LARP_AUDIO_STATS") else {
+                return false;
+            };
+            let raw = raw.trim();
+            if raw.is_empty() || matches!(raw, "0" | "off" | "false" | "OFF" | "FALSE") {
+                return false;
+            }
+            let interval = raw.parse::<u64>().ok().filter(|&ms| ms >= 100).unwrap_or(2000);
+            let _ = START.set(Instant::now());
+            let spawned = std::thread::Builder::new()
+                .name("larp audio stats".into())
+                .spawn(move || report_loop(interval));
+            if let Err(error) = spawned {
+                tracing::warn!(%error, "audio stats: reporter thread failed to start");
+            }
+            true
+        })
+    }
+
+    fn now_ms() -> u64 {
+        START.get().map_or(0, |s| s.elapsed().as_millis() as u64)
+    }
+
+    fn avg(sum: u64, count: u64) -> u64 {
+        if count == 0 { 0 } else { sum / count }
+    }
+
+    pub(super) fn read_observed(index: u32, size: u32, avail: u32, blocks: u32) {
+        if !enabled() {
+            return;
+        }
+        READS.fetch_add(1, Relaxed);
+        READ_BLOCKS.fetch_add(u64::from(blocks), Relaxed);
+        AVAIL_SUM.fetch_add(u64::from(avail), Relaxed);
+        AVAIL_MAX.fetch_max(u64::from(avail), Relaxed);
+        let _ = AVAIL_MIN.fetch_update(Relaxed, Relaxed, |old| {
+            (u64::from(avail) < old).then_some(u64::from(avail))
+        });
+        if avail == 0 {
+            EMPTY_READS.fetch_add(1, Relaxed);
+        }
+        if blocks > avail {
+            let missing = u64::from(blocks - avail);
+            UNDERRUN_EVENTS.fetch_add(1, Relaxed);
+            UNDERRUN_BLOCKS.fetch_add(missing, Relaxed);
+            let now = now_ms();
+            let seq = UNDERRUN_SEQ.fetch_add(1, Relaxed);
+            let at = (seq % 64) as usize;
+            UNDERRUN_AT[at].store(now, Relaxed);
+            UNDERRUN_SLOT[at].store(u64::from(index), Relaxed);
+            let _ = size;
+        }
+        let now = now_ms();
+        if let Some(prev) = LAST_READ_MS.with(|v| {
+            let prev = v.get();
+            v.set(now);
+            (prev != 0).then_some(prev)
+        }) {
+            let ns = now.saturating_sub(prev) * 1_000_000;
+            GAP_COUNT.fetch_add(1, Relaxed);
+            GAP_NS_SUM.fetch_add(ns, Relaxed);
+            GAP_NS_MAX.fetch_max(ns, Relaxed);
+            let bucket = match ns / 1_000_000 {
+                0..=4 => 0,
+                5..=9 => 1,
+                10..=14 => 2,
+                15..=19 => 3,
+                20..=29 => 4,
+                30..=49 => 5,
+                50..=99 => 6,
+                _ => 7,
+            };
+            GAP_BUCKETS[bucket].fetch_add(1, Relaxed);
+        }
+    }
+
+    /// Scans the PCM blocks the title is about to consume for digital zeros.
+    /// A 10 ms silence at 48 kHz stereo is 960 consecutive zero i16 samples;
+    /// counting runs >= 32 filters normal single zero crossings. This runs
+    /// only with `LARP_AUDIO_STATS` enabled, under the ring lock already held
+    /// by `advance_read`.
+    pub(super) fn scan_read_pcm(base: u32, old_read: u32, blocks: u32, size: u32) {
+        if size == 0 || blocks == 0 {
+            return;
+        }
+        let blocks = blocks.min(size);
+        let mut run = ZERO_RUN.with(Cell::get);
+        let mut runs = 0u64;
+        let mut max_run = run;
+        let mut zero_samples = 0u64;
+        let mut zero_blocks = 0u64;
+        for b in 0..blocks {
+            let index = (old_read + b) % size;
+            let address = base.wrapping_add(index * super::BLOCK_BYTES as u32);
+            let Some(buf) = super::heap_bytes(address, super::BLOCK_BYTES) else {
+                continue;
+            };
+            let mut all_zero = true;
+            for pair in buf.chunks_exact(2) {
+                if pair[0] == 0 && pair[1] == 0 {
+                    run += 1;
+                    zero_samples += 1;
+                } else {
+                    all_zero = false;
+                    if run >= 32 {
+                        runs += 1;
+                        max_run = max_run.max(run);
+                    }
+                    run = 0;
+                }
+            }
+            if all_zero {
+                zero_blocks += 1;
+            }
+        }
+        ZERO_RUN.with(|cell| cell.set(run));
+        if zero_samples > 0 {
+            READ_ZERO_SAMPLES.fetch_add(zero_samples, Relaxed);
+        }
+        if zero_blocks > 0 {
+            READ_ZERO_BLOCKS.fetch_add(zero_blocks, Relaxed);
+        }
+        if runs > 0 {
+            READ_ZERO_RUNS.fetch_add(runs, Relaxed);
+            READ_ZERO_RUN_MAX.fetch_max(u64::from(max_run), Relaxed);
+        }
+    }
+
+    pub(super) fn read_done(started: Option<Instant>, refill_busy: bool, filled: u64) {
+        if let Some(t0) = started {
+            let ns = t0.elapsed().as_nanos() as u64;
+            READ_NS_SUM.fetch_add(ns, Relaxed);
+            READ_NS_MAX.fetch_max(ns, Relaxed);
+        }
+        if refill_busy {
+            REFILL_BUSY.fetch_add(1, Relaxed);
+        }
+        FILL_BLOCKS.fetch_add(filled, Relaxed);
+    }
+
+    pub(super) fn record_step(started: Option<Instant>, more: bool) {
+        if let Some(t0) = started {
+            let ns = t0.elapsed().as_nanos() as u64;
+            STEP_NS_SUM.fetch_add(ns, Relaxed);
+            STEP_NS_MAX.fetch_max(ns, Relaxed);
+        }
+        STEPS.fetch_add(1, Relaxed);
+        if more {
+            STEPS_BUSY.fetch_add(1, Relaxed);
+        }
+    }
+
+    pub(super) fn step_ready() {
+        STEPS_READY.fetch_add(1, Relaxed);
+    }
+
+    pub(super) fn dry(reason: DryReason) {
+        match reason {
+            DryReason::Busy => DRY_BUSY.fetch_add(1, Relaxed),
+            DryReason::Wait => DRY_WAIT.fetch_add(1, Relaxed),
+            DryReason::Flush => DRY_FLUSH.fetch_add(1, Relaxed),
+            DryReason::Resume => REFILL_RESUME.fetch_add(1, Relaxed),
+        };
+    }
+
+    pub(super) fn record_pass(started: Instant, rounds: u32, initial: usize) {
+        let ns = started.elapsed().as_nanos() as u64;
+        PASSES.fetch_add(1, Relaxed);
+        PASS_NS_SUM.fetch_add(ns, Relaxed);
+        PASS_NS_MAX.fetch_max(ns, Relaxed);
+        PASS_ROUNDS.fetch_add(u64::from(rounds), Relaxed);
+        PASS_VOICES.fetch_add(initial as u64, Relaxed);
+        PASS_VOICES_MAX.fetch_max(initial as u64, Relaxed);
+    }
+
+    pub(super) fn dsp(ns: u64, convolved: bool, bypassed: bool, bad: u64) {
+        DSP_CALLS.fetch_add(1, Relaxed);
+        if convolved {
+            DSP_CONV.fetch_add(1, Relaxed);
+        }
+        if bypassed {
+            DSP_BYPASS.fetch_add(1, Relaxed);
+        }
+        if bad != 0 {
+            DSP_BAD.fetch_add(bad, Relaxed);
+        }
+        DSP_NS_SUM.fetch_add(ns, Relaxed);
+        DSP_NS_MAX.fetch_max(ns, Relaxed);
+    }
+
+    fn report_loop(interval_ms: u64) {
+        let mut last_seq = 0u64;
+        let mut last_report = Instant::now();
+        loop {
+            std::thread::sleep(Duration::from_millis(interval_ms));
+            if !enabled() {
+                return;
+            }
+            let now = Instant::now();
+            let elapsed_s = now.duration_since(last_report).as_secs_f64();
+            last_report = now;
+
+            let reads = READS.swap(0, Relaxed);
+            let blocks = READ_BLOCKS.swap(0, Relaxed);
+            let avail_sum = AVAIL_SUM.swap(0, Relaxed);
+            let avail_min = AVAIL_MIN.swap(u64::MAX, Relaxed);
+            let avail_max = AVAIL_MAX.swap(0, Relaxed);
+            let under_events = UNDERRUN_EVENTS.swap(0, Relaxed);
+            let under_blocks = UNDERRUN_BLOCKS.swap(0, Relaxed);
+            let empty_reads = EMPTY_READS.swap(0, Relaxed);
+            let refill_busy = REFILL_BUSY.swap(0, Relaxed);
+            let fill_blocks = FILL_BLOCKS.swap(0, Relaxed);
+            let read_ns_sum = READ_NS_SUM.swap(0, Relaxed);
+            let read_ns_max = READ_NS_MAX.swap(0, Relaxed);
+            let gap_count = GAP_COUNT.swap(0, Relaxed);
+            let gap_ns_sum = GAP_NS_SUM.swap(0, Relaxed);
+            let gap_ns_max = GAP_NS_MAX.swap(0, Relaxed);
+            let gap_buckets: Vec<u64> =
+                GAP_BUCKETS.iter().map(|b| b.swap(0, Relaxed)).collect();
+            let steps = STEPS.swap(0, Relaxed);
+            let step_ns_sum = STEP_NS_SUM.swap(0, Relaxed);
+            let step_ns_max = STEP_NS_MAX.swap(0, Relaxed);
+            let steps_ready = STEPS_READY.swap(0, Relaxed);
+            let steps_busy = STEPS_BUSY.swap(0, Relaxed);
+            let dry_busy = DRY_BUSY.swap(0, Relaxed);
+            let dry_wait = DRY_WAIT.swap(0, Relaxed);
+            let dry_flush = DRY_FLUSH.swap(0, Relaxed);
+            let resume = REFILL_RESUME.swap(0, Relaxed);
+            let passes = PASSES.swap(0, Relaxed);
+            let pass_ns_sum = PASS_NS_SUM.swap(0, Relaxed);
+            let pass_ns_max = PASS_NS_MAX.swap(0, Relaxed);
+            let pass_rounds = PASS_ROUNDS.swap(0, Relaxed);
+            let pass_voices = PASS_VOICES.swap(0, Relaxed);
+            let pass_voices_max = PASS_VOICES_MAX.swap(0, Relaxed);
+            let dsp_calls = DSP_CALLS.swap(0, Relaxed);
+            let dsp_conv = DSP_CONV.swap(0, Relaxed);
+            let dsp_bypass = DSP_BYPASS.swap(0, Relaxed);
+            let dsp_bad = DSP_BAD.swap(0, Relaxed);
+            let dsp_ns_sum = DSP_NS_SUM.swap(0, Relaxed);
+            let dsp_ns_max = DSP_NS_MAX.swap(0, Relaxed);
+            let read_zero_samples = READ_ZERO_SAMPLES.swap(0, Relaxed);
+            let read_zero_blocks = READ_ZERO_BLOCKS.swap(0, Relaxed);
+            let read_zero_runs = READ_ZERO_RUNS.swap(0, Relaxed);
+            let read_zero_run_max = READ_ZERO_RUN_MAX.swap(0, Relaxed);
+
+            let seq = UNDERRUN_SEQ.load(Relaxed);
+            let mut under_at = Vec::new();
+            let start = last_seq.max(seq.saturating_sub(64));
+            for s in start..seq.min(start + 32) {
+                let at = (s % 64) as usize;
+                under_at.push((UNDERRUN_AT[at].load(Relaxed), UNDERRUN_SLOT[at].load(Relaxed)));
+            }
+            if seq > last_seq + 32 {
+                under_at.push((0, u64::MAX));
+            }
+            last_seq = seq;
+
+            tracing::info!(
+                target: "larp_audio_diag",
+                elapsed_s = format_args!("{elapsed_s:.2}"),
+                reads,
+                blocks,
+                under_events,
+                under_blocks,
+                empty_reads,
+                avail_avg = avg(avail_sum, reads),
+                avail_min = if reads == 0 { 0 } else { avail_min.min(u64::MAX - 1) },
+                avail_max,
+                under_at = ?under_at,
+                refill_busy,
+                fill_blocks,
+                read_avg_us = avg(read_ns_sum, 1000 * reads.max(1)),
+                read_max_us = read_ns_max / 1000,
+                gap_n = gap_count,
+                gap_avg_us = avg(gap_ns_sum, 1000 * gap_count.max(1)),
+                gap_max_us = gap_ns_max / 1000,
+                gap_buckets = ?gap_buckets,
+                steps,
+                steps_ready,
+                steps_busy,
+                step_avg_us = avg(step_ns_sum, 1000 * steps.max(1)),
+                step_max_us = step_ns_max / 1000,
+                dry_busy,
+                dry_wait,
+                dry_flush,
+                resume,
+                passes,
+                pass_avg_us = avg(pass_ns_sum, 1000 * passes.max(1)),
+                pass_max_us = pass_ns_max / 1000,
+                pass_rounds,
+                pass_voices = avg(pass_voices, passes.max(1)),
+                pass_voices_max,
+                dsp_calls,
+                dsp_conv,
+                dsp_bypass,
+                dsp_bad,
+                dsp_avg_us = avg(dsp_ns_sum, 1000 * dsp_calls.max(1)),
+                dsp_max_us = dsp_ns_max / 1000,
+                read_zero_runs,
+                read_zero_run_max,
+                read_zero_samples,
+                read_zero_blocks,
+                "audio stats"
+            );
+        }
+    }
+
+    #[derive(Clone, Copy)]
+    pub(super) enum DryReason {
+        Busy,
+        Wait,
+        Flush,
+        Resume,
+    }
+}
+
+pub(crate) fn diag_enabled() -> bool {
+    diag::enabled()
+}
+
+pub(crate) fn diag_dsp(ns: u64, convolved: bool, bypassed: bool, bad: u64) {
+    diag::dsp(ns, convolved, bypassed, bad);
+}
+
 // The APU heap.
 
 struct Block {
@@ -239,14 +640,32 @@ fn env_switch_on_value(var: Option<&str>) -> bool {
 }
 
 /// Whether APU heap blocks stay in the process's working set
-/// (`LARP_AUDIO_LOCK=1`: yes). The title's XMA input and rings live on this
-/// heap; when a long session has paged most of larp's committed memory out,
-/// a burst of new voices (a camera move) waits on those pages and the mixer
-/// misses its deadline, which is heard as crackle. Locking the heap keeps
-/// those pages resident. Off until asked; at most 1 GiB is locked.
+/// (`LARP_AUDIO_LOCK=1|0`). Enabled by default on hosts with >= 24 GiB RAM
+/// so long sessions never page out XMA input/ring buffers and cause audio
+/// crackle on camera turns; off by default on smaller hosts unless asked.
+/// At most 1 GiB is locked.
 fn audio_lock() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| env_switch_on("LARP_AUDIO_LOCK"))
+    *ON.get_or_init(|| {
+        if std::env::var_os("LARP_AUDIO_LOCK").is_some() {
+            return env_switch_on("LARP_AUDIO_LOCK");
+        }
+        #[cfg(windows)]
+        {
+            use windows_sys::Win32::System::SystemInformation::{
+                GlobalMemoryStatusEx, MEMORYSTATUSEX,
+            };
+            let mut mem = MEMORYSTATUSEX {
+                dwLength: size_of::<MEMORYSTATUSEX>() as u32,
+                ..Default::default()
+            };
+            unsafe { GlobalMemoryStatusEx(&mut mem) != 0 && (mem.ullTotalPhys >> 30) >= 23 }
+        }
+        #[cfg(not(windows))]
+        {
+            false
+        }
+    })
 }
 
 /// Locked APU heap bytes so far (`LARP_AUDIO_LOCK`).
@@ -629,7 +1048,9 @@ fn tuning() -> &'static Tuning {
             // 60 ms ficou justo demais nos picos de CPU/GPU desta máquina; 120 ms
             // absorve o atraso do worker sem mudar a qualidade ou o mixer.
             lead_ms: millis("LARP_AUDIO_BUFFER_MS", 120, 500),
-            hold: Duration::from_millis(u64::from(millis("LARP_XMA_HOLD_MS", 50, 1000))),
+            // 50 ms era menor que 1–2 frames em baixo FPS (20–28 FPS = 35–65 ms/frame),
+            // disparando flush prematuro do overlap MDCT antes do refill do título.
+            hold: Duration::from_millis(u64::from(millis("LARP_XMA_HOLD_MS", 150, 1000))),
             refill: enabled("LARP_XMA_REFILL"),
         };
         tracing::info!(
@@ -684,6 +1105,46 @@ fn raise_for_audio() {
             critical,
             mmcss,
             "XMA decoder thread priority (MMCSS Pro Audio)"
+        );
+    }
+}
+
+/// Registers the calling title audio mixer thread with MMCSS `Pro Audio`
+/// (and `THREAD_PRIORITY_HIGHEST` fallback) once per thread, so Windows does
+/// not preempt the mixer during low-FPS / high-CPU-contention frames.
+pub(crate) fn boost_mixer_thread() {
+    #[cfg(windows)]
+    {
+        thread_local! {
+            static BOOSTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        }
+        if BOOSTED.with(|b| b.replace(true)) {
+            return;
+        }
+        if !tuning().priority {
+            return;
+        }
+        use windows_sys::Win32::System::Threading::{
+            GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_HIGHEST,
+        };
+        // SAFETY: pseudo-handle refers to the calling thread.
+        let highest = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST) != 0 };
+        let mmcss = crate::host::function("avrt.dll", "AvSetMmThreadCharacteristicsW").is_some_and(
+            |address| {
+                type SetCharacteristics =
+                    unsafe extern "system" fn(*const u16, *mut u32) -> *mut c_void;
+                // SAFETY: System32 export signature; NUL-terminated class name.
+                unsafe {
+                    let set: SetCharacteristics = std::mem::transmute(address);
+                    let mut index = 0u32;
+                    !set(windows_sys::w!("Pro Audio"), &mut index).is_null()
+                }
+            },
+        );
+        tracing::info!(
+            highest,
+            mmcss,
+            "title audio mixer thread priority (MMCSS Pro Audio)"
         );
     }
 }
@@ -1080,6 +1541,8 @@ impl Xma {
     /// When decoded-ahead PCM is already buffered, immediately refills freed
     /// ring blocks with `try_lock` so the time-critical mixer never stalls.
     fn advance_read(&self, index: u32, blocks: u32) {
+        boost_mixer_thread();
+        let started = diag::enabled().then(Instant::now);
         let Some(context) = self.context(index) else {
             return;
         };
@@ -1088,35 +1551,57 @@ impl Xma {
         // decoder never holds it over decoding or copying output samples.
         let mut taken = lock(&slot.ring);
         let size = context.field(0, 22, 5).max(1);
+        let old_read = context.field(9, 0, 5) % size;
+        let old_write = context.field(0, 27, 5) % size;
+        let writable = context.field(1, 31, 1);
+        let avail = if writable == 0 {
+            size
+        } else {
+            (old_write + size - old_read) % size
+        };
+        diag::read_observed(index, size, avail, blocks);
+        if diag::enabled() {
+            diag::scan_read_pcm(context.get(7), old_read, blocks, size);
+        }
         // The count is the title's: reduced first, so the sum stays small.
         let read = (context.field(9, 0, 5) + blocks % size) % size;
         context.set_field(9, 0, 5, read);
+        let mut refill_busy = false;
+        let mut filled = 0u64;
         if blocks > 0 {
             context.set_field(1, 31, 1, 1);
-            if tuning().lead_ms != 0
-                && let Ok(mut voice) = slot.voice.try_lock()
-                && let Some(voice) = &mut *voice
-            {
-                let channels = 1 + context.field(1, 29, 1) as usize;
-                let base_apu = context.get(7);
-                while let Some(write) = fill_block(context, base_apu, size, channels, voice) {
-                    context.set_field(0, 27, 5, write);
-                    if write == read {
-                        context.set_field(1, 31, 1, 0);
-                        break;
+            if tuning().lead_ms != 0 {
+                match slot.voice.try_lock() {
+                    Ok(mut voice) => {
+                        if let Some(voice) = &mut *voice {
+                            let channels = 1 + context.field(1, 29, 1) as usize;
+                            let base_apu = context.get(7);
+                            while let Some(write) =
+                                fill_block(context, base_apu, size, channels, voice)
+                            {
+                                filled += 1;
+                                context.set_field(0, 27, 5, write);
+                                if write == read {
+                                    context.set_field(1, 31, 1, 0);
+                                    break;
+                                }
+                            }
+                            let next_state = if voice.ended && voice.pcm.is_empty() {
+                                SLOT_DRAINED
+                            } else {
+                                SLOT_ACTIVE
+                            };
+                            slot.state.store(next_state, Ordering::Release);
+                        }
                     }
+                    Err(_) => refill_busy = true,
                 }
-                let next_state = if voice.ended && voice.pcm.is_empty() {
-                    SLOT_DRAINED
-                } else {
-                    SLOT_ACTIVE
-                };
-                slot.state.store(next_state, Ordering::Release);
             }
         }
         taken.blocks += blocks as usize;
         taken.takes += 1;
         taken.partial_takes += u32::from(blocks < size);
+        diag::read_done(started, refill_busy, filled);
         drop(taken);
         wake_decoder_slot(index);
     }
@@ -1144,6 +1629,7 @@ impl Xma {
         let mut active = 0;
         let mut first = true;
         let t = tuning();
+        let initial = busy.len();
         let mut rounds = 0u32;
         while !busy.is_empty() && (t.lead_ms == 0 || rounds < 64) {
             rounds += 1;
@@ -1180,6 +1666,9 @@ impl Xma {
             first = false;
         }
         let took = start.elapsed();
+        if diag::enabled() {
+            diag::record_pass(start, rounds, initial);
+        }
         if took.as_millis() >= 4 {
             tracing::debug!(
                 active,
@@ -1241,6 +1730,13 @@ fn step(context: Context, voice: &mut Voice, ring: &Mutex<Taken>) -> bool {
 }
 
 fn step_tuned(context: Context, voice: &mut Voice, ring: &Mutex<Taken>, t: &Tuning) -> bool {
+    let started = diag::enabled().then(Instant::now);
+    let more = step_tuned_inner(context, voice, ring, t);
+    diag::record_step(started, more);
+    more
+}
+
+fn step_tuned_inner(context: Context, voice: &mut Voice, ring: &Mutex<Taken>, t: &Tuning) -> bool {
     let mut decoding = DecoderContext::new(context, ring);
     let size = decoding.field(0, 22, 5);
     if size == 0 {
@@ -1297,6 +1793,7 @@ fn step_tuned(context: Context, voice: &mut Voice, ring: &Mutex<Taken>, t: &Tuni
     voice.pcm.drain(..take);
     voice.trace.produced += SAMPLES_PER_BLOCK / decoding.channels();
     publish(context, size, (write + 1) % size, ring);
+    diag::step_ready();
     true
 }
 
@@ -1326,6 +1823,7 @@ fn decode_tuned(context: &mut DecoderContext<'_>, voice: &mut Voice, t: &Tuning)
             return false;
         }
         if voice.dry_since.take().is_some() || voice.ended {
+            diag::dry(diag::DryReason::Resume);
             voice.ended = false;
             voice.trace.ended_ms = None;
             if context.field(2, 26, 5) == INPUT_INVALID {
@@ -1338,18 +1836,31 @@ fn decode_tuned(context: &mut DecoderContext<'_>, voice: &mut Voice, t: &Tuning)
         }
         // When an overlap buffer is attached (word 8 != 0), save carry
         // immediately so the title can hand off seamlessly to the next context;
-        // without one, hold the decoder warm for `t.hold` (default 50 ms) before
-        // flushing the tail so transient streaming refills do not pop/crackle.
+        // without one, signal INPUT_INVALID immediately so the title refills early,
+        // but do NOT start the dry-hold flush timer while lead-ahead PCM is still
+        // buffered (>= 1 output block). Only after buffered PCM drains do we hold
+        // the decoder warm for `t.hold` (default 150 ms) before flushing the tail,
+        // preventing premature MDCT resets and crackles during low-FPS frames.
         let has_overlap = context.get(8) != 0;
         if !has_overlap && !t.hold.is_zero() {
+            if voice.pcm.len() >= SAMPLES_PER_BLOCK {
+                if context.field(2, 26, 5) != INPUT_INVALID {
+                    context.set_field(2, 26, 5, INPUT_INVALID);
+                    context.set_field(2, 31, 1, 1);
+                }
+                diag::dry(diag::DryReason::Busy);
+                return false;
+            }
             let since = *voice.dry_since.get_or_insert_with(|| {
                 context.set_field(2, 26, 5, INPUT_INVALID);
                 context.set_field(2, 31, 1, 1);
                 Instant::now()
             });
             if since.elapsed() < t.hold {
+                diag::dry(diag::DryReason::Wait);
                 return false;
             }
+            diag::dry(diag::DryReason::Flush);
             voice.dry_since = None;
         }
         if let Some(decoder) = &mut voice.decoder
@@ -2974,6 +3485,38 @@ mod tests {
         assert!(decode_tuned(&mut decoding, &mut voice, &t));
         assert!(voice.dry_since.is_none() && voice.ended);
         assert_eq!(voice.pcm.len(), 1 + xma::FRAME_SAMPLES / 2);
+    }
+
+    #[test]
+    fn lead_buffer_does_not_start_dry_hold_while_pcm_remains() {
+        let mut words = [0u32; 16];
+        let context = Context(words.as_mut_ptr());
+        let ring = Mutex::new(Taken::default());
+        let mut decoding = DecoderContext::new(context, &ring);
+        let t = Tuning {
+            priority: false,
+            lead_ms: 120,
+            hold: Duration::from_millis(150),
+            refill: true,
+        };
+        let mut voice =
+            Voice::from_buffers(new_buffers(120), Some(xma::Decoder::new(1, 48_000)), 0);
+        // Simulate 2 full output blocks of decoded-ahead PCM remaining.
+        voice.pcm.extend(std::iter::repeat_n(42i16, SAMPLES_PER_BLOCK * 2));
+
+        // Even with valid==0, INPUT_INVALID is signaled for early refill,
+        // but dry_since must NOT start and decoder must NOT flush yet.
+        assert!(!decode_tuned(&mut decoding, &mut voice, &t));
+        assert_eq!(context.field(2, 26, 6), INPUT_INVALID | (1 << 5));
+        assert!(voice.dry_since.is_none());
+        assert!(!voice.ended);
+        assert_eq!(voice.pcm.len(), SAMPLES_PER_BLOCK * 2);
+
+        // Once PCM drains below one output block, dry_since begins.
+        voice.pcm.truncate(SAMPLES_PER_BLOCK - 1);
+        assert!(!decode_tuned(&mut decoding, &mut voice, &t));
+        assert!(voice.dry_since.is_some());
+        assert!(!voice.ended);
     }
 }
 

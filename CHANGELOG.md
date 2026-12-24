@@ -3,6 +3,74 @@
 Changes of this fork (`iceboerg00/larp-amd`) on top of [gamingwithhomie/larp](https://github.com/gamingwithhomie/larp).
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.9.24] – 2026-12-24
+
+Corrige os engasgos e microstutterings (visual + áudio simultâneos) identificados no `play.log` da `1.9.23` (morte permanente do pacer XeMFG após pausas/alt-tab, sobresuscrição de CPU pelo DirectStorage shield, paginação do heap de áudio APU e travamentos de `pipeline_wait=full`) e o áudio picotado/estática em baixo FPS. Zero recompilação de shaders.
+
+### Causa raiz do áudio (investigação de 24/12/2026)
+
+O sintoma de áudio tinha **duas causas somadas**; a investigação completa, com
+capturas e números antes/depois, está em [`docs/audio-stuttering-1.9.24.md`](docs/audio-stuttering-1.9.24.md).
+
+- **Estática:** o reverb por convolução do DSP (`chad.dll`/`dsp.rs`) estava
+  ligado por padrão e produzia estática audível. Desligá-lo pelo caminho antigo
+  (`LARP_DSP_CONVOLVE=0`) apenas zerava a saída — telefone/TV/vozes do mundo
+  ficavam mudos. A sanitização de NaN/Inf no `dsp.rs` (porte da Victory Bogdy,
+  upstream #5132) foi mantida, mas ficou comprovado que **não era suficiente**:
+  com `dsp_bad=0` a estática continuou com o reverb ligado.
+- **Cortes de ~10 ms em cenas pesadas:** em gameplay a ~20–27 FPS a saída do
+  host tinha rajadas exatas de 480 frames estéreo (10 ms a 48 kHz) de zeros
+  digitais — até 9,5% dos samples a 20,6 FPS. **Não era underrun do anel XMA**:
+  `under_events=0`, o anel ficava quase sempre cheio (23/23 blocos) e o maior
+  run de zeros lido do anel era curto demais (< 960 amostras i16) para explicar
+  os 480 frames zerados na saída. Os zeros surgem depois do anel, no
+  mixer do título/XAudio2/WASAPI. Em menu (FPS alto) não houve nenhum run; a
+  26,8 FPS a captura final teve apenas 1 run de 10 ms em 20 s (0,05% dos
+  samples), contra 154 runs a 20,6 FPS. O decoder `opus-pure` anterior também
+  divergia da referência (a Victory usa libopus 1.5.2); o libopus foi portado,
+  mas sozinho não eliminou os cortes (dry run 1 ainda os tinha a 20,6 FPS).
+- **O que resolveu:** `libopus 1.5.2` (fonte oficial em `third-party/opus-1.5.2`
+  + wrapper `crates/aetos-opus`, com `opus-pure` como fallback A/B) +
+  **dry bypass real** no DSP (sinal seco com rampa de ganho, em vez de silêncio)
+  + `audio_reverb = off` como padrão no launcher. O usuário validou em gameplay:
+  estática eliminada e cortes não mais perceptíveis; a captura final teve
+  1 run de 10 ms em 20 s a 26,8 FPS. **Limitação:** a 20,6 FPS (dry run 1)
+  ainda havia cortes; não se pode afirmar eliminação em cargas extremas
+  (< ~20 FPS/stalls de shader/I/O), e o ponto exato no mixer do título onde os
+  10 ms são zerados não é observável no código aberto. O pipeline gráfico e o
+  tamanho de buffer/latência (lead 120 ms, hold 150 ms) não foram alterados;
+  não houve ganho de FPS atribuível à correção de áudio.
+
+### Fixed
+- **Áudio: estática do reverb e cortes em baixo FPS (`crates/aetos-opus/`, `crates/larp-hle/src/modules/apu.rs`, `dsp.rs`, `audio.rs`, `tools/dist/bin/launch.ps1`):** reverb por convolução passa a ser **opt-in** (`audio_reverb=on`; padrão `off`) e, quando desligado, o DSP faz **dry bypass** audível com ganho automático limitado a +12 dB (telefone/TV/vozes não ficam mais mudos). Novo caminho `libopus 1.5.2` como decoder Opus padrão (`LARP_OPUS=pure` restaura o antigo). Sanitização de entradas não finitas no DSP permanece ligada por padrão (`LARP_DSP_SANITIZE=0` desativa para A/B). Telemetria de underruns/anel/jitter/runs de zero fica disponível por `LARP_AUDIO_STATS=<ms>`, desligada por padrão e fora do hot path de log. Detalhes e evidências em [`docs/audio-stuttering-1.9.24.md`](docs/audio-stuttering-1.9.24.md).
+- **Pacer XeMFG 4x não morre mais após pausas/alt-tab nem preempciona o áudio (`crates/larp-gpu/src/xefg/pacer.rs`):** timeout do watchdog elevado de `150 ms` para `500 ms`; ao disparar em uma pausa/carregamento longo, libera os gates travados e reinicia o relógio do pacer em vez de desativá-lo permanentemente pelo resto da sessão (`owner.failed = true`). Prioridade da `meter_thread` ajustada de `THREAD_PRIORITY_TIME_CRITICAL` para `THREAD_PRIORITY_HIGHEST` para nunca preempcionar threads de áudio `MMCSS Pro Audio`.
+- **Fim da sobresuscrição de CPU no DirectStorage (`crates/larp-hle/src/modules/dstorage.rs`):** teto padrão de workers ajustado para metade das threads lógicas (`4..=8`, 8 no Ryzen 7 5700X em vez de 12) e `LARP_DSTORAGE_SHIELD` limitado a no máximo 2 workers simultâneos com guarda RAII (`ShieldGuard`), evitando que rajadas de descompressão sufoquem o render e o mixer de áudio.
+- **Heap de áudio APU residente em RAM (`crates/larp-hle/src/modules/audio.rs`):** `LARP_AUDIO_LOCK` (`VirtualLock` até 1 GiB) ativado por padrão em PCs com ≥ 24 GB RAM (`LARP_AUDIO_LOCK=0` desativa), evitando hard page faults e estalos no áudio em sessões longas.
+- **`pipeline_wait = 4` em `options.ini`:** elimina travamentos síncronos de 100–442 ms durante compilação pontual de PSOs em gameplay.
+
+## [1.9.23] – 2026-12-23
+
+Porte focado em AMD das melhorias da **VIctory Bogdy V2.7.0** e da **VODKA v0.9.0/v0.9.1**, correção de áudio em baixo FPS, preset **PS5 Pro** e documentação do protocolo oficial de benchmark (**Shakedown VI**).
+
+### Added
+- **Conjunto de shaders AMD (`shaders/replace-amd/` + 23 novos shaders em `shaders/replace/`):** portados os 87 shaders otimizados para AMD da VIctory Bogdy V2.7.0 (incluindo `RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES` nos ray-queries e otimizações RDNA) com seleção automática em GPUs AMD (`shader_replace.rs` + `build.rs`; `LARP_AMD_SHADER_REPLACE=0` desativa).
+- **Preset PS5 Pro no Launcher (`tools/launcher.ps1`):** aplica `Series X` + overrides de detalhe curados da VODKA v0.9.1 adaptados para AMD (preservando FSR/XeSS).
+- **Protocolo oficial de benchmark (`docs/benchmarking.md`):** documenta o **Shakedown VI** (`Scene Benchmark | Quick`) e a pasta `C:\Users\Apollo\Documents\ShakedownVI\results`.
+
+### Changed / Performance
+- **Streaming DirectStorage mais rápido dirigindo (`crates/larp-hle/src/modules/dstorage.rs`):** drenagem FIFO nas filas realtime classe 3 + escape imediato para leituras síncronas consultadas (`LARP_DSTORAGE_BARRIER_PRIO`, padrão ON), worker shield (`LARP_DSTORAGE_SHIELD`, padrão ON) e staging elevado para `256 MiB` em sistemas com ≥ 24 GB RAM.
+- **Menos overhead de barreiras, VRAM e CPU (`crates/larp-gpu` / `crates/larp-hle`):**
+  - `CONST_BARRIER_MERGE` em `host.rs::card_constants_at` (fusão de `ToCopy` + `UAV` em uma única chamada `ResourceBarrier` e omissão de `PIXEL_SHADER_RESOURCE` em compute lists).
+  - `TEX_KEEP_HOT` em `mips.rs` (prioriza descarte de texturas nunca reutilizadas antes de texturas quentes) + `KEPT_CEILING_BELOW` elevado de `14 GiB` para `16 GiB` (evita salto para `u64::MAX` em placas de 16 GB).
+  - `LARP_HEAP_SPARE_SECS` ajustado de `30 s` para `10 s` em `heaps.rs` (liberação assíncrona via `larp-reaper`).
+  - Polling ocioso do SDL reduzido de `1 ms` para `16 ms` quando nenhum controle está conectado (`sdl.rs`).
+  - Barreira noturna AMD (`LARP_AMD_NIGHT_BARRIER=1`) disponível como opt-in em `draw.rs`/`barriers.rs`.
+
+### Fixed
+- **Áudio picotando/crackling em baixo FPS (`crates/larp-hle/src/modules/audio.rs`, `dsp.rs`):** `decode_tuned` não inicia nem expira `dry_since` enquanto ainda houver blocos em `voice.pcm` (`lead_ms=120`), `LARP_XMA_HOLD_MS` padrão elevado de `50 ms` para `150 ms`, e thread do mixer do título promovida com `MMCSS Pro Audio` + `THREAD_PRIORITY_HIGHEST`.
+- **`draw_scale` restaurado após inicialização do mundo (`apps/larp/src/hooks.rs`, `crates/larp-game/src/hooks.rs`, `crates/larp-hle/src/settings.rs`):** porte da VODKA `95f17e2f` (`lod_init` / `world_lod`) para impedir que o jogo sobrescreva `draw_scale` para `100%` no boot.
+- **Sobreposição parcial de aliases `heapfeed` (`crates/larp-gpu/src/barriers.rs`, `heapfeed.rs`):** `resolve_buffer` agora visita `for_each_element_alias` via `heapfeed::fed_shadow()` em qualquer sobreposição com o `heapfeed`.
+
 ## [1.9.22] – 2026-12-21
 
 Corrige as quedas rápidas e frequentes de FPS identificadas no `play.log` da `1.9.21` (explosão de 4,5× nas barreiras `global` e oscilação de contrapressão no pacer XeMFG 4x), e porta o PR #5190 do `skuza-oss/vodka`. Sem alterações em `crates/larp-shader/` ou `shaders/replace/` (zero recompilação de shaders).

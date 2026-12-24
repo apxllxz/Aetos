@@ -87,18 +87,17 @@ fn heap_size(kind: Kind) -> u64 {
 /// How long a kind's spare heap may stay empty before it is released
 /// (`LARP_HEAP_SPARE_SECS`, 30 by default; `0` keeps it, as before).
 ///
-/// 30 s, not the 5 s it was: a 64 MiB heap made and let go again costs the
-/// driver a `D3DKMTDestroyAllocation` and the next one a fresh
-/// `CreateHeap`, and the title's bursts of placed buffers come and go on the
-/// order of tens of seconds. Released on the presenting thread's once-a-second
-/// housekeeping, a heap drop is a frame's worth of stall all by itself.
+/// How long a kind's spare heap may stay empty before it is released
+/// (`LARP_HEAP_SPARE_SECS`, 10 by default, Victory Bogdy V2.7; `0` keeps it).
+/// Release is handed to the background `larp-reaper` (`reap_now`) so it never
+/// stalls the presenting thread.
 fn spare_secs() -> u64 {
     static SECS: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
     *SECS.get_or_init(|| {
         std::env::var("LARP_HEAP_SPARE_SECS")
             .ok()
             .and_then(|v| v.trim().parse().ok())
-            .unwrap_or(30)
+            .unwrap_or(10)
     })
 }
 /// What a buffer is placed on (`D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT`).

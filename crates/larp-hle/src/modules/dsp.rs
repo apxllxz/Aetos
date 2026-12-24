@@ -38,12 +38,25 @@ const FFT_LOG2: u32 = 11;
 const IR_SENTINEL: u32 = 0xFFFF_ACE1;
 const IFFT_SCALE: f32 = 2.0 / (FFT_SIZE as f32);
 
-/// Whether mono convolutions are computed (`LARP_DSP_CONVOLVE=0`: their outputs are silence,
-/// as before the DSP was computed; the speakers in the world, TVs and phone calls, go quiet).
-/// An idea from the Gimzzy build (GPL-3.0), against crackling sound.
+/// Whether mono convolutions are computed. `LARP_DSP_CONVOLVE=0` keeps the
+/// speakers, TVs and phone calls audible by passing their dry input through
+/// instead of computing the reverb (`LARP_DSP_BYPASS_GAIN` scales it).
 fn convolve_on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("LARP_DSP_CONVOLVE").is_none_or(|v| v != "0"))
+}
+
+/// Replace non-finite convolution input with silence (Victory Bogdy, upstream
+/// #5132). One NaN or infinity would otherwise contaminate every FFT bin and
+/// the convolution ring for the whole impulse response, cracking the audio.
+/// `LARP_DSP_SANITIZE=0` restores the old path for A/B diagnosis only.
+fn sanitize_on() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        std::env::var("LARP_DSP_SANITIZE")
+            .ok()
+            .is_none_or(|v| !matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no"))
+    })
 }
 
 /// What the computed convolutions are scaled by on top of the title's own gains
@@ -57,6 +70,53 @@ fn dsp_gain() -> f32 {
             .filter(|g| g.is_finite())
             .map_or(1.0, |g| g.clamp(0.0, 4.0))
     })
+}
+
+/// Range of the automatic dry-bypass gain, read from the response level.
+/// Victory Bogdy caps it at +12 dB because the bypass has no limiter after it.
+const AUTO_GAIN_MIN: f32 = 0.0625;
+const AUTO_GAIN_MAX: f32 = 3.981_071_7;
+
+/// Gain for `LARP_DSP_CONVOLVE=0` dry bypass (`LARP_DSP_BYPASS_GAIN`):
+/// unset/empty/`auto` follows the loaded response level; `off` is 1.0; a
+/// number is decibels in -24..=24. Anything unreadable falls back to 1.0.
+fn bypass_gain_for(spec: Option<&str>, response_level: f32) -> f32 {
+    let spec = spec.map(str::trim).filter(|s| !s.is_empty()).unwrap_or("auto");
+    if spec.eq_ignore_ascii_case("off") {
+        return 1.0;
+    }
+    if spec.eq_ignore_ascii_case("auto") {
+        return if response_level.is_finite() && response_level > 0.0 {
+            response_level.clamp(AUTO_GAIN_MIN, AUTO_GAIN_MAX)
+        } else {
+            1.0
+        };
+    }
+    let number = spec.trim_end_matches(|c: char| c.eq_ignore_ascii_case(&'b') || c.eq_ignore_ascii_case(&'d'));
+    match number.trim().parse::<f32>() {
+        Ok(db) if db.is_finite() => 10f32.powf(db.clamp(-24.0, 24.0) / 20.0),
+        _ => 1.0,
+    }
+}
+
+fn bypass_gain(response_level: f32) -> f32 {
+    static SPEC: OnceLock<Option<String>> = OnceLock::new();
+    let spec = SPEC.get_or_init(|| std::env::var("LARP_DSP_BYPASS_GAIN").ok());
+    bypass_gain_for(spec.as_deref(), response_level)
+}
+
+/// Dry bypass of a convolution stream, with the command's gain ramp. Returns
+/// how many non-finite input samples were replaced with silence.
+fn dry_passthrough(input: &[f32], output: &mut [f32], gains: [f32; 2]) -> u64 {
+    let n = output.len().min(input.len());
+    let step = (gains[1] - gains[0]) / n.max(1) as f32;
+    let mut bad = 0u64;
+    for i in 0..n {
+        let sample = input[i];
+        let value = if sample.is_finite() { sample } else { bad += 1; 0.0 } * (gains[0] + step * i as f32);
+        output[i] = if value.is_finite() { value } else { bad += 1; 0.0 };
+    }
+    bad
 }
 
 struct FftPlan {
@@ -195,6 +255,8 @@ struct ConvolutionState {
     ir_re: Vec<f32>,
     ir_im: Vec<f32>,
     num_partitions: usize,
+    /// RMS level of the response, used by the dry-bypass automatic gain.
+    level: f32,
     ring_re: Vec<f32>,
     ring_im: Vec<f32>,
     ring_head: usize,
@@ -229,17 +291,42 @@ impl ConvolutionState {
         }
         let mut ir_re = Vec::with_capacity(num_partitions * HALF_BINS);
         let mut ir_im = Vec::with_capacity(num_partitions * HALF_BINS);
+        let mut ir_bad = 0u64;
         for p in 0..num_partitions {
             let part = &ir_slice[p * FFT_SIZE..(p + 1) * FFT_SIZE];
             for b in 0..HALF_BINS {
-                ir_re.push(part[2 * b]);
-                ir_im.push(part[2 * b + 1]);
+                let re = part[2 * b];
+                let im = part[2 * b + 1];
+                if re.is_finite() && im.is_finite() {
+                    ir_re.push(re);
+                    ir_im.push(im);
+                } else {
+                    ir_re.push(0.0);
+                    ir_im.push(0.0);
+                    ir_bad += 1;
+                }
             }
         }
+        if ir_bad != 0 {
+            tracing::warn!(
+                ir_bad,
+                "audio DSP: non-finite impulse response samples replaced with silence"
+            );
+        }
+        // Same response level Victory Bogdy reads for its automatic bypass
+        // gain: a unit impulse is stored as 0.5 in every bin.
+        let energy: f64 = ir_re
+            .iter()
+            .chain(&ir_im)
+            .map(|&v| f64::from(v) * f64::from(v))
+            .sum::<f64>()
+            / (BLOCK_SIZE / 4) as f64;
+        let level = energy.sqrt() as f32;
         Some(Self {
             ir_re,
             ir_im,
             num_partitions,
+            level: if level.is_finite() { level } else { 1.0 },
             ring_re: vec![0.0; num_partitions * HALF_BINS],
             ring_im: vec![0.0; num_partitions * HALF_BINS],
             ring_head: 0,
@@ -248,8 +335,25 @@ impl ConvolutionState {
         })
     }
 
-    fn process(&mut self, input: &[f32], output: &mut [f32], gains: [f32; 2]) {
-        self.fft_re[..BLOCK_SIZE].copy_from_slice(&input[..BLOCK_SIZE]);
+    /// Convolves one block and returns how many non-finite samples were
+    /// replaced with silence (input and output combined).
+    fn process(&mut self, input: &[f32], output: &mut [f32], gains: [f32; 2]) -> u64 {
+        let mut bad = 0u64;
+        if sanitize_on() {
+            for (dst, &sample) in self.fft_re[..BLOCK_SIZE]
+                .iter_mut()
+                .zip(&input[..BLOCK_SIZE])
+            {
+                if sample.is_finite() {
+                    *dst = sample;
+                } else {
+                    *dst = 0.0;
+                    bad += 1;
+                }
+            }
+        } else {
+            self.fft_re[..BLOCK_SIZE].copy_from_slice(&input[..BLOCK_SIZE]);
+        }
         self.fft_re[BLOCK_SIZE..].fill(0.0);
         self.fft_im.fill(0.0);
 
@@ -314,8 +418,15 @@ impl ConvolutionState {
             .enumerate()
         {
             let gain = gain_start + gain_step * (i as f32);
-            *dst = re * IFFT_SCALE * gain;
+            let value = re * IFFT_SCALE * gain;
+            if value.is_finite() {
+                *dst = value;
+            } else {
+                *dst = 0.0;
+                bad += 1;
+            }
         }
+        bad
     }
 }
 
@@ -485,22 +596,25 @@ pub extern "system" fn XDspDeactivate(stream: *mut Stream) -> HRESULT {
 }
 
 /// Processes one block and publishes completion: mono 1024-sample convolution
-/// runs on the CPU; unsupported modes write silence.
+/// runs on the CPU (or passes dry input through when bypassed); unsupported
+/// modes write silence.
 pub extern "system" fn XDspSubmitCommand(
     stream: *mut Stream,
     command: *const Command,
     ticket: *mut u32,
 ) -> HRESULT {
+    super::audio::boost_mixer_thread();
+    let diag_start = super::audio::diag_enabled().then(std::time::Instant::now);
     if stream.is_null() || command.is_null() {
         return E_INVALIDARG;
     }
+    let mut convolved = false;
+    let mut bypassed = false;
+    let mut bad = 0u64;
     // SAFETY: a stream from `XDspActivate`, the title's command.
     let (stream, command) = unsafe { (&mut *stream, &*command) };
     if !command.output.is_null() {
-        if let Some(conv) = stream.convolution.as_mut()
-            && !command.input.is_null()
-            && convolve_on()
-        {
+        if let Some(conv) = stream.convolution.as_mut() && !command.input.is_null() {
             // SAFETY: mono 1024-sample convolution stream; title provides one
             // `BLOCK_SIZE` input block and one `BLOCK_SIZE` output block.
             let (input, output) = unsafe {
@@ -509,8 +623,18 @@ pub extern "system" fn XDspSubmitCommand(
                     std::slice::from_raw_parts_mut(command.output, BLOCK_SIZE),
                 )
             };
-            let gain = dsp_gain();
-            conv.process(input, output, command.gains.map(|g| g * gain));
+            if convolve_on() {
+                let gain = dsp_gain();
+                bad = conv.process(input, output, command.gains.map(|g| g * gain));
+                convolved = true;
+            } else {
+                // Real bypass: keep speakers/TVs/phone calls audible with the
+                // dry signal and the command's gain ramp, scaled like Victory's
+                // bypass (a zeroed output silenced calls entirely).
+                let k = bypass_gain(conv.level);
+                bad = dry_passthrough(input, output, command.gains.map(|g| g * k));
+                bypassed = true;
+            }
         } else {
             let samples = (stream.frames * stream.channels) as usize;
             // SAFETY: the title's output buffer holds one block of the stream.
@@ -530,6 +654,9 @@ pub extern "system" fn XDspSubmitCommand(
     if !ticket.is_null() {
         // SAFETY: optional out parameter.
         unsafe { ticket.write(next) };
+    }
+    if let Some(t0) = diag_start {
+        super::audio::diag_dsp(t0.elapsed().as_nanos() as u64, convolved, bypassed, bad);
     }
     S_OK
 }
@@ -779,5 +906,85 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn non_finite_input_is_silenced_and_does_not_poison_the_ring() {
+        let mut ir = vec![0.0f32; 2 * FFT_SIZE];
+        ir[FFT_SIZE + 2 * 4] = 1.0;
+        let desc = make_desc(CONVOLUTION, BLOCK_SIZE as u32, 1, &ir);
+        let mut conv = ConvolutionState::from_desc(&desc).expect("2-partition convolution");
+
+        let mut dirty = vec![0.0f32; BLOCK_SIZE];
+        dirty[10] = 1.0;
+        dirty[20] = f32::NAN;
+        dirty[30] = f32::INFINITY;
+        dirty[40] = f32::NEG_INFINITY;
+        let zeros = vec![0.0f32; BLOCK_SIZE];
+        let mut first = vec![f32::NAN; BLOCK_SIZE];
+        let bad = conv.process(&dirty, &mut first, [1.0, 1.0]);
+        assert_eq!(bad, 3, "the three non-finite input samples are replaced");
+        assert!(first.iter().all(|s| s.is_finite()));
+
+        // A single NaN in the first block used to remain in every FFT bin and
+        // in the ring, turning this delayed block and all following ones into
+        // NaN/Inf. Now the delayed impulse at sample 10 comes out clean.
+        let mut delayed = vec![0.0f32; BLOCK_SIZE];
+        let bad = conv.process(&zeros, &mut delayed, [1.0, 1.0]);
+        assert_eq!(bad, 0);
+        assert!(delayed.iter().all(|s| s.is_finite()));
+        assert!(
+            delayed.iter().map(|s| s.abs()).fold(0.0f32, f32::max) > 1e-3,
+            "the finite impulse in the same block still reaches the output"
+        );
+
+        let mut tail = vec![1.0f32; BLOCK_SIZE];
+        conv.process(&zeros, &mut tail, [1.0, 1.0]);
+        assert!(tail.iter().all(|&s| s.abs() < 1e-6), "ring is clean after the response");
+    }
+
+    #[test]
+    fn non_finite_impulse_response_bins_are_silenced_at_load() {
+        let mut ir = vec![0.0f32; FFT_SIZE];
+        ir[2 * 3] = f32::NAN;
+        ir[2 * 4] = f32::INFINITY;
+        ir[2 * 5 + 1] = f32::NEG_INFINITY;
+        ir[2 * 6] = 1.0;
+        let desc = make_desc(CONVOLUTION, BLOCK_SIZE as u32, 1, &ir);
+        let mut conv = ConvolutionState::from_desc(&desc).expect("convolution with finite bin");
+        assert!(conv.level.is_finite());
+        let mut impulse = vec![0.0f32; BLOCK_SIZE];
+        impulse[0] = 1.0;
+        let mut output = vec![f32::NAN; BLOCK_SIZE];
+        let bad = conv.process(&impulse, &mut output, [1.0, 1.0]);
+        assert_eq!(bad, 0, "the IR is cleaned before convolution, not per block");
+        assert!(output.iter().all(|s| s.is_finite()));
+        assert!(output.iter().any(|s| s.abs() > 1e-3));
+    }
+
+    #[test]
+    fn dry_bypass_keeps_gain_ramp_and_silences_non_finite_input() {
+        let input = [1.0f32, f32::NAN, 2.0, f32::INFINITY];
+        let mut output = [0.0f32; 4];
+        let bad = dry_passthrough(&input, &mut output, [0.0, 2.0]);
+        assert_eq!(bad, 2);
+        assert!(output.iter().all(|s| s.is_finite()));
+        assert_eq!(output[0], 0.0);
+        assert_eq!(output[1], 0.0);
+        assert!((output[2] - 2.0).abs() < 1e-6);
+        assert_eq!(output[3], 0.0);
+    }
+
+    #[test]
+    fn bypass_gain_defaults_to_the_response_level_with_bounded_overrides() {
+        assert_eq!(bypass_gain_for(None, 3.0), 3.0);
+        assert_eq!(bypass_gain_for(Some("auto"), 0.01), AUTO_GAIN_MIN);
+        assert_eq!(bypass_gain_for(Some("auto"), 1000.0), AUTO_GAIN_MAX);
+        assert_eq!(bypass_gain_for(Some("auto"), f32::NAN), 1.0);
+        assert_eq!(bypass_gain_for(Some("off"), 3.0), 1.0);
+        assert!((bypass_gain_for(Some("6"), 1.0) - 1.9953).abs() < 1e-3);
+        assert!((bypass_gain_for(Some("-6 dB"), 1.0) - 0.5012).abs() < 1e-3);
+        assert!((bypass_gain_for(Some("100"), 1.0) - 15.8489).abs() < 1e-3);
+        assert_eq!(bypass_gain_for(Some("nonsense"), 1.0), 1.0);
     }
 }

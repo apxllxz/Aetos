@@ -22,7 +22,7 @@ mod file;
 mod menu;
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use larp_game::hooks::SettingsManager;
@@ -1092,6 +1092,40 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
 ///
 /// # Safety
 /// `block` must be the title's settings block, [`BLOCK_SIZE`] bytes,
+/// Last `lod_scale` written into the title's settings block (as `f32::to_bits`),
+/// restored after the title's world LOD initializer resets `world_lod` to 1.0
+/// (Vodka `95f17e2f`).
+static LAST_LOD_SCALE: AtomicU32 = AtomicU32::new(0);
+
+/// Called right after `lod_init` resets the world LOD vector to 1.0: restores
+/// our saved `draw_scale` / `lod_scale` if owned by `settings.ini` or env.
+///
+/// # Safety
+/// `world` is the first float owned exclusively by `lod_init` on this thread.
+pub unsafe fn lod_initialized(world: *mut f32) {
+    let bits = LAST_LOD_SCALE.load(Ordering::Acquire);
+    if bits == 0 || world.is_null() {
+        return;
+    }
+    let lod = f32::from_bits(bits);
+    if !(lod > 0.0 && lod <= 4.0) {
+        return;
+    }
+    let guard = state();
+    let Some(s) = guard.as_ref() else { return };
+    let owned = s
+        .opts
+        .iter()
+        .any(|o| matches!(o.def.key, "draw_scale" | "lod_scale") && o.written().is_some());
+    // SAFETY: caller owns this float until `lod_init` returns.
+    let w = unsafe { &mut *world };
+    let before = *w;
+    if owned && before == 1.0 && lod != before {
+        *w = lod;
+        tracing::info!("settings: LOD init restored world_lod={before} -> {lod}");
+    }
+}
+
 /// writable, and not read by another thread meanwhile.
 pub unsafe fn applying(block: *mut u8) {
     let mut guard = state();
@@ -1144,6 +1178,11 @@ pub unsafe fn applying(block: *mut u8) {
         if first {
             ours.push(format!("draw_scale {}%", (scale * 100.0).round() as u32));
         }
+    }
+    if let Some(def) = SETTINGS.iter().find(|d| d.key == "lod_scale")
+        && let Some(val) = unsafe { get(block, def.target) }
+    {
+        LAST_LOD_SCALE.store((val as f32).to_bits(), Ordering::Release);
     }
     if first {
         println!(

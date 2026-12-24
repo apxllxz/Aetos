@@ -41,6 +41,8 @@ zlib-rs = { version = "0.6.8", default-features = false, features = ["std"] }
 walkdir = "2.5.1"
 # Opus decoding for the console's audio decoder (BSD-3-Clause, pure Rust).
 opus-pure = "0.2.4"
+# Reference Opus decoder (libopus 1.5.2, BSD-3-Clause), built from source.
+aetos-opus = { path = "crates/aetos-opus" }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

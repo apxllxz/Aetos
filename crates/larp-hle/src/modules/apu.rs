@@ -15,7 +15,6 @@ use std::collections::VecDeque;
 use std::ffi::c_void;
 use std::sync::Mutex;
 
-use opus_pure::OpusDecoder;
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
 use windows_sys::Win32::System::Threading::{CreateEventW, SetEvent};
 
@@ -208,6 +207,7 @@ pub extern "system" fn XApuConnect(
         streams,
         memory = input.memory,
         options = input.options,
+        decoder = Decoder::selected_name(),
         "audio decoder connected"
     );
     let connection = Box::new(Connection {
@@ -416,8 +416,58 @@ fn report(id: &CommandId, process: u32, result: &ApuResult) {
 /// An active stream: its Opus decoder (decoding kinds) and its converter
 /// (converting kinds).
 struct Stream {
-    decoder: Option<OpusDecoder>,
+    decoder: Option<Decoder>,
     converter: Option<Converter>,
+}
+
+/// The Opus decoder of a stream: the reference library by default, or the
+/// pure-Rust one for A/B comparison (`LARP_OPUS=pure`).
+enum Decoder {
+    Lib(aetos_opus::Decoder),
+    Pure(opus_pure::OpusDecoder),
+}
+
+impl Decoder {
+    fn want_pure() -> bool {
+        std::env::var("LARP_OPUS")
+            .is_ok_and(|v| matches!(v.to_ascii_lowercase().as_str(), "pure" | "opus-pure" | "0"))
+    }
+
+    fn selected_name() -> &'static str {
+        if Self::want_pure() { "opus-pure" } else { "libopus" }
+    }
+
+    fn new(rate: u32, channels: usize) -> Result<Self, ()> {
+        if !Self::want_pure()
+            && let Ok(d) = aetos_opus::Decoder::new(rate, channels)
+        {
+            return Ok(Decoder::Lib(d));
+        }
+        opus_pure::OpusDecoder::new(rate as i32, channels)
+            .map(Decoder::Pure)
+            .map_err(|_| ())
+    }
+
+    fn channels(&self) -> usize {
+        match self {
+            Decoder::Lib(d) => d.channels(),
+            Decoder::Pure(d) => d.channels(),
+        }
+    }
+
+    fn decode(&mut self, packet: &[u8], max_frames: usize, pcm: &mut [f32]) -> Result<usize, ()> {
+        match self {
+            Decoder::Lib(d) => d.decode(packet, max_frames, pcm).map_err(|_| ()),
+            Decoder::Pure(d) => d.decode(packet, max_frames, pcm).map_err(|_| ()),
+        }
+    }
+
+    fn reset_state(&mut self) -> Result<(), ()> {
+        match self {
+            Decoder::Lib(d) => d.reset_state().map_err(|_| ()),
+            Decoder::Pure(d) => d.reset_state().map_err(|_| ()),
+        }
+    }
 }
 
 impl Stream {
@@ -428,7 +478,7 @@ impl Stream {
         let channels = channels as usize;
         let decoder = match process {
             CONVERT_PCM => None,
-            _ => Some(OpusDecoder::new(48_000, channels).ok()?),
+            _ => Some(Decoder::new(48_000, channels).ok()?),
         };
         let converter = (process != DECODE_OPUS).then(|| Converter::new(channels, start_pitch));
         Some(Stream { decoder, converter })
@@ -716,7 +766,7 @@ fn opus_log(connection: *const Connection, stream: usize, frames: Option<u32>) {
 /// Decodes one Opus packet into `pcm`, returning the requested frame slice
 /// (`first_frame..`, at most `max_frames` frames), or `None` on a bad packet.
 fn decode_into_scratch<'a>(
-    decoder: &mut OpusDecoder,
+    decoder: &mut Decoder,
     packet: &[u8],
     pcm: &'a mut Vec<f32>,
     first_frame: u32,
@@ -738,7 +788,7 @@ fn decode_into_scratch<'a>(
 /// Decodes one packet into the command's output buffer, keeping the frames
 /// from `first_frame` on, at most `frame_count` of them.
 fn process(
-    decoder: &mut OpusDecoder,
+    decoder: &mut Decoder,
     options: u32,
     command: &Process,
     pcm: &mut Vec<f32>,
@@ -1346,7 +1396,7 @@ mod tests {
         let mut packet = [0u8; 1500];
         let n = encoder.encode(&tone, 960, &mut packet).unwrap();
 
-        let mut decoder = OpusDecoder::new(48_000, 1).unwrap();
+        let mut decoder = Decoder::new(48_000, 1).unwrap();
         let mut scratch = Vec::new();
         let first_len = decode_into_scratch(&mut decoder, &packet[..n], &mut scratch, 0, 960)
             .expect("first decode")

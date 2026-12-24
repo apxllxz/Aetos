@@ -10,7 +10,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$AetosVersion     = '1.9.22'
+$AetosVersion     = '1.9.24'
 $AetosRepo        = 'apxllxz/Aetos'
 $AetosReleasesApi = "https://api.github.com/repos/$AetosRepo/releases/latest"
 Add-Type -AssemblyName PresentationFramework
@@ -150,7 +150,7 @@ $firstRun = -not (Test-Path $stateFile)
 $console = 'x'
 if (-not $firstRun) {
     $saved = (Get-Content $stateFile -TotalCount 1).Trim()
-    if ($saved -in 'x', 's') { $console = $saved }
+    if ($saved -in 'x', 's', 'ps5pro') { $console = $saved }
 }
 
 function Index-Of([object[]]$items, [string]$value) {
@@ -167,7 +167,61 @@ if ($isAmd -or $isIntel) { $notHere += 'dlss', 'dlss2', 'dlss3', 'dlss4', 'refle
 if ($isNvidia -or $isIntel) { $notHere += 'antilag2' }
 
 # --- Option definitions ---
-$consoles    = @(@('Xbox Series X (best picture; 12 GB+ VRAM)', 'x'), @('Xbox Series S (lower detail; 8-10 GB)', 's'))
+$consoles    = @(
+    @('Xbox Series X (best picture; 12 GB+ VRAM)', 'x'),
+    @('PS5 Pro (Series X + Vodka 0.9.1 Pro detail preset)', 'ps5pro'),
+    @('Xbox Series S (lower detail; 8-10 GB)', 's')
+)
+# Curated PS5 Pro detail overrides from Vodka v0.9.1 (adapted for AMD: preserves FSR/XeSS).
+$ps5ProDetail = [ordered]@{
+    bvh_quality                              = 'ultra'
+    rt_directional_shadows                   = 'low'
+    rt_lod_light_shadows                     = 'on'
+    rt_dynamic_shadows                       = 'on'
+    global_illumination_quality              = 'high'
+    reflection_quality                       = 'ultra'
+    mirror_quality                           = 'high'
+    directional_shadow_quality               = 'high'
+    local_shadow_quality                     = 'high'
+    shadow_soft_shadows                      = 'high'
+    directional_screen_space_shadow_quality  = '2'
+    lighting_quality                         = 'high'
+    particle_quality                         = 'high'
+    subsurface_scatter_quality               = 'high'
+    tessellation                             = 'high'
+    texture_quality                          = 'high'
+    volumetrics_quality                      = 'high'
+    water_quality                            = 'high'
+    async_compute_enabled                    = 'on'
+    damage_models_enabled                    = 'on'
+    decal_quality                            = 'high'
+    decoration_resolution_shift              = '0'
+    deepsurface_quality                      = 'high'
+    fur_display_quality                      = 'high'
+    hair_gpu_memory_budget                   = 'high'
+    hair_simulation_quality                  = 'high'
+    texture_streaming_quality                = 'high'
+    ped_max_texture_quality                  = 'ultra'
+    ped_prop_max_texture_quality             = 'ultra'
+    pom_quality                              = 'high'
+    shadow_alpha_shadow_quality              = 'high'
+    shadow_alpha_tinted_shadows              = 'on'
+    shadow_grass_shadows                     = 'high'
+    shadow_long_shadows                      = 'on'
+    shadow_particle_shadows                  = 'on'
+    tree_tessellation_enabled                = 'off'
+    vehicle_max_texture_quality              = 'ultra'
+    vehicle_hd_count                         = '2'
+    volumetrics_lighting_quality             = 'medium'
+    volumetrics_raymarch_resolution_unclamped = 'on'
+    water_lighting_quality                   = 'high'
+    water_simulation_quality                 = 'high'
+    water_surface_wave_sim_quality           = 'high'
+    weapon_max_texture_quality               = 'high'
+    map_msaa                                 = 'on'
+    vrs_enabled                              = 'off'
+    timecycle_quality                        = 'medium'
+}
 $languages   = @(@('English (default)', 'default'), @('Deutsch', 'de'), @('Francais', 'fr'), @('Polski', 'pl'), @('Turkce', 'tr'), @('Chinese (simplified)', 'zh-CN'), @('Chinese (traditional)', 'zh-TW'))
 $resolutions = @(
     @('Game default', 'default'), @('3840x2160 (4K)', '3840x2160'), @('2560x1440 (1440p)', '2560x1440'),
@@ -832,7 +886,7 @@ function Discover-Mods {
                             <Image Name="LogoImg" Width="38" Height="26" Stretch="Uniform" VerticalAlignment="Center" Margin="2,0,10,0"/>
                             <TextBlock Text="AETOS" FontSize="17" FontWeight="SemiBold" Foreground="#F6F8FC" VerticalAlignment="Center"/>
                             <Border DockPanel.Dock="Right" HorizontalAlignment="Right" CornerRadius="6" Background="#16FFFFFF" BorderBrush="#24FFFFFF" BorderThickness="1" Padding="7,2" VerticalAlignment="Center">
-                                <TextBlock Name="TxtVersionBadge" Text="1.9.22" FontSize="11" FontWeight="SemiBold" Foreground="#D4DAE6"/>
+                                <TextBlock Name="TxtVersionBadge" Text="1.9.24" FontSize="11" FontWeight="SemiBold" Foreground="#D4DAE6"/>
                             </Border>
                         </DockPanel>
                     </Border>
@@ -926,7 +980,7 @@ function Discover-Mods {
                                     </Grid.ColumnDefinitions>
                                     <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,16,0">
                                         <Border HorizontalAlignment="Left" CornerRadius="5" Background="#16FFFFFF" BorderBrush="#26FFFFFF" BorderThickness="1" Padding="8,2" Margin="0,0,0,8">
-                                            <TextBlock Text="AETOS 1.9.22 · XBOX SERIES LAYER" FontSize="10" FontWeight="SemiBold" Foreground="#B8C4D8"/>
+                                            <TextBlock Text="AETOS 1.9.24 · XBOX SERIES LAYER" FontSize="10" FontWeight="SemiBold" Foreground="#B8C4D8"/>
                                         </Border>
                                         <TextBlock Text="Grand Theft Auto VI" FontSize="22" FontWeight="Bold" Foreground="#F8FAFC"/>
                                         <TextBlock Name="TxtGpuInfo" FontSize="12" Foreground="#9EA8B8" Margin="0,4,0,12" TextWrapping="Wrap"/>
@@ -1676,7 +1730,8 @@ $txtKeysNote = $win.FindName('TxtKeysNote')
 $script:syncing = $false
 
 function Update-Summary {
-    $c = if ($consoles[$cConsole.SelectedIndex][1] -eq 's') { 'Series S' } else { 'Series X' }
+    $cKey = $consoles[$cConsole.SelectedIndex][1]
+    $c = if ($cKey -eq 's') { 'Series S' } elseif ($cKey -eq 'ps5pro') { 'PS5 Pro' } else { 'Series X' }
     $res = $resolutions[$cRes.SelectedIndex][1]; if ($res -eq 'default') { $res = 'default res' }
     $disp = if ($displays[$cDisplay.SelectedIndex][1] -eq 'on') { 'borderless' } else { 'windowed' }
     $up = $upscalers[$cUp.SelectedIndex][1]
@@ -1818,8 +1873,15 @@ function Save-Choices {
         darner_mouse        = $mouseChoices[$cMouse.SelectedIndex][1]
         language            = $languages[$cLang.SelectedIndex][1]
     }
+    $chosenConsole = $consoles[$cConsole.SelectedIndex][1]
+    $prevConsole = if (Test-Path $stateFile) { (Get-Content $stateFile -Raw).Trim() } else { 'x' }
+    if ($chosenConsole -eq 'ps5pro') {
+        foreach ($pk in $ps5ProDetail.Keys) { $game[$pk] = $ps5ProDetail[$pk] }
+    } elseif ($prevConsole -eq 'ps5pro') {
+        foreach ($pk in $ps5ProDetail.Keys) { $game[$pk] = 'default' }
+    }
     Write-Settings $game
-    [IO.File]::WriteAllText($stateFile, $consoles[$cConsole.SelectedIndex][1], [System.Text.Encoding]::ASCII)
+    [IO.File]::WriteAllText($stateFile, $chosenConsole, [System.Text.Encoding]::ASCII)
 }
 
 # --- Export / Import Settings ---
