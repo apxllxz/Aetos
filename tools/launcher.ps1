@@ -2271,6 +2271,19 @@ $win.FindName('BtnUpdateNow').Add_Click({
                         New-Item -ItemType Directory -Force $destDir | Out-Null
                     }
                     Copy-Item -LiteralPath $f.FullName -Destination $dest -Force
+                    # Windows PowerShell 5.1 reads BOM-less scripts with the system ANSI
+                    # code page, which garbles every accented label and symbol in the UI.
+                    # Keep the launcher readable even if an update payload lost its BOM.
+                    if ($norm -eq 'bin\launcher.ps1') {
+                        $scriptBytes = [IO.File]::ReadAllBytes($dest)
+                        $hasBom = ($scriptBytes.Length -ge 3 -and $scriptBytes[0] -eq 0xEF -and $scriptBytes[1] -eq 0xBB -and $scriptBytes[2] -eq 0xBF)
+                        if ($scriptBytes.Length -gt 0 -and -not $hasBom) {
+                            $fixedBytes = New-Object byte[] ($scriptBytes.Length + 3)
+                            $fixedBytes[0] = 0xEF; $fixedBytes[1] = 0xBB; $fixedBytes[2] = 0xBF
+                            [Array]::Copy($scriptBytes, 0, $fixedBytes, 3, $scriptBytes.Length)
+                            [IO.File]::WriteAllBytes($dest, $fixedBytes)
+                        }
+                    }
                 }
                 $idx++
                 if ($files.Count -gt 0) {

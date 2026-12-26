@@ -3,6 +3,31 @@
 Changes of this fork (`iceboerg00/larp-amd`) on top of [gamingwithhomie/larp](https://github.com/gamingwithhomie/larp).
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Corrigido — Launcher (textos corrompidos / mojibake)
+
+- **Sintoma:** no launcher local 1.9.26, ícones e acentos apareciam como
+  `â€“`, `âœ•`, `â–¶ Play Game`, `ðŸ† Achievements`, `View all 54 â†’`,
+  `Â·`, `Ã` (datas e rodapé) e `âœ“` nos prêmios. Layout e catálogo de
+  conquistas estavam corretos; só os literais do script quebravam.
+- **Causa:** o `bin\launcher.ps1` instalado fora salvo em UTF-8 **sem BOM**.
+  O Windows PowerShell 5.1 (usado por `launcher.cmd`) lê arquivos sem BOM na
+  página ANSI do sistema, então cada caractere não-ASCII virava mojibake.
+  O `tools\package-release.ps1` já exigia BOM no pacote; o build local
+  1.9.26 perdeu o BOM ao aplicar só o bump de versão.
+- **Correção:** `tools\launcher.ps1` e a instalação local agora ficam em
+  UTF-8 com BOM. `tools\dist\launcher.cmd` (e o `launcher.cmd` instalado)
+  restauram o BOM antes de abrir o launcher, então o problema não volta se
+  um zip/edição futura vier sem BOM. O loop de aplicação de atualizações
+  também normaliza `bin\launcher.ps1` depois de copiar o payload, antes do
+  restart. O título da janela do `.cmd` deixou de fixar a versão antiga.
+- **Validação:** 6 abas (Home, Achievements, Graphics, Controls, Mods,
+  Problems) renderizadas na instância real 1.9.26 sem mojibake; SelfTest
+  `LAUNCHER_RENDERED_OK`; teste ponta a ponta com `launcher.ps1` sem BOM
+  confirmou que `launcher.cmd` apenas com `start … -File` agora repara o
+  arquivo e a janela abre correta.
+
 ## [1.9.25] – 2026-12-25
 
 Follow-up de áudio da 1.9.24: restaura o pós-processamento de telefones,
