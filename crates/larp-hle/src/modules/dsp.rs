@@ -105,6 +105,167 @@ fn bypass_gain(response_level: f32) -> f32 {
     bypass_gain_for(spec.as_deref(), response_level)
 }
 
+/// Simulated post-processing for the stable dry-bypass build.
+///
+/// The title's own impulse responses are kept for their frequency colouring
+/// (telephone, radio, small rooms) but shortened to at most half a second and
+/// renormalised to a conservative energy. This avoids both the dry-copy
+/// doubling of `LARP_DSP_CONVOLVE=0` and the clipping/instability of replaying
+/// the full responses. `LARP_DSP_SIM=0` restores the old dry passthrough.
+fn simulate_on() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        !convolve_on()
+            && std::env::var("LARP_DSP_SIM")
+                .ok()
+                .map_or(true, |v| !matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no"))
+    })
+}
+
+/// Truncate and renormalise the title's partitioned response. Returns the new
+/// packed half-spectrum and its partition count.
+fn simulated_response(
+    orig_re: &[f32],
+    orig_im: &[f32],
+    orig_partitions: usize,
+    orig_level: f32,
+) -> Option<(Vec<f32>, Vec<f32>, usize)> {
+    let orig_len = orig_partitions.checked_mul(BLOCK_SIZE)?;
+    let mut h = vec![0.0f32; orig_len];
+    for p in 0..orig_partitions {
+        let mut re = [0.0f32; FFT_SIZE];
+        let mut im = [0.0f32; FFT_SIZE];
+        // Packed layout: bin 0's real slot is DC and its imaginary slot is
+        // the real Nyquist coefficient. Bins 1..HALF_BINS-1 are ordinary
+        // complex bins and the negative frequencies are their conjugates.
+        re[0] = orig_re[p * HALF_BINS];
+        im[0] = 0.0;
+        re[HALF_BINS] = orig_im[p * HALF_BINS];
+        im[HALF_BINS] = 0.0;
+        for b in 1..HALF_BINS {
+            re[b] = orig_re[p * HALF_BINS + b];
+            im[b] = orig_im[p * HALF_BINS + b];
+        }
+        for b in 1..HALF_BINS {
+            re[FFT_SIZE - b] = re[b];
+            im[FFT_SIZE - b] = -im[b];
+        }
+        fft(&mut re, &mut im, true);
+        let inv = 1.0 / FFT_SIZE as f32;
+        for i in 0..BLOCK_SIZE {
+            h[p * BLOCK_SIZE + i] = re[i] * inv;
+        }
+    }
+
+    // Keep short responses intact; cap long halls at 512 ms so their tail
+    // cannot build a wall of energy over a phone call.
+    let max_taps = if orig_partitions <= 24 {
+        orig_len
+    } else {
+        orig_len.min(24 * BLOCK_SIZE)
+    };
+    h.truncate(max_taps);
+    let safe = h.iter().map(|&v| if v.is_finite() { v } else { 0.0 }).collect::<Vec<_>>();
+    h = safe;
+
+    // Remove DC and fade the final 20% to zero before re-FFT (no tail click).
+    let mean = h.iter().sum::<f32>() / h.len().max(1) as f32;
+    for v in &mut h {
+        *v -= mean;
+    }
+    let fade_start = h.len() * 4 / 5;
+    let fade_len = h.len().saturating_sub(fade_start).max(1) as f32;
+    for i in fade_start..h.len() {
+        let t = (i - fade_start) as f32 / fade_len;
+        let window = 0.5 * (1.0 + (std::f32::consts::PI * t).cos());
+        h[i] *= window;
+    }
+
+    // RMS gain for stationary input: sqrt(sum h^2). Short coloured responses
+    // (phones, radios, close spaces) stay present; long rooms are a little
+    // quieter. The built-in soft ceiling below is a second safety net.
+    let energy = h.iter().map(|&v| (v as f64) * (v as f64)).sum::<f64>().sqrt();
+    // Keep the simulated effect proportional to the title's original
+    // response strength. Short responses (the phone/radio processing) were
+    // intentionally much louder than the long ambient tails; flattening all
+    // of them to the same RMS made phone calls almost inaudible. The caps
+    // still leave enough headroom for the limiter in submit().
+    let base_target = if orig_partitions <= 24 {
+        (orig_level * 0.42).clamp(0.8, 4.0)
+    } else if orig_partitions <= 64 {
+        (orig_level * 0.35).clamp(0.5, 2.5)
+    } else {
+        (orig_level * 0.28).clamp(0.35, 1.2)
+    };
+    let user_target = std::env::var("LARP_DSP_SIM_GAIN")
+        .ok()
+        .and_then(|v| v.parse::<f32>().ok())
+        .filter(|v| v.is_finite())
+        .unwrap_or(1.0)
+        .clamp(0.1, 4.0);
+    let target = base_target * user_target;
+    let scale = if energy.is_finite() && energy > 1e-7 { (target as f64 / energy) as f32 } else { 0.0 };
+    for v in &mut h {
+        // The legacy processor applies IFFT_SCALE = 2/N while each real
+        // partition is stored once, so its effective gain is 2x the taps.
+        *v *= scale * 0.5;
+    }
+    if let Ok(dir) = std::env::var("LARP_DSP_DUMP_IR") {
+        use std::io::Write as _;
+        use std::sync::atomic::{AtomicU32, Ordering};
+        static DUMP_SEQ: AtomicU32 = AtomicU32::new(0);
+        let seq = DUMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        if seq < 12 {
+            let prefix = format!("{dir}/sim-{seq:02}-p{orig_partitions}-l{orig_level:.2}");
+            if let Ok(mut f) = std::fs::File::create(format!("{prefix}.h.f32")) {
+                for v in &h {
+                    let _ = f.write_all(&v.to_le_bytes());
+                }
+            }
+            if let Ok(mut f) = std::fs::File::create(format!("{prefix}.spec.f32")) {
+                for (&r, &i) in orig_re.iter().zip(orig_im.iter()) {
+                    let _ = f.write_all(&r.to_le_bytes());
+                    let _ = f.write_all(&i.to_le_bytes());
+                }
+            }
+            tracing::info!(seq, prefix, "audio DSP: simulated impulse response dumped");
+        }
+    }
+    let direct = h.first().copied().unwrap_or(0.0).abs();
+
+    let parts = h.len().div_ceil(BLOCK_SIZE);
+    let mut out_re = Vec::with_capacity(parts * HALF_BINS);
+    let mut out_im = Vec::with_capacity(parts * HALF_BINS);
+    for p in 0..parts {
+        let mut re = [0.0f32; FFT_SIZE];
+        let mut im = [0.0f32; FFT_SIZE];
+        let end = (p * BLOCK_SIZE + BLOCK_SIZE).min(h.len());
+        let n = end - p * BLOCK_SIZE;
+        // A partitioned convolution puts each response partition in the first
+        // half of its zero-padded 2048-sample FFT; overlap-save supplies the
+        // previous input block so the second half of the inverse is the
+        // causal output. Putting the taps in the second half only worked for
+        // the old anti-causal engine and smeared/crackled on multi-partition
+        // responses.
+        re[..n].copy_from_slice(&h[p * BLOCK_SIZE..end]);
+        fft(&mut re, &mut im, false);
+        let nyquist = re[HALF_BINS];
+        out_re.extend_from_slice(&re[..HALF_BINS]);
+        out_im.extend_from_slice(&im[..HALF_BINS]);
+        // Repack the real Nyquist coefficient in bin 0's imaginary slot.
+        *out_im.last_mut().unwrap() = nyquist;
+    }
+    tracing::info!(
+        orig_partitions,
+        orig_level,
+        sim_partitions = parts,
+        simulated_rms_gain = target,
+        direct,
+        "audio DSP: simulated post-processing response (LARP_DSP_SIM)"
+    );
+    Some((out_re, out_im, parts))
+}
+
 /// Dry bypass of a convolution stream, with the command's gain ramp. Returns
 /// how many non-finite input samples were replaced with silence.
 fn dry_passthrough(input: &[f32], output: &mut [f32], gains: [f32; 2]) -> u64 {
@@ -254,12 +415,18 @@ fn fft(re: &mut [f32; FFT_SIZE], im: &mut [f32; FFT_SIZE], inverse: bool) {
 struct ConvolutionState {
     ir_re: Vec<f32>,
     ir_im: Vec<f32>,
+    /// The packed spectrum keeps Nyquist in bin 0's imaginary slot; it is a
+    /// real value, so it is multiplied separately from the complex bins.
+    ir_nyquist: Vec<f32>,
     num_partitions: usize,
     /// RMS level of the response, used by the dry-bypass automatic gain.
     level: f32,
     ring_re: Vec<f32>,
     ring_im: Vec<f32>,
+    ring_nyquist: Vec<f32>,
     ring_head: usize,
+    /// Previous input block for overlap-save.
+    previous: Box<[f32; BLOCK_SIZE]>,
     fft_re: Box<[f32; FFT_SIZE]>,
     fft_im: Box<[f32; FFT_SIZE]>,
 }
@@ -321,15 +488,41 @@ impl ConvolutionState {
             .map(|&v| f64::from(v) * f64::from(v))
             .sum::<f64>()
             / (BLOCK_SIZE / 4) as f64;
-        let level = energy.sqrt() as f32;
+        let mut level = energy.sqrt() as f32;
+        if simulate_on()
+            && let Some((sim_re, sim_im, sim_parts)) =
+                simulated_response(&ir_re, &ir_im, num_partitions, level)
+        {
+            ir_re = sim_re;
+            ir_im = sim_im;
+            num_partitions = sim_parts;
+            let sim_energy: f64 = ir_re
+                .iter()
+                .chain(&ir_im)
+                .map(|&v| f64::from(v) * f64::from(v))
+                .sum::<f64>()
+                / (BLOCK_SIZE / 4) as f64;
+            level = sim_energy.sqrt() as f32;
+        }
+        // Bin 0's imaginary slot carries the real Nyquist coefficient in the
+        // title's packed spectrum (upstream #5132). The common complex path
+        // below expects a zero imaginary DC and handles Nyquist directly.
+        let mut ir_nyquist = Vec::with_capacity(num_partitions);
+        for p in 0..num_partitions {
+            ir_nyquist.push(ir_im[p * HALF_BINS]);
+            ir_im[p * HALF_BINS] = 0.0;
+        }
         Some(Self {
             ir_re,
             ir_im,
+            ir_nyquist,
             num_partitions,
             level: if level.is_finite() { level } else { 1.0 },
             ring_re: vec![0.0; num_partitions * HALF_BINS],
             ring_im: vec![0.0; num_partitions * HALF_BINS],
+            ring_nyquist: vec![0.0; num_partitions],
             ring_head: 0,
+            previous: Box::new([0.0; BLOCK_SIZE]),
             fft_re: Box::new([0.0; FFT_SIZE]),
             fft_im: Box::new([0.0; FFT_SIZE]),
         })
@@ -339,22 +532,23 @@ impl ConvolutionState {
     /// replaced with silence (input and output combined).
     fn process(&mut self, input: &[f32], output: &mut [f32], gains: [f32; 2]) -> u64 {
         let mut bad = 0u64;
-        if sanitize_on() {
-            for (dst, &sample) in self.fft_re[..BLOCK_SIZE]
-                .iter_mut()
-                .zip(&input[..BLOCK_SIZE])
-            {
-                if sample.is_finite() {
-                    *dst = sample;
-                } else {
-                    *dst = 0.0;
-                    bad += 1;
-                }
-            }
-        } else {
-            self.fft_re[..BLOCK_SIZE].copy_from_slice(&input[..BLOCK_SIZE]);
+        // Overlap-save: the first half is the previous (already sanitised)
+        // block, the second half the current one. The circular convolution's
+        // second half is then the linear causal response for this block.
+        self.fft_re[..BLOCK_SIZE].copy_from_slice(&self.previous[..]);
+        let sanitize = sanitize_on();
+        for i in 0..BLOCK_SIZE {
+            let raw = input[i];
+            let clean = if raw.is_finite() {
+                raw
+            } else {
+                bad += 1;
+                0.0
+            };
+            let sample = if sanitize { clean } else { raw };
+            self.fft_re[BLOCK_SIZE + i] = sample;
+            self.previous[i] = sample;
         }
-        self.fft_re[BLOCK_SIZE..].fill(0.0);
         self.fft_im.fill(0.0);
 
         fft(&mut self.fft_re, &mut self.fft_im, false);
@@ -365,33 +559,27 @@ impl ConvolutionState {
             .copy_from_slice(&self.fft_re[..HALF_BINS]);
         self.ring_im[head_offset..head_offset + HALF_BINS]
             .copy_from_slice(&self.fft_im[..HALF_BINS]);
-
-        let split = head_offset + HALF_BINS;
-        let (ring_re_first, ring_re_second) = self.ring_re.split_at(split);
-        let (ring_im_first, ring_im_second) = self.ring_im.split_at(split);
-        let (ir_re_first, ir_re_second) = self.ir_re.split_at(split);
-        let (ir_im_first, ir_im_second) = self.ir_im.split_at(split);
+        self.ring_im[head_offset] = 0.0;
+        self.ring_nyquist[head] = self.fft_re[HALF_BINS];
 
         let acc_re = &mut self.fft_re[..HALF_BINS];
         let acc_im = &mut self.fft_im[..HALF_BINS];
         acc_re.fill(0.0);
         acc_im.fill(0.0);
-        for (rr, ri, ir, ii) in [
-            (ring_re_first, ring_im_first, ir_re_first, ir_im_first),
-            (ring_re_second, ring_im_second, ir_re_second, ir_im_second),
-        ] {
-            for (((xr, xi), ir_p), ii_p) in rr
-                .chunks_exact(HALF_BINS)
-                .rev()
-                .zip(ri.chunks_exact(HALF_BINS).rev())
-                .zip(ir.chunks_exact(HALF_BINS))
-                .zip(ii.chunks_exact(HALF_BINS))
-            {
-                for b in 0..HALF_BINS {
-                    let (xr, xi, ir_v, ii_v) = (xr[b], xi[b], ir_p[b], ii_p[b]);
-                    acc_re[b] += xr * ir_v - xi * ii_v;
-                    acc_im[b] += xr * ii_v + xi * ir_v;
-                }
+        let mut acc_nyquist = 0.0f64;
+        for k in 0..self.num_partitions {
+            let slot = if head >= k { head - k } else { head + self.num_partitions - k };
+            let ro = slot * HALF_BINS;
+            let io = k * HALF_BINS;
+            // DC is real; Nyquist lives in bin 0's imaginary slot and is real
+            // as well, so neither takes part in the complex multiply.
+            acc_re[0] += self.ring_re[ro] * self.ir_re[io];
+            acc_nyquist += f64::from(self.ring_nyquist[slot]) * f64::from(self.ir_nyquist[k]);
+            for b in 1..HALF_BINS {
+                let (xr, xi) = (self.ring_re[ro + b], self.ring_im[ro + b]);
+                let (ir_v, ii_v) = (self.ir_re[io + b], self.ir_im[io + b]);
+                acc_re[b] += xr * ir_v - xi * ii_v;
+                acc_im[b] += xr * ii_v + xi * ir_v;
             }
         }
 
@@ -401,8 +589,9 @@ impl ConvolutionState {
             head + 1
         };
 
-        self.fft_re[HALF_BINS] = 0.0;
+        self.fft_re[HALF_BINS] = acc_nyquist as f32;
         self.fft_im[HALF_BINS] = 0.0;
+        self.fft_im[0] = 0.0;
         for b in 1..HALF_BINS {
             self.fft_re[FFT_SIZE - b] = self.fft_re[b];
             self.fft_im[FFT_SIZE - b] = -self.fft_im[b];
@@ -627,6 +816,21 @@ pub extern "system" fn XDspSubmitCommand(
                 let gain = dsp_gain();
                 bad = conv.process(input, output, command.gains.map(|g| g * gain));
                 convolved = true;
+            } else if simulate_on() {
+                // Simulated post-processing: the response was shortened and
+                // renormalised in `from_desc`; apply the title's gain ramp and
+                // a soft ceiling so a loud phone/ringing stream cannot clip.
+                let gain = dsp_gain();
+                bad = conv.process(input, output, command.gains.map(|g| g * gain));
+                for sample in output.iter_mut() {
+                    if sample.is_finite() {
+                        *sample = sample.clamp(-0.95, 0.95);
+                    } else {
+                        *sample = 0.0;
+                        bad += 1;
+                    }
+                }
+                convolved = true;
             } else {
                 // Real bypass: keep speakers/TVs/phone calls audible with the
                 // dry signal and the command's gain ramp, scaled like Victory's
@@ -694,6 +898,33 @@ mod tests {
         }
     }
 
+    /// Builds a packed partitioned spectrum (including the Nyquist value in
+    /// bin 0's imaginary slot) for the given causal FIR taps. The title's
+    /// packed bins are half the ordinary FFT scale, matching the processor's
+    /// 2/N inverse scale.
+    fn packed_response(taps: &[f32]) -> Vec<f32> {
+        let parts = taps.len().div_ceil(BLOCK_SIZE);
+        let mut packed = vec![0.0f32; parts * FFT_SIZE];
+        for p in 0..parts {
+            let mut re = [0.0f32; FFT_SIZE];
+            let mut im = [0.0f32; FFT_SIZE];
+            let start = p * BLOCK_SIZE;
+            let end = (start + BLOCK_SIZE).min(taps.len());
+            if end > start {
+                re[..end - start].copy_from_slice(&taps[start..end]);
+            }
+            fft(&mut re, &mut im, false);
+            let off = p * FFT_SIZE;
+            for b in 0..HALF_BINS {
+                packed[off + 2 * b] = re[b] * 0.5;
+                packed[off + 2 * b + 1] = im[b] * 0.5;
+            }
+            // Repack the real Nyquist coefficient in bin 0's imaginary slot.
+            packed[off + 1] = re[HALF_BINS] * 0.5;
+        }
+        packed
+    }
+
     #[test]
     fn convolution_bin_scale_and_gain_ramp() {
         let mut ir = vec![0.0f32; FFT_SIZE];
@@ -751,8 +982,9 @@ mod tests {
 
     #[test]
     fn spectrum_ring_delays_by_partition() {
-        let mut ir = vec![0.0f32; 2 * FFT_SIZE];
-        ir[FFT_SIZE + 2 * 4] = 1.0;
+        let mut taps = vec![0.0f32; 2 * BLOCK_SIZE];
+        taps[BLOCK_SIZE + 5] = 0.75;
+        let ir = packed_response(&taps);
 
         let desc = make_desc(CONVOLUTION, BLOCK_SIZE as u32, 1, &ir);
         let mut conv = ConvolutionState::from_desc(&desc).expect("2-partition convolution");
@@ -766,15 +998,9 @@ mod tests {
         assert!(output.iter().all(|&s| s.abs() < 1e-6));
 
         conv.process(&zeros, &mut output, [1.0, 1.0]);
-        for (i, &sample) in output.iter().enumerate() {
-            let n = (BLOCK_SIZE + i) as f32;
-            let expected =
-                2.0 * (2.0 * std::f32::consts::PI * 4.0 * n / FFT_SIZE as f32).cos() * IFFT_SCALE;
-            assert!(
-                (sample - expected).abs() < 1e-5,
-                "delayed sample {i}: got {sample}, expected {expected}"
-            );
-        }
+        assert!((output[5] - 0.75).abs() < 1e-4, "delayed tap: {:?}", output[5]);
+        assert!(output[0].abs() < 1e-5);
+        assert!(output[6].abs() < 1e-5);
 
         conv.process(&zeros, &mut output, [1.0, 1.0]);
         assert!(output.iter().all(|&s| s.abs() < 1e-6));
@@ -851,58 +1077,44 @@ mod tests {
             );
         }
 
-        // 3 partitions: process 5 blocks so ring_head wraps completely twice and exercises split_at.
+        // 3 partitions: process 5 blocks so ring_head wraps completely twice.
+        // Compare every output sample against a direct time-domain FIR.
         let partitions = 3usize;
-        let ir: Vec<f32> = (0..partitions * FFT_SIZE)
+        let taps: Vec<f32> = (0..partitions * BLOCK_SIZE)
             .map(|i| ((i % 97) as f32 - 48.0) * 0.002)
             .collect();
+        let ir = packed_response(&taps);
         let desc = make_desc(CONVOLUTION, BLOCK_SIZE as u32, 1, &ir);
         let mut conv = ConvolutionState::from_desc(&desc).expect("3-partition convolution");
 
-        let mut ref_ring_re = vec![0.0f32; partitions * HALF_BINS];
-        let mut ref_ring_im = vec![0.0f32; partitions * HALF_BINS];
+        let mut all_input = Vec::new();
+        let mut all_output = Vec::new();
         for step in 0..5usize {
             let input: Vec<f32> = (0..BLOCK_SIZE)
                 .map(|i| (((step * BLOCK_SIZE + i) as f32) * 0.07).sin() * 0.5)
                 .collect();
             let mut got = vec![0.0f32; BLOCK_SIZE];
             conv.process(&input, &mut got, [0.5, 1.0]);
-
-            let mut x_re = [0.0f32; FFT_SIZE];
-            let mut x_im = [0.0f32; FFT_SIZE];
-            x_re[..BLOCK_SIZE].copy_from_slice(&input);
-            fft(&mut x_re, &mut x_im, false);
-            let head = step % partitions;
-            ref_ring_re[head * HALF_BINS..(head + 1) * HALF_BINS]
-                .copy_from_slice(&x_re[..HALF_BINS]);
-            ref_ring_im[head * HALF_BINS..(head + 1) * HALF_BINS]
-                .copy_from_slice(&x_im[..HALF_BINS]);
-
-            x_re.fill(0.0);
-            x_im.fill(0.0);
-            for k in 0..partitions {
-                let slot = (head + partitions - k) % partitions;
-                for b in 0..HALF_BINS {
-                    let xr = ref_ring_re[slot * HALF_BINS + b];
-                    let xi = ref_ring_im[slot * HALF_BINS + b];
-                    let ir_re = ir[k * FFT_SIZE + 2 * b];
-                    let ir_im = ir[k * FFT_SIZE + 2 * b + 1];
-                    x_re[b] += xr * ir_re - xi * ir_im;
-                    x_im[b] += xr * ir_im + xi * ir_re;
+            all_input.extend_from_slice(&input);
+            all_output.extend_from_slice(&got);
+        }
+        let mut expected = vec![0.0f32; all_input.len()];
+        for (tap_idx, &tap) in taps.iter().enumerate() {
+            for (j, &input) in all_input.iter().enumerate() {
+                if tap_idx + j < expected.len() {
+                    expected[tap_idx + j] += tap * input;
                 }
             }
-            for b in 1..HALF_BINS {
-                x_re[FFT_SIZE - b] = x_re[b];
-                x_im[FFT_SIZE - b] = -x_im[b];
-            }
-            fft(&mut x_re, &mut x_im, true);
+        }
+        for step in 0..5usize {
             for i in 0..BLOCK_SIZE {
                 let gain = 0.5 + 0.5 * (i as f32 / BLOCK_SIZE as f32);
-                let expected = x_re[BLOCK_SIZE + i] * IFFT_SCALE * gain;
+                let n = step * BLOCK_SIZE + i;
+                let want = expected[n] * gain;
+                let got = all_output[n];
                 assert!(
-                    (got[i] - expected).abs() < 1e-4,
-                    "step {step} sample {i}: got {}, expected {expected}",
-                    got[i]
+                    (got - want).abs() < 2e-4,
+                    "step {step} sample {i}: got {got}, expected {want}"
                 );
             }
         }
@@ -910,8 +1122,9 @@ mod tests {
 
     #[test]
     fn non_finite_input_is_silenced_and_does_not_poison_the_ring() {
-        let mut ir = vec![0.0f32; 2 * FFT_SIZE];
-        ir[FFT_SIZE + 2 * 4] = 1.0;
+        let mut taps = vec![0.0f32; 2 * BLOCK_SIZE];
+        taps[BLOCK_SIZE] = 0.5;
+        let ir = packed_response(&taps);
         let desc = make_desc(CONVOLUTION, BLOCK_SIZE as u32, 1, &ir);
         let mut conv = ConvolutionState::from_desc(&desc).expect("2-partition convolution");
 
@@ -926,9 +1139,9 @@ mod tests {
         assert_eq!(bad, 3, "the three non-finite input samples are replaced");
         assert!(first.iter().all(|s| s.is_finite()));
 
-        // A single NaN in the first block used to remain in every FFT bin and
-        // in the ring, turning this delayed block and all following ones into
-        // NaN/Inf. Now the delayed impulse at sample 10 comes out clean.
+        // A single NaN in the block used to poison every FFT bin and all later
+        // blocks. The finite impulse at sample 10 survives and reaches the
+        // output in the next (second-partition) block, scaled by the 0.5 tap.
         let mut delayed = vec![0.0f32; BLOCK_SIZE];
         let bad = conv.process(&zeros, &mut delayed, [1.0, 1.0]);
         assert_eq!(bad, 0);
@@ -937,6 +1150,7 @@ mod tests {
             delayed.iter().map(|s| s.abs()).fold(0.0f32, f32::max) > 1e-3,
             "the finite impulse in the same block still reaches the output"
         );
+        assert!((delayed[10] - 0.5).abs() < 1e-4);
 
         let mut tail = vec![1.0f32; BLOCK_SIZE];
         conv.process(&zeros, &mut tail, [1.0, 1.0]);
@@ -986,5 +1200,36 @@ mod tests {
         assert!((bypass_gain_for(Some("-6 dB"), 1.0) - 0.5012).abs() < 1e-3);
         assert!((bypass_gain_for(Some("100"), 1.0) - 15.8489).abs() < 1e-3);
         assert_eq!(bypass_gain_for(Some("nonsense"), 1.0), 1.0);
+    }
+
+    #[test]
+    fn simulated_response_is_shorter_normalised_and_keeps_the_direct_sound() {
+        // Original response: a direct impulse plus a delayed reflection.
+        let mut time = vec![0.0f32; FFT_SIZE];
+        time[0] = 1.0;
+        time[200] = 0.5;
+        let mut re = [0.0f32; FFT_SIZE];
+        let mut im = [0.0f32; FFT_SIZE];
+        re[..BLOCK_SIZE].copy_from_slice(&time[..BLOCK_SIZE]);
+        fft(&mut re, &mut im, false);
+        let (sim_re, sim_im, parts) = simulated_response(&re[..HALF_BINS], &im[..HALF_BINS], 1, 1.0)
+            .expect("simulated response");
+        assert!(parts <= 24);
+        let mut packed = vec![0.0f32; parts * FFT_SIZE];
+        for p in 0..parts {
+            for b in 0..HALF_BINS {
+                packed[p * FFT_SIZE + 2 * b] = sim_re[p * HALF_BINS + b];
+                packed[p * FFT_SIZE + 2 * b + 1] = sim_im[p * HALF_BINS + b];
+            }
+        }
+        let desc = make_desc(CONVOLUTION, BLOCK_SIZE as u32, 1, &packed);
+        let mut conv = ConvolutionState::from_desc(&desc).expect("convolution");
+        let mut impulse = vec![0.0f32; BLOCK_SIZE];
+        impulse[0] = 1.0;
+        let mut output = vec![0.0f32; BLOCK_SIZE];
+        conv.process(&impulse, &mut output, [1.0, 1.0]);
+        assert!(output[0] > 0.2 && output[0] < 0.8, "direct sound survived: {}", output[0]);
+        assert!(output[200] > 0.05, "reflection survived: {}", output[200]);
+        assert!(output.iter().all(|s| s.is_finite()));
     }
 }

@@ -3,6 +3,25 @@
 Changes of this fork (`iceboerg00/larp-amd`) on top of [gamingwithhomie/larp](https://github.com/gamingwithhomie/larp).
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+Follow-up de áudio da 1.9.24: restaura o pós-processamento de telefones,
+rádios e alto-falantes sem trazer a estática de volta.
+
+- **Causa:** a convolução particionada herdada (FFT 2048) não fazia
+  overlap-save e descartava o Nyquist; os "efeitos simulados" anteriores
+  tentavam compensar colocando o IR na segunda metade do FFT, o que não
+  produz uma convolução causal e gerava estalos (pior em ligações, IR curto
+  e forte).
+- **Correção:** overlap-save real no `ConvolutionState`, tratamento
+  separado de DC/Nyquist no espectro empacotado e reconstrução do IR
+  simulado na primeira metade. O caminho simulado (`LARP_DSP_SIM`, ligado
+  por padrão com `audio_reverb=off`) mantém o efeito dos telefones/rádios e
+  evita a cópia seca duplicada. Detalhes e métricas em
+  [`docs/audio-efeitos-simulados-1.9.24.md`](docs/audio-efeitos-simulados-1.9.24.md).
+- **Validação:** 128 testes de `larp-hle` passando; jogo rodou sem underrun
+  nem crash; usuário confirmou o áudio bom em ligação.
+
 ## [1.9.24] – 2026-12-24
 
 Corrige os engasgos e microstutterings (visual + áudio simultâneos) identificados no `play.log` da `1.9.23` (morte permanente do pacer XeMFG após pausas/alt-tab, sobresuscrição de CPU pelo DirectStorage shield, paginação do heap de áudio APU e travamentos de `pipeline_wait=full`) e o áudio picotado/estática em baixo FPS. Zero recompilação de shaders.
