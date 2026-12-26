@@ -1,7 +1,7 @@
-# Áudio do Aetos: pós-processamento restaurado sem estalos (follow-up de 1.9.24)
+# Áudio do Aetos: pós-processamento restaurado sem estalos (1.9.25)
 
 Registro da investigação de 25/12/2026 que sucedeu ao corte de áudio da
-1.9.24. Na 1.9.24 o padrão virou `audio_reverb=off`, o que executa o
+1.9.24 e originou a release 1.9.25. Na 1.9.24 o padrão virou `audio_reverb=off`, o que executa o
 **dry bypass** do DSP. Isso resolveu estática e cortes, mas trocou dois
 problemas por outros dois:
 
@@ -82,9 +82,9 @@ o equivalente foi implementado em `modules/dsp.rs`.
 - Sem efeitos, como na 1.9.24: `LARP_DSP_SIM=0`.
 - Convolução completa (experimental): `audio_reverb=on` ou
   `LARP_DSP_CONVOLVE=1`.
-- Binário bom atual: `C:\Aetos\bin\larp.exe` (SHA-256
-  `89a2a4f8681a5524f4b9203c4bb1337930a5ef75543c6a706a9583cbfed7a03f`,
-  14 523 392 bytes), cópia em
+- Binário bom da release 1.9.25: `bin\larp.exe` (SHA-256
+  `833f0d43de1c486ed17a5645e6faa18607cb0bf22ae4d9b88ef7200d50419d07`,
+  14 523 392 bytes); cópia de validação em
   `C:\Aetos\bin\larp-overlap-sim-20261225-2222.exe`.
   Rollback da 1.9.24 oficial:
   `C:\Aetos\bin\larp-official-1.9.24-backup-20261225.exe`.

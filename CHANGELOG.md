@@ -3,7 +3,7 @@
 Changes of this fork (`iceboerg00/larp-amd`) on top of [gamingwithhomie/larp](https://github.com/gamingwithhomie/larp).
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [1.9.25] – 2026-12-25
 
 Follow-up de áudio da 1.9.24: restaura o pós-processamento de telefones,
 rádios e alto-falantes sem trazer a estática de volta.
@@ -18,7 +18,7 @@ rádios e alto-falantes sem trazer a estática de volta.
   simulado na primeira metade. O caminho simulado (`LARP_DSP_SIM`, ligado
   por padrão com `audio_reverb=off`) mantém o efeito dos telefones/rádios e
   evita a cópia seca duplicada. Detalhes e métricas em
-  [`docs/audio-efeitos-simulados-1.9.24.md`](docs/audio-efeitos-simulados-1.9.24.md).
+  [`docs/audio-efeitos-simulados-1.9.25.md`](docs/audio-efeitos-simulados-1.9.25.md).
 - **Validação:** 128 testes de `larp-hle` passando; jogo rodou sem underrun
   nem crash; usuário confirmou o áudio bom em ligação.
 
