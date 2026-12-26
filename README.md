@@ -47,9 +47,15 @@ Aetos is tuned and tested **only** on the following system (other AMD, NVIDIA, a
 | DirectStorage & `BCPack` / texture tiling streaming | ✅ Working | 4-class priority scheduler, USB BOT/UASP limiter, early background mip creation |
 | `XMA2` / Opus audio & Bink video | ✅ Working | MXCSR FTZ+DAZ denormal flush, MMCSS Pro Audio, 60 ms XMA lead buffer |
 | Gameplay, upscaling & frame generation | ✅ Playable | In-game GTA VI story mode playable with FSR / DLSS / XeSS (2x–6x) & native controller/KB+M input |
+| Render engine: **Native PC — Sistema 3 (Tequila)** | 🧪 Beta | Optional `engine = native` in the launcher; Tequila v0.7.1 D3D12 native renderer with an AMD/RDNA 2 shared-memory patch. Prepares shaders/pipelines on first use (long); Classic stays the default. See [docs/sistema-3-native-pc.md](docs/sistema-3-native-pc.md) |
 
 ## Changes Over Upstream
 
+- **Sistema 3 — Native PC renderer (Tequila v0.7.1, beta) — 1.9.26**
+  - New **Render engine** selector in the launcher (Home → Profile & recommendations): `Classic (Aetos)` (default, `bin\larp.exe`) or `Native PC - System 3 (beta)` (Tequila D3D12 native host in `bin\tequila.exe` + `bin\native\`). Saved as `engine = classic|native` in `options.ini`.
+  - Bundled Tequila v0.7.1 runtime built from commit `2dc21589`, plus the AMD/RDNA 2 patch ([docs/patches/tequila-amd-rdna2.patch](docs/patches/tequila-amd-rdna2.patch)): the shared-memory fallback that Tequila already had behind `LARP_PC_RENDER_SHARED=1` is now automatic on AMD when Windows/driver in-place memory is unavailable (on this RX 6800 XT the bundled `tequila.exe native-card` already passes with the Agility runtime present; without it the error is the missing `D3D12\D3D12Core.dll`). No hardware-check bypass; `LARP_PC_RENDER_SHARED=0` restores upstream behaviour.
+  - `launch.ps1` preflights the native host (`native-card`), maps the launcher's game folder, saves/data, cache, upscaler paths and logs to this Aetos install, and falls back to Classic when the preflight fails. First native launch prepares `native\render.pack` and `cache\pipelines\pc` (long; progress window; do not close). Generated files are never shipped.
+  - Validation, first-run timings, cache/disk notes and rebuild steps: [docs/sistema-3-native-pc.md](docs/sistema-3-native-pc.md).
 - **Frame pacing & CPU submission overhead**
   - Replaced global `heapfeed` lock contention with 256 x 4 KiB stripe locks for direct mapped VRAM writes.
   - Replaced busy-spin GPU fence wait (`+0x4FB0AD0`) with a short spin followed by Win32 `WaitOnAddress` / `WakeByAddressAll` (opt-out: `LARP_OPT_FENCE_WAIT=0`).
@@ -100,6 +106,8 @@ Aetos is distributed as a **self-contained, standalone Windows package** — no 
 2. Run `launcher.cmd`, select your game folder (`game_scarlett_master.exe`), choose your settings/mods, and click **Start game**.
 3. On systems with 16 GB RAM, `launch.ps1` automatically caps `compile_threads = max` to `4` workers to prevent shader-compile commit-limit exhaustion.
 
+**Optional: Native PC renderer (Sistema 3 — beta).** In the launcher's **Home** page, set **Render engine** to `Native PC - System 3 (beta)`, click **Save**, then **Start Game**. The first native launch prepares shaders and D3D12 pipelines on this machine (a "Tequila" progress window; tens of minutes, ~1.3 GB `render.pack` plus a pipeline cache) before the game opens; later launches reuse that cache. Choose `Classic (Aetos)` to go back. On AMD RDNA 2 the bundled patch enables Tequila's shared-memory fallback by default; on a card that still fails `native-card`, the launcher stays on Classic for that launch. Native is opt-in and was validated only on the RX 6800 XT / driver listed above — details in [docs/sistema-3-native-pc.md](docs/sistema-3-native-pc.md).
+
 **Updating an existing installation:**
 
 1. Open `launcher.cmd` — when a new release is available on GitHub, an update prompt lets you download and install it automatically in-place (preserving `data\`, `cache\`, `mods\`, `options.ini`, `settings.ini`, and `mods.ini`). You can also trigger a check manually via **Check for updates**.
@@ -131,6 +139,8 @@ cargo test -p larp-hle --lib -- dstorage:: discord::payload
 
 Output binary: `target\release\larp.exe`.
 
+The optional Native PC host (`bin\tequila.exe`, `bin\native\*`) is built separately from [recompdev/tequila](https://github.com/recompdev/tequila) v0.7.1 + `docs/patches/tequila-amd-rdna2.patch`; see [docs/sistema-3-native-pc.md](docs/sistema-3-native-pc.md) for the exact commands and file layout.
+
 ## Credits & License
 
 - [iceboerg00/larp-amd](https://github.com/iceboerg00/larp-amd) — upstream AMD fork and base (`amd-4.6.1`)
@@ -139,5 +149,6 @@ Output binary: `target\release\larp.exe`.
 - [dashdogy/MFG-Unlocker](https://github.com/dashdogy/MFG-Unlocker) (MIT) — verified XeSS 3.0.2 host-unlock architecture for XeMFG
 - [iamdopamine/Meritline](https://github.com/iamdopamine/Meritline) (MIT, Copyright (c) 2026 SumoNoir) — achievement catalog (EN / PT-BR), Gamerscore table, 54 icons, audio cues, and `progressUpdate` schema
 - [Marvisak/VIctory](https://github.com/Marvisak/VIctory) — original compatibility layer
+- [recompdev/tequila](https://github.com/recompdev/tequila) (v0.7.1, commit `2dc21589`) — Native PC D3D12 renderer ("Sistema 3"); licenses and third-party attributions are bundled under `licenses\tequila\`
 
 Licensed under **GPL-3.0-or-later**. See [LICENSE](LICENSE).

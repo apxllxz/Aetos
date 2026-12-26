@@ -10,7 +10,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$AetosVersion     = '1.9.25'
+$AetosVersion     = '1.9.26'
 $AetosRepo        = 'apxllxz/Aetos'
 $AetosReleasesApi = "https://api.github.com/repos/$AetosRepo/releases/latest"
 Add-Type -AssemblyName PresentationFramework
@@ -886,7 +886,7 @@ function Discover-Mods {
                             <Image Name="LogoImg" Width="38" Height="26" Stretch="Uniform" VerticalAlignment="Center" Margin="2,0,10,0"/>
                             <TextBlock Text="AETOS" FontSize="17" FontWeight="SemiBold" Foreground="#F6F8FC" VerticalAlignment="Center"/>
                             <Border DockPanel.Dock="Right" HorizontalAlignment="Right" CornerRadius="6" Background="#16FFFFFF" BorderBrush="#24FFFFFF" BorderThickness="1" Padding="7,2" VerticalAlignment="Center">
-                                <TextBlock Name="TxtVersionBadge" Text="1.9.25" FontSize="11" FontWeight="SemiBold" Foreground="#D4DAE6"/>
+                                <TextBlock Name="TxtVersionBadge" Text="1.9.26" FontSize="11" FontWeight="SemiBold" Foreground="#D4DAE6"/>
                             </Border>
                         </DockPanel>
                     </Border>
@@ -980,7 +980,7 @@ function Discover-Mods {
                                     </Grid.ColumnDefinitions>
                                     <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,16,0">
                                         <Border HorizontalAlignment="Left" CornerRadius="5" Background="#16FFFFFF" BorderBrush="#26FFFFFF" BorderThickness="1" Padding="8,2" Margin="0,0,0,8">
-                                            <TextBlock Text="AETOS 1.9.25 · XBOX SERIES LAYER" FontSize="10" FontWeight="SemiBold" Foreground="#B8C4D8"/>
+                                            <TextBlock Text="AETOS 1.9.26 · XBOX SERIES LAYER" FontSize="10" FontWeight="SemiBold" Foreground="#B8C4D8"/>
                                         </Border>
                                         <TextBlock Text="Grand Theft Auto VI" FontSize="22" FontWeight="Bold" Foreground="#F8FAFC"/>
                                         <TextBlock Name="TxtGpuInfo" FontSize="12" Foreground="#9EA8B8" Margin="0,4,0,12" TextWrapping="Wrap"/>
@@ -1057,6 +1057,11 @@ function Discover-Mods {
                                         <Grid.ColumnDefinitions><ColumnDefinition Width="190"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
                                         <TextBlock Text="Menu language" VerticalAlignment="Center" Foreground="#DCE0E8" FontSize="12.5"/>
                                         <ComboBox Name="CmbLang" Grid.Column="1"/>
+                                    </Grid>
+                                    <Grid Margin="0,10,0,0">
+                                        <Grid.ColumnDefinitions><ColumnDefinition Width="190"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                        <TextBlock Text="Render engine" VerticalAlignment="Center" Foreground="#DCE0E8" FontSize="12.5"/>
+                                        <ComboBox Name="CmbEngine" Grid.Column="1" ToolTip="Classic uses the Aetos larp.exe renderer. Native PC (System 3, beta) uses the Tequila D3D12 native renderer, only on an NVIDIA or AMD card that passes its start check. Native logs go to logs\tequila-native.log."/>
                                     </Grid>
                                 </StackPanel>
                             </Border>
@@ -1405,6 +1410,12 @@ $cConsole.SelectedIndex = Index-Of $consoles $console
 $cLang = $win.FindName('CmbLang')
 foreach ($i in $languages) { [void]$cLang.Items.Add($i[0]) }
 $cLang.SelectedIndex = Index-Of $languages ($(if ($gameSet.ContainsKey('language')) { $gameSet['language'] } else { 'default' }))
+
+# --- Render engine: classic Aetos larp.exe or the Tequila native D3D12 host (System 3) ---
+$engines = @(@('Classic (Aetos)', 'classic'), @('Native PC - System 3 (beta)', 'native'))
+$cEngine = $win.FindName('CmbEngine')
+foreach ($i in $engines) { [void]$cEngine.Items.Add($i[0]) }
+$cEngine.SelectedIndex = Index-Of $engines (Get-Opt 'engine' 'classic')
 
 # --- Populate Graphics page ---
 $pScreen  = $win.FindName('PanelGfxScreen')
@@ -1826,6 +1837,7 @@ function Save-Choices {
     if ($script:modItems.Count -gt 0 -or (Test-Path $modsIniFile)) { Save-ModsConfig $script:modItems }
     $fgPick = $fgs[$cFrameGen.SelectedIndex][1]
     $values = [ordered]@{
+        engine          = $engines[$cEngine.SelectedIndex][1]
         heap_first_lane = $heapOpts[$cHeap.SelectedIndex][1]
         wave_lanes      = $waveOpts[$cWave.SelectedIndex][1]
         fsr_fg_version  = $fgVerOpts[$cFgVer.SelectedIndex][1]

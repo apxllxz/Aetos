@@ -1,0 +1,144 @@
+diff --git a/apps/larp/src/native/card.rs b/apps/larp/src/native/card.rs
+index ee228900..5aa1d1be 100644
+--- a/apps/larp/src/native/card.rs
++++ b/apps/larp/src/native/card.rs
+@@ -101,9 +101,9 @@ struct Can {
+ }
+ 
+ impl Can {
+-    /// (`asks`: NVIDIA's driver is asked for the memory the processor writes, by the program itself: a card for which it says no ends that start, and the
+-    /// classic one goes on.)
+-    fn of(device: &ID3D12Device, asks: bool) -> Can {
++    /// (`in_place`: the native program can use memory the processor writes even where Windows' upload heaps are absent: NVIDIA's driver memory
++    /// when it is asked for, or AMD's shared-memory fallback, which the native host takes by default on AMD.)
++    fn of(device: &ID3D12Device, in_place: bool) -> Can {
+         /// Noughts where the device does not know the group.
+         ///
+         /// # Safety
+@@ -125,7 +125,7 @@ impl Can {
+                 rays: asked(device, D3D12_FEATURE_D3D12_OPTIONS5, D3D12_FEATURE_DATA_D3D12_OPTIONS5::default()).RaytracingTier.0,
+                 barriers: asked(device, D3D12_FEATURE_D3D12_OPTIONS12, D3D12_FEATURE_DATA_D3D12_OPTIONS12::default()).EnhancedBarriersSupported.as_bool(),
+                 in_place: asked(device, D3D12_FEATURE_D3D12_OPTIONS16, D3D12_FEATURE_DATA_D3D12_OPTIONS16::default()).GPUUploadHeapSupported.as_bool()
+-                    || asks,
++                    || in_place,
+             }
+         }
+     }
+@@ -171,7 +171,10 @@ fn find() -> Result<String, String> {
+                 continue;
+             };
+             let asks = said.VendorId == NVIDIA && std::env::var("LARP_CVV").is_ok_and(|v| v == "1");
+-            let lacks = Can::of(&device, asks).lacks();
++            // The native host (cvv.rs) falls back to ordinary memory read across PCIe on AMD unless LARP_PC_RENDER_SHARED turns it off.
++            let shared = said.VendorId == 0x1002
++                && std::env::var("LARP_PC_RENDER_SHARED").map_or(true, |v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "on"));
++            let lacks = Can::of(&device, asks || shared).lacks();
+             if lacks.is_empty() {
+                 let driver = card.CheckInterfaceSupport(&IDXGIDevice::IID).unwrap_or(0) as u64;
+                 let version: Vec<_> = (0..4).rev().map(|i| (driver >> (16 * i) & 0xffff).to_string()).collect();
+diff --git a/native/crates/tequila-pc/src/render/cvv.rs b/native/crates/tequila-pc/src/render/cvv.rs
+index 52639e59..80801700 100644
+--- a/native/crates/tequila-pc/src/render/cvv.rs
++++ b/native/crates/tequila-pc/src/render/cvv.rs
+@@ -11,6 +11,9 @@
+ //! every such card gets.)
+ //!
+ //! `LARP_PC_RENDER_GPU_UPLOAD=0` does as if Windows had none, to try this on a card that has both.
++//!
++//! On AMD cards (PCI vendor 0x1002) the ordinary-memory fallback is the default when neither Windows nor NVIDIA can provide
++//! in-place memory, so the renderer starts on them without any environment variable; `LARP_PC_RENDER_SHARED=0` turns it off.
+ use std::ffi::c_void;
+ use std::sync::OnceLock;
+ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::*};
+@@ -26,6 +29,10 @@ const CREATE_HEAP: u32 = 0x924b_e9d6;
+ const SEEN: u32 = 1;
+ /// A card shows as much without Resizable BAR.
+ const LITTLE: u64 = 256 << 20;
++/// PCI vendor id of AMD.
++const AMD: u32 = 0x1002;
++/// Vendor of the card [`there`] was last asked about, so that the heaps follow the same choice.
++static VENDOR: AtomicUsize = AtomicUsize::new(0);
+ 
+ /// `NV_HEAP_PARAMS_V1`.
+ #[repr(C)]
+@@ -49,10 +56,16 @@ pub(crate) fn ask(on: bool) {
+     ASKED.store(on, Relaxed);
+ }
+ 
+-/// Whether ordinary memory will do where there is none of the card's (`LARP_PC_RENDER_SHARED=1`).
+-fn shared() -> bool {
+-    static SHARED: OnceLock<bool> = OnceLock::new();
+-    *SHARED.get_or_init(|| std::env::var("LARP_PC_RENDER_SHARED").is_ok_and(|v| matches!(v.trim(), "1" | "on")))
++/// What `LARP_PC_RENDER_SHARED` says: `Some(true|false)` when it is set, `None` when it is not.
++fn shared_setting() -> Option<bool> {
++    static SHARED: OnceLock<Option<bool>> = OnceLock::new();
++    *SHARED.get_or_init(|| std::env::var("LARP_PC_RENDER_SHARED").ok().map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "on")))
++}
++
++/// Whether ordinary memory will do where there is none of the card's: asked for with `LARP_PC_RENDER_SHARED=1`, or by
++/// default on AMD cards where neither Windows' heaps nor NVIDIA's driver can provide it.
++fn shared_on() -> bool {
++    shared_setting().unwrap_or(VENDOR.load(Relaxed) == AMD as usize)
+ }
+ 
+ /// What Windows says of such heaps on this card.
+@@ -69,6 +82,7 @@ pub(super) fn by_windows(device: &ID3D12Device) -> bool {
+ 
+ /// Whether the processor can write this card's memory in place: by Windows, or by its driver if it is NVIDIA's.
+ pub(super) fn there(device: &ID3D12Device, vendor: u32) -> bool {
++    VENDOR.store(vendor as usize, Relaxed);
+     if by_windows(device) {
+         if ASKED.load(Relaxed) {
+             tracing::info!("nvapi_cvv: not needed, Windows has memory of this card the processor writes in place");
+@@ -78,10 +92,15 @@ pub(super) fn there(device: &ID3D12Device, vendor: u32) -> bool {
+     if by_driver(device, vendor) {
+         return true;
+     }
+-    if shared() {
+-        tracing::warn!("PC renderer: the processor cannot write this card's memory in place: ordinary memory stands in for it, which the card reads slowly (LARP_PC_RENDER_SHARED=1)");
++    let shared = shared_on();
++    if shared {
++        if shared_setting().is_none() && vendor == AMD {
++            tracing::warn!("PC renderer: the processor cannot write this AMD card's memory in place: ordinary memory stands in for it, which the card reads slowly (automatic on AMD; LARP_PC_RENDER_SHARED=0 turns it off)");
++        } else {
++            tracing::warn!("PC renderer: the processor cannot write this card's memory in place: ordinary memory stands in for it, which the card reads slowly (LARP_PC_RENDER_SHARED=1)");
++        }
+     }
+-    shared()
++    shared
+ }
+ 
+ fn by_driver(device: &ID3D12Device, vendor: u32) -> bool {
+@@ -106,7 +125,7 @@ fn by_driver(device: &ID3D12Device, vendor: u32) -> bool {
+ 
+ /// Whether heaps can be had, by whichever way the card was chosen with.
+ pub(super) fn has(device: &ID3D12Device) -> bool {
+-    MAKES.get().is_some() || by_windows(device) || shared()
++    MAKES.get().is_some() || by_windows(device) || shared_on()
+ }
+ 
+ /// For tests: with `LARP_PC_RENDER_GPU_UPLOAD=0` all of them try the driver's.
+@@ -123,7 +142,13 @@ fn enough(all: u64) -> bool {
+ 
+ /// What a player whose card has none of it could do.
+ pub(super) fn advice(vendor: u32) -> &'static str {
+-    if vendor == NVIDIA && !ASKED.load(Relaxed) { "; if it is on, `nvapi_cvv = on` in settings.ini gets it from NVIDIA's driver" } else { "" }
++    if vendor == NVIDIA && !ASKED.load(Relaxed) {
++        "; if it is on, `nvapi_cvv = on` in settings.ini gets it from NVIDIA's driver"
++    } else if vendor == AMD {
++        "; on AMD, enable Resizable BAR in the firmware, or let the slower shared-memory fallback stand in (LARP_PC_RENDER_SHARED=1, on by default)"
++    } else {
++        ""
++    }
+ }
+ 
+ /// How much of the card's memory the driver shows the processor. From here on it can make heaps of it.
+@@ -167,7 +192,7 @@ pub(super) fn heap(device: &ID3D12Device, desc: &D3D12_HEAP_DESC) -> Result<ID3D
+     }
+     let desc = D3D12_HEAP_DESC { Properties: BESIDE, ..*desc };
+     let Some(makes) = MAKES.get() else {
+-        return if shared() { windows_own(device, &desc) } else { Err("the processor cannot write this card's memory in place (resizable BAR is off)".into()) };
++        return if shared_on() { windows_own(device, &desc) } else { Err("the processor cannot write this card's memory in place (resizable BAR is off)".into()) };
+     };
+     by_nvidia(*makes, device, &desc).or_else(|why| {
+         // (What the processor sees of the card may be used up. The game goes on, slower.)

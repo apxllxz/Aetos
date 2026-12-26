@@ -3,7 +3,10 @@
 Changes of this fork (`iceboerg00/larp-amd`) on top of [gamingwithhomie/larp](https://github.com/gamingwithhomie/larp).
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [1.9.26] – 2026-12-26
+
+Sistema 3: renderizador **Native PC da Tequila** (beta, opcional) integrado ao
+launcher, com patch para AMD/RDNA 2; e correção do mojibake do launcher.
 
 ### Corrigido — Launcher (textos corrompidos / mojibake)
 
@@ -27,6 +30,62 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `LAUNCHER_RENDERED_OK`; teste ponta a ponta com `launcher.ps1` sem BOM
   confirmou que `launcher.cmd` apenas com `start … -File` agora repara o
   arquivo e a janela abre correta.
+
+### Sistema 3 — Native PC (Tequila) [beta, opt-in]
+
+- **O que entra:** renderizador nativo de PC da
+  [recompdev/tequila](https://github.com/recompdev/tequila) `v0.7.1`
+  (commit base `2dc2158901de419991d1d2c8ff8d1de4b51bab73`), construído do
+  zero para este ambiente: `bin\tequila.exe` (host raiz) + `bin\native\`
+  (`tequila_native.dll`, `tequila-native.exe`) + `D3D12\D3D12Core.dll`
+  (Agility SDK 1.620.2, já usado pelo Aetos) + licenças/atribuições em
+  `licenses\tequila\`.
+- **Launcher:** novo seletor **Render engine** na Home →
+  `Classic (Aetos)` (padrão, `bin\larp.exe`) ou
+  `Native PC - System 3 (beta)` (`bin\tequila.exe`), salvo em `options.ini`
+  como `engine = classic|native`. `launch.ps1` ganhou a chave `engine`
+  (validada), pré-voo com `tequila.exe native-card`, mapeamento de pasta do
+  jogo/`data`/`cache`/upscalers/logs e **fallback automático para Classic**
+  quando o pré-voo falha. Se o host nativo falhar depois do pré-voo, a
+  execução sai com o código dele (não há segundo fallback).
+- **Patch AMD/RDNA 2:** `docs/patches/tequila-amd-rdna2.patch` (2 arquivos,
+  +43/−15) — o fallback de memória compartilhada que a Tequila já tinha via
+  `LARP_PC_RENDER_SHARED=1` passa a ser automático em AMD (`0x1002`) quando
+  o Windows/driver não oferece memória in-place (Resizable BAR desligado,
+  outro Windows, ou `LARP_PC_RENDER_GPU_UPLOAD=0` forçando o teste); é o
+  renderizador (`cvv.rs`) que deixa de exigir in-place, enquanto o
+  `native-card` (`card.rs`) continua consultando os recursos reais da placa.
+  Nesta RX 6800 XT o `native-card` oficial já passa desde que
+  `D3D12\D3D12Core.dll` esteja ao lado do executável (sem a DLL o erro é
+  `no card: ... makes no Direct3D 12 device ...`). Em NVIDIA nada muda.
+  `LARP_PC_RENDER_SHARED=0` desliga o fallback; não há bypass de bindless,
+  tiles, mesh shaders nem ray tracing tier.
+- **Primeiro uso:** o host nativo prepara `native\render.pack` (shaders,
+  ~1,26 GB) e compila os pipelines D3D12 em `cache\pipelines\pc\` com janela
+  de progresso "Tequila" (dezenas de minutos; só na primeira vez). Os
+  arquivos gerados não são distribuídos; Classic continua funcionando sem
+  eles.
+- **Validação:** nesta RX 6800 XT 16 GB (driver 32.0.21045.35002) o
+  `native-card` oficial já aceita a placa com `D3D12\D3D12Core.dll` presente,
+  e também com `LARP_PC_RENDER_GPU_UPLOAD=0` e com `LARP_PC_RENDER_SHARED=0`;
+  com o patch os três casos seguem aceitos. Builds nativo e do host raiz
+  (`--features native-pack`), preparação completa da Tequila stock v0.7.1,
+  adoção de `render.pack`/cache existentes e execução do host nativo pelo
+  launcher foram medidas nesta máquina: preparação stock em 61 min (13m43s +
+  ~46,7 min), pack/cache reaproveitados, recompilação nativa do Aetos em
+  42,9 min e jogo aberto na tela de seleção de conta a 60,0 fps (24.000
+  quadros / 406 s, 0 panics, após mais ~5 min de pipelines sob demanda).
+  Números completos e limites em
+  `docs/sistema-3-native-pc.md` (seção "Validação").
+- **Limites conhecidos:** beta; validado apenas em RX 6800 XT 16 GB / driver
+  32.0.21045.35002 / Windows 11. O fallback compartilhado pode ser mais lento
+  que memória in-place (Resizable BAR). O patch não garante desempenho nem
+  funcionamento em outras placas. O launcher limpa variáveis `LARP_*` ao
+  iniciar o host nativo, então overrides de diagnóstico (`LARP_PC_RENDER_*`)
+  valem ao executar `tequila.exe` diretamente.
+- **Documentação:** [docs/sistema-3-native-pc.md](docs/sistema-3-native-pc.md)
+  (arquitetura, arquivos, primeiro uso, cache/disco, patch, rebuild, logs,
+  troubleshooting e rollback).
 
 ## [1.9.25] – 2026-12-25
 

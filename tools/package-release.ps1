@@ -1,4 +1,7 @@
 # Packages a self-contained Aetos Windows release archive (no external base zip required).
+# Includes the System 3 (Tequila Native PC) runtime binaries and third-party licenses.
+# Machine-generated native files (render.pack, render.pipelines, native\tequila.exe,
+# prepared.txt, cache) are never packaged.
 # Usage:
 #   powershell -NoProfile -ExecutionPolicy Bypass -File tools\package-release.ps1 -Version 1.5
 param(
@@ -6,7 +9,8 @@ param(
     [string]$Version,
     [string]$BinaryPath = "target\release\larp.exe",
     [string]$RuntimeBinDir = "C:\Aetos\bin",
-    [string]$OutDir = "dist-release"
+    [string]$OutDir = "dist-release",
+    [string]$TequilaLicensesDir = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -19,6 +23,10 @@ if (-not (Test-Path $BinaryPath)) {
 if (-not (Test-Path $RuntimeBinDir)) {
     throw "RuntimeBinDir not found: $RuntimeBinDir"
 }
+$runtimeRoot = Split-Path -Parent $RuntimeBinDir
+if (-not $TequilaLicensesDir) {
+    $TequilaLicensesDir = Join-Path $runtimeRoot "licenses\tequila"
+}
 $declaredVersion = (Get-Content -Raw "version.txt").Trim()
 if ($declaredVersion -ne $Version) {
     throw "version.txt says '$declaredVersion' but packaging was asked for '$Version'"
@@ -28,9 +36,27 @@ if (-not $binaryText.Contains($Version) -or $binaryText.Contains("aetos-$Version
     throw "larp.exe does not cleanly embed version '$Version' (rebuild both version build scripts after updating version.txt)"
 }
 
+# System 3 (Tequila Native PC) runtime. Only binaries and licenses are shipped;
+# the game-derived pack/pipelines and the pipeline cache are made on first run.
+$tequilaFiles = @(
+    "tequila.exe",
+    "native\tequila_native.dll",
+    "native\tequila-native.exe",
+    "native\D3D12\D3D12Core.dll"
+)
+foreach ($rel in $tequilaFiles) {
+    $src = Join-Path $RuntimeBinDir $rel
+    if (-not (Test-Path -LiteralPath $src -PathType Leaf)) {
+        throw "Missing native PC (System 3) runtime file: $src"
+    }
+}
+if (-not (Test-Path -LiteralPath $TequilaLicensesDir -PathType Container)) {
+    throw "Missing Tequila licenses directory: $TequilaLicensesDir"
+}
+
 $stage = Join-Path $OutDir "Aetos-$Version-win64"
 $stageBin = Join-Path $stage "bin"
-if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
+if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
 New-Item -ItemType Directory -Force $stage, $stageBin | Out-Null
 
 # 1. Core Aetos scripts & branding from repo
@@ -40,6 +66,25 @@ Copy-Item "tools\dist\bin\*.ps1" $stageBin -Force
 Copy-Item "tools\launcher.ps1" (Join-Path $stageBin "launcher.ps1") -Force
 Copy-Item "assets\aetos-logo.png" (Join-Path $stageBin "aetos-logo.png") -Force
 Copy-Item "assets\aetos-logo.ico" (Join-Path $stageBin "aetos-logo.ico") -Force
+
+# System 3 (Tequila Native PC): host, native renderer, maker and Agility runtime.
+foreach ($rel in $tequilaFiles) {
+    $dst = Join-Path $stageBin $rel
+    New-Item -ItemType Directory -Force (Split-Path -Parent $dst) | Out-Null
+    Copy-Item -LiteralPath (Join-Path $RuntimeBinDir $rel) -Destination $dst -Force
+}
+$generated = @("native\render.pack", "native\render.pipelines", "native\prepared.txt", "native\tequila.exe", "cache")
+foreach ($rel in $generated) {
+    if (Test-Path -LiteralPath (Join-Path $stageBin $rel)) {
+        throw "Machine-generated native file would be packaged in a release: bin\$rel"
+    }
+}
+$stageTequilaLicenses = Join-Path $stage "licenses\tequila"
+New-Item -ItemType Directory -Force $stageTequilaLicenses | Out-Null
+Copy-Item -Path (Join-Path $TequilaLicensesDir "*") -Destination $stageTequilaLicenses -Force -Recurse
+$stageDocs = Join-Path $stage "docs"
+New-Item -ItemType Directory -Force $stageDocs | Out-Null
+Copy-Item "docs\sistema-3-native-pc.md" (Join-Path $stageDocs "sistema-3-native-pc.md") -Force
 
 # launcher.cmd runs Windows PowerShell 5.1, which reads BOM-less scripts using
 # the system ANSI code page. Keep the UTF-8 BOM and reject a build whose UI

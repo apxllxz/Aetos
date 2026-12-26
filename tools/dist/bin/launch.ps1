@@ -1,4 +1,4 @@
-# Starts the game with the program in this folder, in its window, and waits for it to end. Started by
+﻿# Starts the game with the program in this folder, in its window, and waits for it to end. Started by
 # series-x.cmd (the game sees an Xbox Series X) and series-s.cmd (which passes -SeriesS); both hand on
 # -Intro, which keeps the game's intro video.
 #
@@ -19,7 +19,7 @@ if (-not (Test-Path $title)) { throw "no game at ${title}: run configure.cmd aga
 
 # options.ini: `key = value` lines, `;` starts a comment. A key left out keeps the value below.
 $ini = Join-Path $here 'options.ini'
-$opt = @{ frame_rate = 'default'; stream_budget = 'default'; wave_lanes = 'default'; darner_mouse = 'default'; fsr_fg_version = 'default'; gpu_debug = 'on'; mesh_counts = 'default'; heap_first_lane = 'default'; audio_gain = 'default'; audio_reverb = 'off'; byte_views = 'default'; shader_replace = 'on' ; pipeline_wait = 'full'; cpu_cores = 'fast'; compile_threads = 'max'; leave_out = 'none'; fg_hudless = 'on'; heap_nonuniform = 'default'; no_live_quads = 'default'; amd_leave_out = 'default'; defer_discards = 'off'; pipeline_hold = 'all'; fg_proxy = 'off'; antilag2 = 'menu'; xess_fg = 'off'; game_taa = 'auto'; prompts = 'auto'; bindings_only = 'off'; frame_latency_wait = 'off'; frame_spin_us = '0'; pipeline_heavy_cap = 'off'; pipeline_heavy_bytes = 'default'; async_compute = 'off' }
+$opt = @{ frame_rate = 'default'; stream_budget = 'default'; wave_lanes = 'default'; darner_mouse = 'default'; fsr_fg_version = 'default'; gpu_debug = 'on'; mesh_counts = 'default'; heap_first_lane = 'default'; audio_gain = 'default'; audio_reverb = 'off'; byte_views = 'default'; shader_replace = 'on' ; pipeline_wait = 'full'; cpu_cores = 'fast'; compile_threads = 'max'; leave_out = 'none'; fg_hudless = 'on'; heap_nonuniform = 'default'; no_live_quads = 'default'; amd_leave_out = 'default'; defer_discards = 'off'; pipeline_hold = 'all'; fg_proxy = 'off'; antilag2 = 'menu'; xess_fg = 'off'; game_taa = 'auto'; prompts = 'auto'; bindings_only = 'off'; frame_latency_wait = 'off'; frame_spin_us = '0'; pipeline_heavy_cap = 'off'; pipeline_heavy_bytes = 'default'; async_compute = 'off'; engine = 'classic' }
 if (Test-Path $ini) {
     foreach ($line in Get-Content $ini) {
         $t = ($line -replace '[;#].*$', '').Trim()
@@ -127,6 +127,67 @@ if ($opt['shader_replace'] -notin 'on', 'off', 'pr1029') {
 }
 if ($opt['async_compute'] -notin 'on', 'off', 'direct') {
     throw "${ini}: async_compute is on, off or direct, not $($opt['async_compute'])"
+}
+if ($opt['engine'] -notin 'classic', 'native') {
+    throw "${ini}: engine is classic or native, not $($opt['engine'])"
+}
+
+# --- Native PC (System 3): the Tequila D3D12 native host bundled in bin\ ---
+# engine = native selects the native renderer; engine = classic (default) stays on the Aetos larp.exe path below.
+# The native host uses this package's game folder, saves/data and logs. If it cannot start here (files missing,
+# or its adapter check refuses the card), this same launch continues on the classic path. Its first run also
+# builds native\render.pack from the game (about 1.3 GB, once); progress shows in a "Tequila" window.
+if ($opt['engine'] -eq 'native') {
+    $logs = Join-Path $here 'logs'
+    New-Item -ItemType Directory -Force $logs | Out-Null
+    $nativeExe = Join-Path $bin 'tequila.exe'
+    $missing = [System.Collections.Generic.List[string]]::new()
+    if (-not (Test-Path -LiteralPath $nativeExe -PathType Leaf)) { $missing.Add('bin\tequila.exe') }
+    foreach ($need in 'D3D12\D3D12Core.dll', 'native\tequila_native.dll', 'native\tequila-native.exe', 'native\D3D12\D3D12Core.dll') {
+        if (-not (Test-Path -LiteralPath (Join-Path $bin $need) -PathType Leaf)) { $missing.Add("bin\$need") }
+    }
+    $cardProbe = ''
+    if ($missing.Count -eq 0) {
+        $oldEap = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        Push-Location $bin
+        try { $cardProbe = (& $nativeExe native-card 2>&1 | Out-String).Trim(); $cardCode = $LASTEXITCODE }
+        finally { Pop-Location; $ErrorActionPreference = $oldEap }
+        if ($cardCode -ne 0 -or $cardProbe -notmatch '(?m)^\s*card:\s') {
+            $missing.Add('native-card: ' + (($cardProbe -replace '\s+', ' ')).Trim())
+        }
+    }
+    if ($missing.Count -gt 0) {
+        Write-Host ("native: cannot start on this PC ({0}); using the Aetos classic renderer for this launch." -f ($missing -join '; '))
+    } else {
+        Get-ChildItem env:LARP_* -ErrorAction SilentlyContinue | ForEach-Object { Remove-Item "env:$($_.Name)" }
+        Get-ChildItem env:AETOS_* -ErrorAction SilentlyContinue | ForEach-Object { Remove-Item "env:$($_.Name)" }
+        $env:LARP_ENGINE = 'native'
+        $env:LARP_GAME_DIR = $gameDir
+        $env:LARP_DATA_DIR = Join-Path $here 'data'
+        $env:LARP_CACHE_DIR = Join-Path $here 'cache'
+        $env:LARP_FSR_PATH = Join-Path $bin 'fsr'
+        $env:LARP_DLSS_PATH = Join-Path $bin 'dlss'
+        if (Test-Path -LiteralPath (Join-Path $bin 'xess')) { $env:LARP_XESS_PATH = Join-Path $bin 'xess' }
+        $env:LARP_LOG_FILE = Join-Path $logs 'tequila.log'
+        New-Item -ItemType Directory -Force $env:LARP_DATA_DIR, $env:LARP_CACHE_DIR, $logs | Out-Null
+        $nargs = @('run', "`"$title`"", '--execute')
+        if ($SeriesS) { $nargs += @('--console', 'series-s') }
+        if ($opt['stream_budget'] -ne 'default') { $nargs += @('--stream-budget', $opt['stream_budget']) }
+        $nargs += '--'
+        if (-not $Intro) { $nargs += '-skipToIIS' }
+        $nlog = Join-Path $logs 'native.log'
+        Write-Host ("engine: Native PC (Tequila System 3, D3D12) - {0}" -f $cardProbe)
+        Write-Host "game: $title, as an Xbox Series $(if ($SeriesS) { 'S' } else { 'X' })"
+        Write-Host "log:  $nlog (game log: $(Join-Path $logs 'tequila-native.log'))"
+        Set-Location $here
+        $np = Start-Process -FilePath $nativeExe -ArgumentList $nargs -WorkingDirectory $bin -NoNewWindow -PassThru -RedirectStandardOutput $nlog -RedirectStandardError "$nlog.err"
+        $null = $np.Handle
+        $np.WaitForExit()
+        if (Test-Path -LiteralPath "$nlog.err") { Get-Content -LiteralPath "$nlog.err" | Add-Content -LiteralPath $nlog; Remove-Item -LiteralPath "$nlog.err" -ErrorAction SilentlyContinue }
+        Write-Host "exit $($np.ExitCode)"
+        exit $np.ExitCode
+    }
 }
 
 # Intel XeSS frame generation: Intel's own SDK release, fetched once into bin\xess when xess_fg asks for it
