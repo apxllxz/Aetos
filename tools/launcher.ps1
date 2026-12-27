@@ -6,7 +6,8 @@ param(
     [switch]$NoStart,
     [int]$Tab = 0,
     [switch]$SelfTest,
-    [switch]$TestUpdateModal
+    [switch]$TestUpdateModal,
+    [switch]$Companion
 )
 
 $ErrorActionPreference = 'Stop'
@@ -1970,6 +1971,7 @@ $win.FindName('BtnSave').Add_Click({
     [System.Windows.MessageBox]::Show('Settings and mod load order saved.', 'Aetos') | Out-Null
 })
 $win.FindName('BtnStart').Add_Click({
+    if ($script:companionMode) { Hide-AetosOverlay; return }
     Save-Choices
     $dir = if (Test-Path $gameDirFile) { (Get-Content $gameDirFile -TotalCount 1).Trim() } else { '' }
     if (-not $dir -or -not (Test-Path (Join-Path $dir 'game_scarlett_master.exe'))) {
@@ -2801,6 +2803,10 @@ Render-PlaytimeWidget
 Render-AchievementsUi
 if ($firstRun) { Set-Recommended } else { Sync-Picture 'start' }
 if ($Tab -ge 0 -and $Tab -lt $pages.Count) { Select-Tab $Tab }
+if ($Companion) {
+    . (Join-Path $PSScriptRoot 'aetos-companion.ps1')
+    Initialize-AetosCompanion
+}
 if ($SelfTest) {
     $win.Add_ContentRendered({ Write-Host "LAUNCHER_RENDERED_OK"; $win.Close() })
 } elseif ($TestUpdateModal) {
@@ -2820,7 +2826,7 @@ if ($SelfTest) {
         }
         $win.Close()
     })
-} else {
+} elseif (-not $Companion) {
     $win.Add_ContentRendered({ Start-UpdateCheck -manual $false })
 }
 

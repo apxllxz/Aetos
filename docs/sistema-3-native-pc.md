@@ -26,6 +26,8 @@ placas AMD (ver abaixo).
 ```
 Aetos\
   bin\
+    launcher.ps1              Aetos Launcher (no modo nativo também sobe oculto como companion F9/F10)
+    aetos-companion.ps1       companion do modo nativo: HUD F9 Aetos, atalhos globais F9/F10 e marca da janela
     tequila.exe               host raiz da Tequila (recompilado com o patch AMD)
     D3D12\D3D12Core.dll       runtime D3D12 Agility SDK 1.620.2 (o mesmo já usado pelo Aetos)
     native\
@@ -40,6 +42,7 @@ Aetos\
   logs\tequila.log            log do host raiz
   logs\native.log             saída de console do host nativo
   logs\tequila-native.log     log do renderizador nativo (também em logs\)
+  logs\companion.log          log do companion (F9/F10, estado, início/fim)
 ```
 
 `render.pack`, `render.pipelines`, `.from` e `missing.txt` são **arquivos
@@ -84,6 +87,56 @@ launcher (ou `engine = classic` no `options.ini`).
 Detalhes de como o `launch.ps1` foi alterado estão no diff
 `tools/dist/bin/launch.ps1` (bloco `Native PC (System 3)`); a seleção na UI
 está em `tools/launcher.ps1` (`CmbEngine`, `$engines`, `Save-Choices`).
+
+### Companion Aetos no modo nativo: F9 e F10 continuam sendo do Aetos
+
+O renderizador nativo da Tequila traz o próprio HUD (F9) e o próprio menu
+(F10) desenhados dentro do swapchain D3D12, com a cara e as chaves da
+Tequila. Em vez de reescrever esse overlay ou remover os atalhos dele, o
+`launch.ps1` sobe o **Aetos companion** junto com o host nativo:
+
+```
+powershell -NoProfile -ExecutionPolicy Bypass -STA -File bin\launcher.ps1 -Companion
+```
+
+- O companion é o **próprio Aetos Launcher** (mesma janela, mesmas 6 abas,
+  mesmos arquivos): ele nasce oculto, registra **F10** e **F9** como atalhos
+  globais (`RegisterHotKey`) e renomeia a janela do jogo para
+  `Americas · AETOS Native PC — System 3` com o ícone do Aetos.
+- **F10** mostra/esconde o Aetos Launcher real por cima do jogo. Com o
+  overlay aberto, os botões viram **Voltar ao jogo (F10)** (tanto o do herói
+  quanto o Start Game) e apenas escondem a janela; não reiniciam o jogo.
+  Abas, Save, backup, atualização e conquistas são os mesmos do Classic.
+- **F9** alterna o HUD Aetos: oculto → **Compact** (fps, ms/frame, draws,
+  RAM do processo, VRAM) → **Expandido** (também longest frame, processo,
+  renderizador e idade do log) → oculto. Os números vêm do
+  `logs\tequila-native.log` (linhas de `tequila_pc::render::frames` e
+  `larp_gpu::host`), atualizados a cada 0,5 s; o rodapé mostra
+  `NATIVE PC · SYSTEM 3` e `AETOS 1.9.26`.
+- **Por que os F9/F10 da Tequila não aparecem junto:** o renderizador nativo
+  trata F9/F10 por `WM_KEYDOWN` na janela do jogo. Enquanto o companion detém
+  `F9`/`F10` com `RegisterHotKey`, o Windows entrega esses keys como
+  `WM_HOTKEY` ao companion e não como `WM_KEYDOWN` à janela focada, então o
+  overlay da Tequila não abre. Se o registro falhar (outro programa já usa
+  os atalhos), o `logs\companion.log` mostra `hotkeys F10=False F9=False` e o
+  F9/F10 nativo da Tequila volta a responder; feche o programa que os ocupa.
+- **Configurações compartilhadas:** o companion lê/grava os mesmos
+  `data\7952987A\settings.ini` (Picture/Untested/etc.), `options.ini`,
+  `mods.ini`, `bindings.ini` e conquistas do Aetos. Antes de iniciar o host
+  nativo, o `launch.ps1` passou a traduzir `frame_rate` → `LARP_FRAME_RATE`,
+  `darner_mouse` → `LARP_MNK` e a copiar as 20 teclas de controle de
+  `bindings.ini` para `bin\native\bindings.ini` (o nativo usa o mesmo nome
+  `MoveUp` etc., mas tem um arquivo próprio e mais chaves; as demais são
+  preservadas). O console (`Series S`) e o `stream_budget` já eram passados.
+- Quando o host nativo termina, o companion fecha sozinho
+  (`native host ended; closing companion`); se o companion morrer antes,
+  `launch.ps1` encerra o processo ao final do jogo.
+- **Limites desta beta:** o F10 é uma janela WPF por cima do jogo (não é
+  desenhado dentro do swapchain nativo); o jogo nativo mantém a tela de
+  preparação/splash e os créditos da Tequila antes do menu; e a lista de mods
+  ainda não é traduzida para o leitor do nativo (o Classic continua lendo
+  `mods.ini` + `mods\` normalmente). O HUD de progresso de conquistas dentro
+  do jogo é do HLE clássico e não aparece no renderizador nativo.
 
 ## Primeiro uso: preparação (uma vez por máquina/placa)
 
@@ -320,3 +373,66 @@ Execução limpa em `D:\tequila-test\app` (`run --execute --console series-x
   42,9 minutos da recompilação nativa do Aetos foram medidos separadamente:
   numa instalação nova, sem pack/cache aproveitados, espere **as duas coisas**
   (mais a compilação sob demanda na tela de conta).
+
+### Companion Aetos no modo nativo — F9/F10 (26/12, rodada de correção)
+
+- Testado com o host nativo real (`C:\Aetos\bin\tequila.exe`, PID 36820) e
+  `bin\launcher.ps1 -Companion` (PID 35240). `logs\companion.log`:
+  `hotkeys F10=True F9=True hwnd=2559730`, `companion ready (hidden; F10 =
+  control centre, F9 = telemetry)`; título da janela do jogo mudou para
+  `Americas · AETOS Native PC — System 3` (ícone do Aetos).
+- **F10:** mostra/esconde a janela real do Aetos Launcher (6 abas, Save,
+  backup, conquistas; botões `Voltar ao jogo (F10)` no herói e no rodapé).
+  Captura: `C:\Aetos\logs\_diag_shots\native_f10_overlay.png`. Invoke no
+  `BtnStart` fechou o overlay (`F10 overlay hidden`).
+- **F9:** janela `AETOS F9` 352×187 criada e alternada
+  (`F9 HUD state 1` em `companion.log`), mostrando `AETOS / F9 · COMPACT`,
+  `60.0 fps`, `16.7 ms`, `11 draws/frame`, RAM/VRAM, `NATIVE PC · SYSTEM 3`
+  e `AETOS 1.9.26` (captura `native_f9_hud.png`). A primeira captura expôs
+  `RAM · game1,0 GB` / `VRAM · card2926 MiB` colados; as DockPanels ganharam
+  `LastChildFill="False"` (corrigido no XAML; **essa correção de layout não
+  foi re-capturada nesta rodada**).
+- **Como foi exercitado:** os atalhos globais foram acionados via
+  `WM_HOTKEY` para o HWND do companion (`PostMessage` 0x0312, id 0xAEF0/F9),
+  pois o CUA não pode capturar a janela D3D12 nativa deste app; teclado
+  físico F9/F10 no nativo **não** foi testado. O F9/F10 do renderizador
+  Tequila escuta `WM_KEYDOWN` na janela do jogo; com o companion detendo os
+  atalhos globais (`RegisterHotKey`), esses eventos não chegam à janela.
+- O jogo do teste ficou na tela de carregamento/seletor de conta do host
+  nativo durante a janela observada (8.700 quadros em 150 s, 0 panics); a
+  validação do companion cobre identidade da janela, F9, F10, Save/Start e
+  encerramento (`native host ended; closing companion`), não uma sessão de
+  gameplay longa. Ao fechar o host, o companion encerrou junto.
+- Sem `Native PC` no jogo, o F10 abre a mesma janela do launcher (não é um
+  menu desenhado no swapchain); o splash/preparação e os créditos iniciais
+  continuam os da Tequila. `frame_rate`/`darner_mouse` e as 20 teclas de
+  `bindings.ini` são levados ao nativo pelo `launch.ps1` (seção acima).
+
+### Classic restaurado — `larp.exe` 1.9.26 e F9/F10 do HLE
+
+- **Causa do Classic "virar Tequila":** `bin\larp.exe` havia sido
+  substituído por um `larp.exe` de worktree da Tequila (14.841.600 B,
+  `sha256 7FBBC05F…`). O backup genuíno 1.9.25
+  (`bin\larp.exe.bak-before-1.9.26-20261226`, 14.523.392 B,
+  `sha256 833F0D43…`) foi restaurado, e o jogo voltou a abrir com
+  `Americas | Aetos 60 fps…` e F9 `AETOS 1.9.25`.
+- Em seguida o `larp.exe` 1.9.26 foi reconstruído do repositório
+  (`cargo build --release -p larp`, `RUSTFLAGS=-C target-cpu=x86-64-v3`,
+  `AETOS_VERSION=1.9.26`): 14.844.928 B,
+  `sha256 1730ab34b09133d14f39ea7ff1de1eb692cdcd7ae8a478f89fb9a4c42af46cef`,
+  `--version` → `Aetos 1.9.26`; instalado em `C:\Aetos\bin\larp.exe`
+  (o 1.9.25 genuíno permanece em `bin\larp.exe.bak-1.9.25-genuine`).
+- **Teste pelo launcher com `engine = classic`** (`options.ini`):
+  `Start Game` subiu `larp.exe` 1.9.26; título
+  `Americas | Aetos 63 fps 15.9 ms/frame 11 draws/frame`; **F10** abriu o
+  menu de vidro real do Aetos (`AETOS 1.9.26`, `Picture`, `Untested`,
+  `Discord`, `Mods`, `Achievements`; `Language`, `Resolution`, etc.) e **F9**
+  mostrou o HUD expandido `AETOS 1.9.26`. Captura dos dois juntos:
+  `C:\Aetos\logs\_diag_shots\classic_126_afterF10.png`. `play.log` sem
+  erros; jogo rodando a ~60 fps. A `options.ini` foi devolvida para
+  `engine = classic` (padrão original).
+- `tools\package-release.ps1 -Version 1.9.26` com o binário reconstruído
+  passou no guard de versão e gerou o zip de teste (176.657.897 B) com
+  `bin\aetos-companion.ps1`, `launch.ps1`/`launcher.ps1` idênticos aos do
+  repositório e `bin\larp.exe` com o sha acima. O zip final fica em
+  `dist-release\` e tem `SHA256SUMS.txt`.

@@ -31,6 +31,25 @@ launcher, com patch para AMD/RDNA 2; e correção do mojibake do launcher.
   confirmou que `launcher.cmd` apenas com `start … -File` agora repara o
   arquivo e a janela abre correta.
 
+### Corrigido — Classic (Aetos) de volta ao binário do Aetos
+
+- **Sintoma:** depois do primeiro teste do modo nativo, o Classic passou a
+  abrir com a identidade da Tequila (`Americas | larp ...`, splash e teclas
+  do renderizador nativo) em vez do HLE do Aetos.
+- **Causa:** o `bin\larp.exe` instalado havia sido trocado por um binário
+  `larp.exe` de uma worktree de pesquisa da Tequila (14.841.600 B,
+  `sha256 7FBBC05F…`, 19h46 de 26/12), não pelo `larp.exe` do Aetos. O
+  `launch.ps1`, o launcher, `options.ini`, `settings.ini` e as conquistas
+  não foram alterados pelo teste do nativo.
+- **Correção:** restaurado o Aetos 1.9.25 genuíno a partir do backup
+  `bin\larp.exe.bak-before-1.9.26-20261226` (14.523.392 B,
+  `sha256 833F0D43…`); título voltou a `Americas | Aetos 60 fps…` e o F9
+  compacto/expandido do Aetos voltou a aparecer. Em seguida o `larp.exe`
+  1.9.26 foi reconstruído do repositório (`cargo build --release -p larp`,
+  `RUSTFLAGS=-C target-cpu=x86-64-v3`, `AETOS_VERSION=1.9.26`) e instalado
+  em `bin\larp.exe`; o backup 1.9.25 continua ao lado
+  (`bin\larp.exe.bak-1.9.25-genuine`).
+
 ### Sistema 3 — Native PC (Tequila) [beta, opt-in]
 
 - **O que entra:** renderizador nativo de PC da
@@ -48,6 +67,20 @@ launcher, com patch para AMD/RDNA 2; e correção do mojibake do launcher.
   jogo/`data`/`cache`/upscalers/logs e **fallback automático para Classic**
   quando o pré-voo falha. Se o host nativo falhar depois do pré-voo, a
   execução sai com o código dele (não há segundo fallback).
+- **Identidade Aetos no modo nativo — companion F9/F10:** o launcher sobe
+  também `bin\launcher.ps1 -Companion` junto com o host nativo. A janela do
+  jogo é renomeada para `Americas · AETOS Native PC — System 3` com o ícone
+  do Aetos; **F10** mostra/esconde o Aetos Launcher real (as mesmas 6 abas,
+  Save, backup e conquistas; os botões viram **Voltar ao jogo (F10)**) e
+  **F9** alterna o HUD Aetos Compacto/Expandido (fps, ms, draws, RAM/VRAM,
+  longest frame) alimentado por `logs\tequila-native.log`. O `F9`/`F10` do
+  overlay interno da Tequila não abre enquanto o companion detém os atalhos
+  globais (`RegisterHotKey`); estado em `logs\companion.log`. O `launch.ps1`
+  ainda passa `frame_rate` → `LARP_FRAME_RATE`, `darner_mouse` → `LARP_MNK`
+  e sincroniza as 20 teclas de `bindings.ini` com `bin\native\bindings.ini`.
+  Detalhes e limites (F10 é janela WPF por cima do jogo; mods do launcher
+  ainda não são traduzidos para o leitor nativo) em
+  `docs/sistema-3-native-pc.md`.
 - **Patch AMD/RDNA 2:** `docs/patches/tequila-amd-rdna2.patch` (2 arquivos,
   +43/−15) — o fallback de memória compartilhada que a Tequila já tinha via
   `LARP_PC_RENDER_SHARED=1` passa a ser automático em AMD (`0x1002`) quando
@@ -83,6 +116,12 @@ launcher, com patch para AMD/RDNA 2; e correção do mojibake do launcher.
   funcionamento em outras placas. O launcher limpa variáveis `LARP_*` ao
   iniciar o host nativo, então overrides de diagnóstico (`LARP_PC_RENDER_*`)
   valem ao executar `tequila.exe` diretamente.
+- **Limites do companion:** o F10 é uma janela WPF sobre o jogo (não é
+  desenhado dentro do swapchain D3D12 nativo); a preparação/splash e os
+  créditos iniciais continuam sendo os da Tequila; o HUD de conquistas
+  dentro do jogo não aparece no renderizador nativo (a aba Achievements do
+  F10 funciona); e os mods ativados no launcher (`mods.ini` + `mods\`) ainda
+  não são entregues ao carregador nativo (o Classic continua igual).
 - **Documentação:** [docs/sistema-3-native-pc.md](docs/sistema-3-native-pc.md)
   (arquitetura, arquivos, primeiro uso, cache/disco, patch, rebuild, logs,
   troubleshooting e rollback).

@@ -171,6 +171,33 @@ if ($opt['engine'] -eq 'native') {
         if (Test-Path -LiteralPath (Join-Path $bin 'xess')) { $env:LARP_XESS_PATH = Join-Path $bin 'xess' }
         $env:LARP_LOG_FILE = Join-Path $logs 'tequila.log'
         New-Item -ItemType Directory -Force $env:LARP_DATA_DIR, $env:LARP_CACHE_DIR, $logs | Out-Null
+        if ($opt['frame_rate'] -ne 'default') { $env:LARP_FRAME_RATE = $opt['frame_rate'] }
+        if ($opt['darner_mouse'] -eq 'on') { $env:LARP_MNK = '1' }
+        elseif ($opt['darner_mouse'] -eq 'off') { $env:LARP_MNK = '0' }
+        # The launcher owns bindings.ini. Native reads its own file beside tequila-native.exe; bring the
+        # shared pad-control keys over so a rebind in the Aetos launcher (or F10 Controls) applies here too.
+        try {
+            $srcBind = Join-Path $here 'bindings.ini'
+            $dstBind = Join-Path $bin 'native\bindings.ini'
+            if ((Test-Path -LiteralPath $srcBind -PathType Leaf) -and (Test-Path -LiteralPath $dstBind -PathType Leaf)) {
+                $sharedBind = @('MoveUp','MoveDown','MoveLeft','MoveRight','RT','LT','A','B','X','Y','LB','RB','LS','RS','Menu','View','DpadUp','DpadDown','DpadLeft','DpadRight')
+                $fromLauncher = @{}
+                foreach ($line in Get-Content -LiteralPath $srcBind) {
+                    $t = ($line -replace '#.*$', '').Trim(); if (-not $t) { continue }
+                    $kv = $t -split '=', 2
+                    if ($kv.Count -eq 2) { $k = $kv[0].Trim(); if ($sharedBind -contains $k) { $fromLauncher[$k] = $kv[1].Trim() } }
+                }
+                if ($fromLauncher.Count -gt 0) {
+                    $outBind = [System.Collections.Generic.List[string]]::new()
+                    foreach ($line in Get-Content -LiteralPath $dstBind) {
+                        if ($line -match '^\s*([A-Za-z0-9_]+)\s*=' -and $fromLauncher.ContainsKey($Matches[1])) {
+                            $outBind.Add("$($Matches[1]) = $($fromLauncher[$Matches[1]])")
+                        } else { $outBind.Add($line) }
+                    }
+                    [IO.File]::WriteAllLines($dstBind, $outBind, (New-Object System.Text.UTF8Encoding($false)))
+                }
+            }
+        } catch { Write-Host "native: bindings.ini not synced ($($_.Exception.Message))" }
         $nargs = @('run', "`"$title`"", '--execute')
         if ($SeriesS) { $nargs += @('--console', 'series-s') }
         if ($opt['stream_budget'] -ne 'default') { $nargs += @('--stream-budget', $opt['stream_budget']) }
@@ -181,10 +208,23 @@ if ($opt['engine'] -eq 'native') {
         Write-Host "game: $title, as an Xbox Series $(if ($SeriesS) { 'S' } else { 'X' })"
         Write-Host "log:  $nlog (game log: $(Join-Path $logs 'tequila-native.log'))"
         Set-Location $here
+        # Aetos companion: keeps the real Aetos control centre available on F10 and paints the Aetos F9 HUD over native.
+        $companion = Join-Path $bin 'launcher.ps1'
+        $compProc = $null
+        if (Test-Path -LiteralPath $companion -PathType Leaf) {
+            try {
+                $compProc = Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-STA','-WindowStyle','Hidden','-File',$companion,'-Companion') -WorkingDirectory $bin -WindowStyle Hidden -RedirectStandardError (Join-Path $logs 'companion.err') -PassThru
+                Write-Host "overlay: Aetos companion (F10 = settings, F9 = telemetry)"
+            } catch { Write-Host "overlay: Aetos companion did not start ($($_.Exception.Message))" }
+        }
         $np = Start-Process -FilePath $nativeExe -ArgumentList $nargs -WorkingDirectory $bin -NoNewWindow -PassThru -RedirectStandardOutput $nlog -RedirectStandardError "$nlog.err"
         $null = $np.Handle
         $np.WaitForExit()
         if (Test-Path -LiteralPath "$nlog.err") { Get-Content -LiteralPath "$nlog.err" | Add-Content -LiteralPath $nlog; Remove-Item -LiteralPath "$nlog.err" -ErrorAction SilentlyContinue }
+        if ($compProc -and -not $compProc.HasExited) {
+            Start-Sleep -Milliseconds 1800
+            if (-not $compProc.HasExited) { try { $compProc.Kill() } catch { } }
+        }
         Write-Host "exit $($np.ExitCode)"
         exit $np.ExitCode
     }
